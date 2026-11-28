@@ -227,6 +227,15 @@ let packageTarget5: Target = .testTarget(
   ]
 )
 
+// swift-macro-testing 0.7.0 does not compile on Windows, where an `init(_:)` it calls is ambiguous
+// with one `_RegexParser` declares. A macro expands on the host, so the other platforms' runs of
+// these tests cover it, and leaving the target out lets `swift test` run the rest on Windows.
+#if os(Windows)
+  let macroTestTargets: [Target] = []
+#else
+  let macroTestTargets: [Target] = [packageTarget4]
+#endif
+
 let packageTargets: [Target] = [
   packageTarget0,
   linuxEventsTarget,
@@ -235,9 +244,8 @@ let packageTargets: [Target] = [
   packageTarget1,
   packageTarget2,
   packageTarget3,
-  packageTarget4,
   packageTarget5,
-] + tursoTargets
+] + macroTestTargets + tursoTargets
 
 let package = Package(
   name: "sqlite-orbit",
