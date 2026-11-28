@@ -240,12 +240,13 @@ jobs:
           swift-version: swift-6.4.0-release
           swift-build: 6.4.0-RELEASE
 
-      # The DLL's directory goes on the path, so the test runner finds it.
+      # The tests use FTS5, which vcpkg's port leaves out unless asked for. The DLL's directory
+      # goes on the path, so the test runner finds it.
       - name: Install SQLite
         if: matrix.sqlite
         shell: pwsh
         run: |
-          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install sqlite3:x64-windows
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install "sqlite3[core,fts5]:x64-windows"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $installed = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows"
           "SQLITE_FLAGS=-Xcc -I$installed\include -Xlinker -L$installed\lib" >> $env:GITHUB_ENV

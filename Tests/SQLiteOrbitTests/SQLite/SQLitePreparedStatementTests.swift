@@ -320,6 +320,9 @@
       var owner = try SQLiteConnection(path: ":memory:", configuration: configuration)
       try owner.write { transaction in
         try transaction.execute("CREATE TABLE items (a INTEGER)")
+        // The statement that created the table is finalized already, and an allocator may hand
+        // its memory straight to the next one, as Windows' heap does, so it is forgotten here.
+        finalized.withLock { $0.removeAll() }
         let pointer = try {
           var insert = try transaction.prepare("INSERT INTO items VALUES (?)", cached: false)
           try insert.execute(1)
