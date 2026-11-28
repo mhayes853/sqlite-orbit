@@ -23,7 +23,7 @@ struct OrbitDatabasePathTests {
 
   @Test
   func aFilePathIsAbsoluteAndStandardized() {
-    let directory = FileManager.default.currentDirectoryPath
+    let directory = currentDirectoryPath()
     let path = OrbitDatabasePath("db.sqlite")
     #expect(path.sqlitePath == directory + "/db.sqlite")
     #expect(!path.isPrivateToConnection)

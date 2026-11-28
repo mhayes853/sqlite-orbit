@@ -109,7 +109,15 @@ extension OrbitDatabasePath: CustomStringConvertible {
     /// - Parameter url: A file URL. It is standardized, so two spellings of one file compare equal.
     /// - Returns: The path naming that file.
     public static func file(_ url: URL) -> Self {
-      Self(storage: .file(FilePath(url.standardizedFileURL.path)))
+      #if os(Windows)
+        // Foundation standardizes a file URL on Windows into a path that loses a drive's root,
+        // `C:\` becoming a component of the current directory, and a share's second slash, so
+        // the path Windows opens is standardized here as a string path is.
+        let path = url.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } }
+        return Self(storage: .file(FilePath(path ?? url.path).standardized()))
+      #else
+        Self(storage: .file(FilePath(url.standardizedFileURL.path)))
+      #endif
     }
 
     /// The file this database lives in, or `nil` when it has none.

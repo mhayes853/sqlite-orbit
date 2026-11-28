@@ -8,6 +8,8 @@
   import Android
 #elseif canImport(WASILibc)
   import WASILibc
+#elseif os(Windows)
+  import WinSDK
 #endif
 
 /// What the package needs to know of the file system and the process's place in it, asked of the
@@ -24,6 +26,8 @@ enum FileSystem {
   /// - Linux: `TMPDIR`, then `/tmp/`.
   /// - Android: `TMPDIR`, then `/data/local/tmp/`, which is where Bionic keeps temporary files.
   /// - WASI: `/tmp/`.
+  /// - Windows: what `GetTempPathW` returns, `TMP`, `TEMP` or `USERPROFILE` then the Windows
+  ///   directory, with each short 8.3 name in it lengthened, as Foundation has it there.
   ///
   /// `TMPDIR` is not read by a process running with privileges it did not start with.
   static var temporaryDirectory: FilePath {
@@ -44,32 +48,43 @@ enum FileSystem {
         }
       }
     #endif
-    #if !os(WASI) && !os(Windows)
+    #if os(Windows)
+      guard let directory = wideString({ GetTempPathW($1, $0) }) else {
+        return "C:/Windows/Temp/"
+      }
+      let long = withWidePath(FilePath(directory)) { directory in
+        wideString { GetLongPathNameW(directory, $0, $1) }
+      }
+      // Appending nothing puts back the separator at the end, which the spelling drops.
+      return FilePath(windowsPath: long ?? directory).appending("")
+    #elseif !os(WASI)
       return temporaryDirectory(environmentValue: environmentValue(securelyNamed: "TMPDIR"))
     #else
       return temporaryDirectory(environmentValue: nil)
     #endif
   }
 
-  /// The temporary directory `TMPDIR` names, given a slash at its end if it has none, or the
-  /// platform's own if `TMPDIR` is not set, as Foundation has it outside Darwin.
-  ///
-  /// - Parameter value: The value of `TMPDIR`, or `nil` if it is not set.
-  static func temporaryDirectory(environmentValue value: String?) -> FilePath {
-    if let value {
-      return FilePath(value.utf8.last == UInt8(ascii: "/") ? value : value + "/")
+  #if !os(Windows)
+    /// The temporary directory `TMPDIR` names, given a slash at its end if it has none, or the
+    /// platform's own if `TMPDIR` is not set, as Foundation has it outside Darwin.
+    ///
+    /// - Parameter value: The value of `TMPDIR`, or `nil` if it is not set.
+    static func temporaryDirectory(environmentValue value: String?) -> FilePath {
+      if let value {
+        return FilePath(value.utf8.last == UInt8(ascii: "/") ? value : value + "/")
+      }
+      #if os(Android)
+        return "/data/local/tmp/"
+      #else
+        return "/tmp/"
+      #endif
     }
-    #if os(Android)
-      return "/data/local/tmp/"
-    #else
-      return "/tmp/"
-    #endif
-  }
+  #endif
 
   /// The process's current directory, or `nil` if it cannot be read.
   static var currentDirectory: FilePath? {
     #if os(Windows)
-      return nil
+      return wideString { GetCurrentDirectoryW($1, $0) }.map(FilePath.init(windowsPath:))
     #else
       var capacity = 1024
       while true {
@@ -87,41 +102,37 @@ enum FileSystem {
     #endif
   }
 
-  // Darwin's Foundation takes a tilde at the start of a file path for an ordinary component,
-  // where the others expand it, so only they need to know where a home directory is.
-  #if !canImport(Darwin)
+  // Darwin's and Windows' Foundation take a tilde at the start of a file path for an ordinary
+  // component, where the others expand it, so only they need to know where a home directory is.
+  #if !canImport(Darwin) && !os(Windows)
     /// The current user's home directory, which a path beginning `~/` starts from, found as
     /// Foundation finds it: `CFFIXED_USER_HOME`, then the user database's entry for the user, then
     /// `HOME`, then `/var/empty`.
     ///
     /// A process whose effective user is root is taken to be its real user, as Foundation does.
     static var homeDirectory: FilePath {
-      #if os(Windows)
-        return "/var/empty"
-      #else
-        if let home = environmentValue(securelyNamed: "CFFIXED_USER_HOME") {
+      if let home = environmentValue(securelyNamed: "CFFIXED_USER_HOME") {
+        return standardizedHome(home)
+      }
+      #if !os(WASI)
+        var uid = geteuid()
+        if uid == 0 {
+          uid = getuid()
+        }
+        if let home = userEntryHome({ getpwuid_r(uid, $0, $1, $2, $3) }) {
           return standardizedHome(home)
         }
-        #if !os(WASI)
-          var uid = geteuid()
-          if uid == 0 {
-            uid = getuid()
-          }
-          if let home = userEntryHome({ getpwuid_r(uid, $0, $1, $2, $3) }) {
-            return standardizedHome(home)
-          }
-        #endif
-        if let home = getenv("HOME") {
-          return standardizedHome(String(cString: home))
-        }
-        return "/var/empty"
       #endif
+      if let home = getenv("HOME") {
+        return standardizedHome(String(cString: home))
+      }
+      return "/var/empty"
     }
 
     /// The home directory of the user named `user`, which a path beginning `~user/` starts from, or
     /// `nil` if there is no such user.
     static func homeDirectory(forUser user: String) -> FilePath? {
-      #if os(Windows) || os(WASI)
+      #if os(WASI)
         return nil
       #else
         if let home = environmentValue(securelyNamed: "CFFIXED_USER_HOME") {
@@ -131,7 +142,7 @@ enum FileSystem {
       #endif
     }
 
-    #if !os(Windows) && !os(WASI)
+    #if !os(WASI)
       /// The home directory in the user database entry `lookUp` finds, as `getpwuid_r` or
       /// `getpwnam_r` finds one.
       private static func userEntryHome(
@@ -164,7 +175,7 @@ enum FileSystem {
   /// Whether a file is at `path`, following a symbolic link to what it names.
   static func fileExists(atPath path: FilePath) -> Bool {
     #if os(Windows)
-      return false
+      return withHandle(atPath: path) { _ in true } ?? false
     #else
       return status(atPath: path, followingSymbolicLink: true) != nil
     #endif
@@ -181,9 +192,14 @@ enum FileSystem {
 
   /// What is at `path` itself, a symbolic link included whatever it names, or `nil` if nothing
   /// is there.
+  ///
+  /// Windows reports no symbolic links, so the canonical identity of a file there is the path
+  /// Windows resolves it to, and a dangling link is not followed.
   static func entry(atPath path: FilePath) -> Entry? {
     #if os(Windows)
-      return nil
+      // `INVALID_FILE_ATTRIBUTES`, a cast macro Swift does not import.
+      let attributes = withWidePath(path) { GetFileAttributesW($0) }
+      return attributes == DWORD.max ? nil : .other
     #else
       guard let status = status(atPath: path, followingSymbolicLink: false) else { return nil }
       return mode_t(status.st_mode) & S_IFMT == S_IFLNK ? .symbolicLink : .other
@@ -233,10 +249,16 @@ enum FileSystem {
   ///
   /// It is what Foundation reads a path through when it resolves symbolic links: on Darwin, the
   /// path the kernel has for the file, or failing that each component resolved in turn, and
-  /// `realpath` elsewhere.
+  /// `realpath` elsewhere. On Windows it is the path `GetFinalPathNameByHandleW` has for the file,
+  /// which also spells each component as the file system does, whatever case it was given in.
   static func resolvingSymbolicLinks(_ path: FilePath) -> FilePath? {
     #if os(Windows)
-      return nil
+      let resolved = withHandle(atPath: path) { handle in
+        wideString {
+          GetFinalPathNameByHandleW(handle, $0, $1, DWORD(FILE_NAME_NORMALIZED | VOLUME_NAME_DOS))
+        }
+      }
+      return resolved?.map(FilePath.init(windowsPath:))
     #elseif canImport(Darwin)
       if path.isAbsolute, let fullPath = kernelFullPath(path) {
         return fullPath
@@ -305,11 +327,12 @@ enum FileSystem {
 
   /// Removes the file at `path`, returning whether there was one to remove.
   ///
-  /// A failure leaves `errno` as `unlink` left it, as `ENOENT` when nothing is there.
+  /// A failure leaves `errno` as `unlink` left it, as `ENOENT` when nothing is there, or on Windows
+  /// the last error as `DeleteFileW` left it.
   @discardableResult
   static func removeFile(atPath path: FilePath) -> Bool {
     #if os(Windows)
-      return false
+      return withWidePath(path) { DeleteFileW($0) }
     #else
       return unlink(path.string) == 0
     #endif
@@ -327,6 +350,70 @@ enum FileSystem {
         guard issetugid() == 0 else { return nil }
       #endif
       return getenv(name).map { String(cString: $0) }
+    }
+  #endif
+
+  #if os(Windows)
+    /// `path` made absolute as Windows makes it absolute when it opens a file, with
+    /// `GetFullPathNameW`, which reads no file: the current directory and each drive's are all it
+    /// consults. It is returned as Windows spells it, with backslashes.
+    static func fullPath(_ path: FilePath) -> FilePath? {
+      withWidePath(path) { path in
+        wideString { GetFullPathNameW(path, $1, $0, nil) }.map(FilePath.init)
+      }
+    }
+
+    /// Calls `body` with `path` as the null-terminated UTF-16 string the wide Win32 functions take.
+    private static func withWidePath<Result>(
+      _ path: FilePath,
+      _ body: (UnsafePointer<WCHAR>) -> Result
+    ) -> Result {
+      path.string.withCString(encodedAs: UTF16.self, body)
+    }
+
+    /// Calls `body` with a handle to what is at `path`, a directory included, following a
+    /// symbolic link at its end, or returns `nil` if it cannot be opened. The handle reads and
+    /// writes nothing, and shares the file with everyone else, so it never gets in their way.
+    private static func withHandle<Result>(
+      atPath path: FilePath,
+      _ body: (HANDLE) -> Result
+    ) -> Result? {
+      let handle = withWidePath(path) {
+        CreateFileW(
+          $0,
+          0,
+          DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE),
+          nil,
+          DWORD(OPEN_EXISTING),
+          // What lets a directory be opened at all.
+          DWORD(FILE_FLAG_BACKUP_SEMANTICS),
+          nil
+        )
+      }
+      guard let handle, handle != INVALID_HANDLE_VALUE else { return nil }
+      defer { CloseHandle(handle) }
+      return body(handle)
+    }
+
+    /// The string a Win32 function writes into a buffer it is given, or `nil` if it fails.
+    ///
+    /// `fill` is handed a buffer and its capacity in UTF-16 units. It returns, as these functions
+    /// do, the length it wrote without its terminating zero, the capacity it needs with that zero
+    /// if the buffer is too small, or zero if it failed. A buffer too small is grown and `fill`
+    /// called again, since what it reads can grow between calls.
+    private static func wideString(
+      _ fill: (UnsafeMutablePointer<WCHAR>, DWORD) -> DWORD
+    ) -> String? {
+      var capacity = DWORD(MAX_PATH)
+      while true {
+        var buffer = [WCHAR](repeating: 0, count: Int(capacity))
+        let length = buffer.withUnsafeMutableBufferPointer { fill($0.baseAddress!, capacity) }
+        guard length > 0 else { return nil }
+        if length < capacity {
+          return String(decoding: buffer[..<Int(length)], as: UTF16.self)
+        }
+        capacity = length
+      }
     }
   #endif
 }
