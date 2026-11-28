@@ -82,8 +82,9 @@
           )
 
           // Setting the timeout is how SQLite replaces the handler, since it keeps only one.
+          let replacingTimeout = Duration.seconds(42)
           try await waiter.writeWithoutTransaction { connection in
-            try connection.setBusyPolicy(.timeout(.seconds(42)))
+            try connection.setBusyPolicy(.timeout(replacingTimeout))
             let inEffect = try connection.fetchOne(busyTimeoutPragma, as: Int.self)
             #expect(inEffect == 42_000)
           }
@@ -98,10 +99,12 @@
             }
           }
 
-          // Had the handler not come back, the 42 second timeout would have waited.
+          // Had the handler not come back, it would not have been asked, and the timeout would
+          // have waited all of its 42 seconds. Holding the lock is all the rest of the time, which
+          // on a slow runner can be several seconds by itself.
           #expect(error?.isBusy == true)
           #expect(attempts.value == 1)
-          #expect(clock.now - started < .seconds(5))
+          #expect(clock.now - started < replacingTimeout)
         }
       }
       @Test
