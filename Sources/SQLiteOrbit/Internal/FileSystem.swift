@@ -359,7 +359,7 @@ enum FileSystem {
     /// consults. It is returned as Windows spells it, with backslashes.
     static func fullPath(_ path: FilePath) -> FilePath? {
       withWidePath(path) { path in
-        wideString { GetFullPathNameW(path, $1, $0, nil) }.map(FilePath.init)
+        wideString { GetFullPathNameW(path, $1, $0, nil) }.map { FilePath($0) }
       }
     }
 
