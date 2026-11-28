@@ -6,6 +6,17 @@ import Foundation
 /// Thrown when something a test waits for does not happen in time.
 struct TestTimeout: Error {}
 
+/// How long a test waits for something by default before it gives up with a ``TestTimeout``.
+///
+/// A timeout is there to fail a test that hangs, not one that is slow. Windows runners flush files
+/// several times slower than the others, and a test committing a few hundred transactions to a
+/// file there can take longer than the half minute that is plenty everywhere else.
+#if os(Windows)
+  let testTimeout: Duration = .seconds(120)
+#else
+  let testTimeout: Duration = .seconds(30)
+#endif
+
 /// An error a test throws on purpose, to see what becomes of it.
 ///
 /// Two are equal when their names are, so a test that throws more than one can tell which came
@@ -32,7 +43,7 @@ struct TestError: Error, Equatable, CustomStringConvertible {
 ///   - timeout: How long to wait before throwing ``TestTimeout``.
 ///   - condition: Checked on the caller's isolation.
 func waitUntil(
-  timeout: Duration = .seconds(30),
+  timeout: Duration = testTimeout,
   isolation: isolated (any Actor)? = #isolation,
   _ condition: () -> Bool
 ) async throws {
@@ -78,7 +89,7 @@ final class TestCounter: Sendable {
   /// Waits until the count is at least `count`.
   ///
   /// - Throws: ``TestTimeout`` once `timeout` passes first.
-  func waitForCount(_ count: Int, timeout: Duration = .seconds(30)) async throws {
+  func waitForCount(_ count: Int, timeout: Duration = testTimeout) async throws {
     try await waitUntil(timeout: timeout) { self.value >= count }
   }
 }
@@ -119,7 +130,7 @@ final class TestRecorder<Value: Sendable>: Sendable {
   /// Waits until at least `count` values have been recorded.
   ///
   /// - Throws: ``TestTimeout`` once `timeout` passes first.
-  func waitForCount(_ count: Int, timeout: Duration = .seconds(30)) async throws {
+  func waitForCount(_ count: Int, timeout: Duration = testTimeout) async throws {
     try await waitUntil(timeout: timeout) { self.count >= count }
   }
 
@@ -127,7 +138,7 @@ final class TestRecorder<Value: Sendable>: Sendable {
   ///
   /// - Throws: ``TestTimeout`` once `timeout` passes first.
   func waitUntilValues(
-    timeout: Duration = .seconds(30),
+    timeout: Duration = testTimeout,
     _ condition: ([Value]) -> Bool
   ) async throws {
     try await waitUntil(timeout: timeout) { condition(self.values) }
@@ -237,7 +248,7 @@ func concurrently<Result: Sendable>(
     /// - Parameter timeout: How long to wait for the gate to open, so that a test that fails
     ///   before opening it does not leave the thread held for good.
     /// - Throws: ``TestTimeout`` once `timeout` passes first.
-    func enter(timeout: Duration = .seconds(30)) throws {
+    func enter(timeout: Duration = testTimeout) throws {
       let mustWait = self.state.withLock { state in
         state.entered += 1
         guard !state.isOpen else { return false }
@@ -264,14 +275,14 @@ func concurrently<Result: Sendable>(
     /// Waits until at least `count` callers have reached the gate.
     ///
     /// - Throws: ``TestTimeout`` once `timeout` passes first.
-    func waitUntilEntered(_ count: Int = 1, timeout: Duration = .seconds(30)) async throws {
+    func waitUntilEntered(_ count: Int = 1, timeout: Duration = testTimeout) async throws {
       try await waitUntil(timeout: timeout) { self.enteredCount >= count }
     }
 
     /// Waits, blocking the calling thread, until at least `count` callers have reached the gate.
     ///
     /// - Throws: ``TestTimeout`` once `timeout` passes first.
-    func waitUntilEnteredBlocking(_ count: Int = 1, timeout: Duration = .seconds(30)) throws {
+    func waitUntilEnteredBlocking(_ count: Int = 1, timeout: Duration = testTimeout) throws {
       let deadline = ContinuousClock.now.advanced(by: timeout)
       while self.enteredCount < count {
         guard ContinuousClock.now < deadline else { throw TestTimeout() }
@@ -309,7 +320,7 @@ func concurrently<Result: Sendable>(
   ///   by index, that threw.
   func concurrentlyOnThreads<Result: Sendable>(
     _ count: Int,
-    timeout: Duration = .seconds(30),
+    timeout: Duration = testTimeout,
     _ body: @escaping @Sendable (_ index: Int) throws -> Result
   ) async throws -> [Result] {
     let start = TestGate()
@@ -337,7 +348,7 @@ func concurrently<Result: Sendable>(
   /// the test with a ``TestTimeout`` rather than hanging it. The thread is left behind if it never
   /// returns.
   func withDeadline<Value: Sendable>(
-    _ timeout: Duration = .seconds(30),
+    _ timeout: Duration = testTimeout,
     _ body: @escaping @Sendable () throws -> Value
   ) async throws -> Value {
     let outcome = Lock<Result<Value, any Error>?>(nil)
