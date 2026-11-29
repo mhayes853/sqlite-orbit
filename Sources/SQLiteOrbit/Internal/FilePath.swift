@@ -232,11 +232,6 @@ struct FilePath: Hashable, Sendable, CustomStringConvertible, ExpressibleByStrin
       return FileSystem.fullPath(path).map { Self(windowsPath: $0.string) } ?? self
     }
 
-    /// The path made absolute, as ``standardized()`` makes it, which on Windows is all one step.
-    func absolute() -> Self {
-      self.standardized()
-    }
-
     /// Standardizes this absolute path, as ``standardized()`` does.
     func standardizingAbsolutePath() -> Self {
       self.standardized()

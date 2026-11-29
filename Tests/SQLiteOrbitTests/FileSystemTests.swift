@@ -36,9 +36,7 @@ struct FileSystemTests {
           == URL(fileURLWithPath: referencePath).standardizedFileURL.path
       )
     }
-  #endif
-
-  #if os(Windows)
+  #else
     // Foundation's own standardizing on Windows loses a drive's root, a share's second slash and
     // the drive of a rooted path, so these are spelled out rather than asked of it. Where it is
     // right, a relative or drive-absolute path, it agrees.
