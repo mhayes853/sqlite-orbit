@@ -690,7 +690,7 @@ through its SQLite-compatible C API, and vends `SQLiteLibrary.turso`:
 ```
 
 The package links a release-hosted, indexed SwiftPM artifact bundle built from Turso
-`v0.8.0-pre.11`. `Scripts/build-turso-artifactbundle.sh` reproduces a platform slice from an
+`v0.8.4`. `Scripts/build-turso-artifactbundle.sh` reproduces a platform slice from an
 upstream Turso checkout; the release workflow merges the slices and partitions them into the
 host-family archives referenced by the index.
 
