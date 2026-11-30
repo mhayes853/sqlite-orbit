@@ -7,8 +7,8 @@ permissions:
   contents: write
 
 env:
-  TURSO_VERSION: 0.8.0-pre.11
-  ARTIFACT_REVISION: r5
+  TURSO_VERSION: 0.8.4
+  ARTIFACT_REVISION: r1
   TURSO_STABLE_TOOLCHAIN: 1.94.0
   TURSO_NIGHTLY_TOOLCHAIN: nightly
 
