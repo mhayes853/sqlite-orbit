@@ -16,7 +16,7 @@
 
   func touch(_ url: URL) throws { try Data().write(to: url, options: .atomic) }
 
-  func waitForFile(_ url: URL, timeout: Duration = .seconds(30)) async throws {
+  func waitForFile(_ url: URL, timeout: Duration = testTimeout) async throws {
     try await waitUntil(timeout: timeout) { FileManager.default.fileExists(atPath: url.path) }
   }
 
@@ -43,7 +43,7 @@
 
   /// Waits, in a helper process, for the test to create `url`, and exits with a failure if it
   /// never does, so a helper the test forgot never outlives it for long.
-  func processTestWaitForFile(_ url: URL, timeout: Duration = .seconds(30)) {
+  func processTestWaitForFile(_ url: URL, timeout: Duration = testTimeout) {
     let deadline = ContinuousClock.now.advanced(by: timeout)
     while !FileManager.default.fileExists(atPath: url.path) {
       guard ContinuousClock.now < deadline else { processTestExit(1) }
@@ -345,24 +345,24 @@
     }
 
     /// Waits for the harness to call ``ProcessTestHarness/start()``.
-    func waitForStart(timeout: Duration = .seconds(30)) async throws {
+    func waitForStart(timeout: Duration = testTimeout) async throws {
       try await waitForFile(self.file(Self.startFile), timeout: timeout)
     }
 
     /// Waits for the harness to call ``ProcessTestHarness/stop()``.
-    func waitForStop(timeout: Duration = .seconds(30)) async throws {
+    func waitForStop(timeout: Duration = testTimeout) async throws {
       try await waitForFile(self.file(Self.stopFile), timeout: timeout)
     }
 
     /// Waits, blocking the calling thread, for the harness to call ``ProcessTestHarness/start()``,
     /// and exits with a failure if it never does.
-    func waitForStartBlocking(timeout: Duration = .seconds(30)) {
+    func waitForStartBlocking(timeout: Duration = testTimeout) {
       processTestWaitForFile(self.file(Self.startFile), timeout: timeout)
     }
 
     /// Waits, blocking the calling thread, for the harness to call ``ProcessTestHarness/stop()``,
     /// and exits with a failure if it never does.
-    func waitForStopBlocking(timeout: Duration = .seconds(30)) {
+    func waitForStopBlocking(timeout: Duration = testTimeout) {
       processTestWaitForFile(self.file(Self.stopFile), timeout: timeout)
     }
 

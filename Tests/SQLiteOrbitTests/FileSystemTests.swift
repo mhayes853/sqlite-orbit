@@ -10,31 +10,120 @@ import Testing
 struct FileSystemTests {
   // MARK: - Standardizing
 
-  @Test(
-    arguments: [
-      "db.sqlite", "./db.sqlite", "a/../db.sqlite", "a//b/./c/", "../x", "../../../../../../x",
-      "", ".", "..", "a/b/..", "~", "~/", "~root/db.sqlite", "~no-such-orbit-user/db.sqlite",
-      "~/db.sqlite", "~/a/../db.sqlite",
-      "file::memory:", "é/./x", "...", ".hidden/..", "/", "/tmp/", "//tmp///x//",
-      "/a/./b/../c", "/../a", "/a/b/../../..", "/tmp/../tmp/x", "/private/tmp/x", "/private",
-      // On Darwin these exist both with and without the automount prefix.
-      "/private/tmp", "/private/etc/hosts", "/var/automount/x", "/a/b/.", "/a/%20b"
-    ]
-  )
-  func aPathIsStandardizedAsFoundationStandardizesIt(path: String) {
-    #if canImport(Darwin)
-      // Foundation on macOS 26 expands tildes while constructing a URL from a relative path.
-      // Start from an absolute path to preserve Orbit's original Darwin filename spelling.
-      let referencePath =
-        path.hasPrefix("/") ? path : FileManager.default.currentDirectoryPath + "/" + path
-    #else
-      let referencePath = path
-    #endif
-    #expect(
-      FilePath(path).standardized().string
-        == URL(fileURLWithPath: referencePath).standardizedFileURL.path
+  #if !os(Windows)
+    @Test(
+      arguments: [
+        "db.sqlite", "./db.sqlite", "a/../db.sqlite", "a//b/./c/", "../x", "../../../../../../x",
+        "", ".", "..", "a/b/..", "~", "~/", "~root/db.sqlite", "~no-such-orbit-user/db.sqlite",
+        "~/db.sqlite", "~/a/../db.sqlite",
+        "file::memory:", "é/./x", "...", ".hidden/..", "/", "/tmp/", "//tmp///x//",
+        "/a/./b/../c", "/../a", "/a/b/../../..", "/tmp/../tmp/x", "/private/tmp/x", "/private",
+        // On Darwin these exist both with and without the automount prefix.
+        "/private/tmp", "/private/etc/hosts", "/var/automount/x", "/a/b/.", "/a/%20b"
+      ]
     )
-  }
+    func aPathIsStandardizedAsFoundationStandardizesIt(path: String) {
+      #if canImport(Darwin)
+        // Foundation on macOS 26 expands tildes while constructing a URL from a relative path.
+        // Start from an absolute path to preserve Orbit's original Darwin filename spelling.
+        let referencePath =
+          path.hasPrefix("/") ? path : FileManager.default.currentDirectoryPath + "/" + path
+      #else
+        let referencePath = path
+      #endif
+      #expect(
+        FilePath(path).standardized().string
+          == URL(fileURLWithPath: referencePath).standardizedFileURL.path
+      )
+    }
+  #else
+    // Foundation's own standardizing on Windows loses a drive's root, a share's second slash and
+    // the drive of a rooted path, so these are spelled out rather than asked of it. Where it is
+    // right, a relative or drive-absolute path, it agrees.
+    @Test
+    func aPathIsStandardizedAsWindowsOpensIt() {
+      let directory = currentDirectoryPath()
+      let drive = String(directory.prefix(2))
+      let cases: [(path: String, standardized: String)] = [
+        ("db.sqlite", directory + "/db.sqlite"),
+        ("./db.sqlite", directory + "/db.sqlite"),
+        ("a/../db.sqlite", directory + "/db.sqlite"),
+        ("a//b/./c/", directory + "/a/b/c"),
+        (#"a\b\c"#, directory + "/a/b/c"),
+        ("", directory),
+        (".", directory),
+        ("~", directory + "/~"),
+        ("~/db.sqlite", directory + "/~/db.sqlite"),
+        ("/", drive + "/"),
+        ("/tmp/", drive + "/tmp"),
+        (#"\a\b"#, drive + "/a/b"),
+        ("/../a", drive + "/a"),
+        (#"C:\Users\x\db.sqlite"#, "C:/Users/x/db.sqlite"),
+        ("C:/Users/x/db.sqlite", "C:/Users/x/db.sqlite"),
+        (#"c:\Users\x\..\y"#, "c:/Users/y"),
+        (#"C:\a\\b\.\c\"#, "C:/a/b/c"),
+        (#"C:\"#, "C:/"),
+        (#"C:\..\..\x"#, "C:/x"),
+        (#"C:\a/b\c"#, "C:/a/b/c"),
+        ("/C:/a/b", "C:/a/b"),
+        (#"\\server\share\db"#, "//server/share/db"),
+        ("//server/share/a/../db", "//server/share/db"),
+        (#"\\?\C:\a\b"#, "C:/a/b"),
+      ]
+      for (path, standardized) in cases {
+        #expect(FilePath(path).standardized().string == standardized, "\(path)")
+      }
+      for path in ["db.sqlite", "a/../db.sqlite", "a//b/./c/", "C:/Users/x/./db.sqlite"] {
+        #expect(
+          FilePath(path).standardized().string
+            == URL(fileURLWithPath: path).standardizedFileURL.path,
+          "\(path)"
+        )
+      }
+    }
+
+    @Test
+    func aRootIsKeptWhenAPathIsTakenApart() {
+      #expect(FilePath("C:/a").removingLastComponent() == "C:/")
+      #expect(FilePath("C:/").removingLastComponent() == "C:/")
+      #expect(FilePath("C:/a/b/").removingLastComponent() == "C:/a")
+      #expect(FilePath("//server/share/db").removingLastComponent() == "//server/share")
+      #expect(FilePath("//server/share").removingLastComponent() == "//server/share")
+      #expect(FilePath("C:/").lastComponent == "C:/")
+      #expect(FilePath("C:/a/b").lastComponent == "b")
+      #expect(FilePath("//server/share/db").lastComponent == "db")
+      #expect(FilePath("C:/").removingTrailingSlashes() == "C:/")
+      #expect(FilePath("C:/a//").removingTrailingSlashes() == "C:/a")
+      #expect(FilePath("C:/").appending("db") == "C:/db")
+      #expect(FilePath("C:/a").isAbsolute)
+      #expect(FilePath("//server/share").isAbsolute)
+      #expect(!FilePath("/a").isAbsolute)
+      #expect(!FilePath("C:a").isAbsolute)
+    }
+
+    @Test
+    func aFileDatabaseHasOneIdentityHoweverItsPathIsCased() throws {
+      try withTemporaryDirectory("case") { directory in
+        let file = directory.appending(path: "db.sqlite")
+        #expect(FileManager.default.createFile(atPath: file.path, contents: nil))
+        let identity = OrbitDatabaseIdentifier.forDatabase(path: OrbitDatabasePath(file.path))
+        #expect(
+          identity == .forDatabase(path: OrbitDatabasePath(file.path.uppercased()))
+        )
+        // The missing file's own name is kept as it was given, but the directory it would be in
+        // is spelled as the file system spells it.
+        let missing = directory.appending(path: "missing.sqlite").path
+        #expect(
+          OrbitDatabaseIdentifier.forDatabase(path: OrbitDatabasePath(missing))
+            == .forDatabase(
+              path: OrbitDatabasePath(
+                directory.path.uppercased() + "/missing.sqlite"
+              )
+            )
+        )
+      }
+    }
+  #endif
 
   #if canImport(Darwin) || canImport(Glibc)
     @Test
@@ -91,7 +180,7 @@ struct FileSystemTests {
     #expect(URL(fileURLWithPath: path).path == FileManager.default.temporaryDirectory.path)
   }
 
-  #if !canImport(Darwin)
+  #if !canImport(Darwin) && !os(Windows)
     @Test
     func tmpdirNamesTheTemporaryDirectoryWithASlashAtItsEnd() {
       #expect(FileSystem.temporaryDirectory(environmentValue: "/var/tmp") == "/var/tmp/")
@@ -159,7 +248,7 @@ struct FileSystemTests {
   #if Foundation
     @Test
     func aFileURLNamesTheDatabaseItsPathDoes() {
-      let directory = FileManager.default.currentDirectoryPath
+      let directory = currentDirectoryPath()
       for path in ["db.sqlite", "a/../db.sqlite", "/tmp//x/./db.sqlite/"] {
         let url = URL(fileURLWithPath: path)
         #expect(OrbitDatabasePath.file(url) == OrbitDatabasePath(path), "\(path)")
@@ -309,3 +398,9 @@ struct FileSystemTests {
     }
   }
 #endif
+
+/// The current directory, spelled as a file URL's path spells it, which on Windows is with
+/// slashes where `FileManager` has backslashes.
+func currentDirectoryPath() -> String {
+  URL(fileURLWithPath: FileManager.default.currentDirectoryPath).path
+}

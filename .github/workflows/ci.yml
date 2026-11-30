@@ -209,3 +209,52 @@ jobs:
 
       - name: Build
         run: swift build --disable-default-traits --swift-sdk swift-6.4.0-RELEASE_wasm
+
+  test-windows:
+    name: Windows (${{ matrix.name }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Links no SQLite, so it shows the Windows branches of the core compile on their own.
+          - name: no traits
+            sqlite: false
+            command: build
+            flags: "--disable-default-traits"
+          # Windows has no system SQLite, so the `SystemSQLite` trait links vcpkg's. The manifest
+          # leaves the macro tests out on Windows, where swift-macro-testing does not compile.
+          - name: SystemSQLite
+            sqlite: true
+            command: test
+            flags: "--disable-default-traits --traits SystemSQLite"
+          - name: SystemSQLite + Foundation
+            sqlite: true
+            command: test
+            flags: "--disable-default-traits --traits SystemSQLite,Foundation"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: compnerd/gha-setup-swift@bbae8ce86bac5a3449f3992b3d88bc4ca25f2057
+        with:
+          swift-version: swift-6.4.0-release
+          swift-build: 6.4.0-RELEASE
+
+      # The tests use FTS5, which vcpkg's port leaves out unless asked for. The DLL's directory
+      # goes on the path, so the test runner finds it.
+      - name: Install SQLite
+        if: matrix.sqlite
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install "sqlite3[core,fts5]:x64-windows"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installed = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows"
+          "SQLITE_FLAGS=-Xcc -I$installed\include -Xlinker -L$installed\lib" >> $env:GITHUB_ENV
+          "$installed\bin" >> $env:GITHUB_PATH
+
+      - name: ${{ matrix.command == 'test' && 'Test' || 'Build' }}
+        shell: pwsh
+        run: |
+          $flags = "${{ matrix.flags }} $env:SQLITE_FLAGS".Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
+          swift ${{ matrix.command }} @flags
+          exit $LASTEXITCODE
