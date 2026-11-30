@@ -10,7 +10,10 @@ env:
   TURSO_VERSION: 0.8.4
   ARTIFACT_REVISION: r1
   TURSO_STABLE_TOOLCHAIN: 1.94.0
-  TURSO_NIGHTLY_TOOLCHAIN: nightly
+  # Turso locks `branches` 0.4.3, which calls `core::intrinsics::abort` when built by a nightly
+  # compiler. Nightlies from October 2026 onward no longer have it, so the tier-3 Apple targets
+  # that need `-Zbuild-std` are pinned to a nightly that still has it.
+  TURSO_NIGHTLY_TOOLCHAIN: nightly-2026-09-25
 
 jobs:
   build-linux:
@@ -46,8 +49,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.94.0
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios,aarch64-apple-ios-macabi,x86_64-apple-ios-macabi
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.TURSO_NIGHTLY_TOOLCHAIN }}
           components: rust-src
 
       - name: Check out Turso
