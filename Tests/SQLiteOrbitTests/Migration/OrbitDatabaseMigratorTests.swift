@@ -829,7 +829,18 @@
       }
     }
 
-    @Test
+    // Turso panics (`! self.db_initialized()` in `core/storage/pager.rs`) when two connections race
+    // on the very first write to a brand-new database file, because `Pager::maybe_allocate_page1`
+    // does not re-check `db_initialized()` under `init_lock` and drops the lock across I/O yields.
+    // Re-enable once our bundled Turso includes the fix:
+    // https://github.com/tursodatabase/turso/issues/12546
+    // https://github.com/tursodatabase/turso/pull/10117
+    @Test(
+      .disabled(
+        if: builtInTestLibrary.name == "Turso",
+        "Turso panics on concurrent first writes to an empty database (tursodatabase/turso#12546)"
+      )
+    )
     func separatePoolsMigratingTheSameFileApplyEachMigrationOnce() async throws {
       try await withTestDatabaseFile { file in
         let first = try file.pool()
