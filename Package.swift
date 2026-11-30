@@ -41,8 +41,8 @@ import PackageDescription
     .binaryTarget(
       name: "TursoSQLite3",
       url:
-        "https://github.com/mhayes853/sqlite-orbit/releases/download/turso-0.8.0-pre.11/TursoSQLite3-0.8.0-pre.11-r5.artifactbundleindex",
-      checksum: "0f4843d061b9bce33e265a8016cb2576ca1207a4748282ed2465d24b880d70ee"
+        "https://github.com/mhayes853/sqlite-orbit/releases/download/turso-0.8.4/TursoSQLite3-0.8.4-r1.artifactbundleindex",
+      checksum: "af51584b111caf46eb25b39b50aaabb811de754316a5523938f8205f39f59d29"
     )
   ]
   let tursoDependencies: [Target.Dependency] = [
