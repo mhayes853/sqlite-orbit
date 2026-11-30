@@ -106,8 +106,8 @@ jobs:
           mkdir -p bin
           Scripts/merge-turso-artifactbundles.py \
             TursoSQLite3.artifactbundle \
-            bundles/turso-linux/TursoSQLite3-linux.artifactbundle \
-            bundles/turso-apple/TursoSQLite3-apple.artifactbundle
+            bundles/turso-linux \
+            bundles/turso-apple
           Scripts/partition-artifact-bundle.py TursoSQLite3.artifactbundle "$OUTPUT"
 
       - name: Publish
