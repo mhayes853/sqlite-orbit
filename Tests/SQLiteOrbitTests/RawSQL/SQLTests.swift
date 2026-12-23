@@ -122,6 +122,36 @@ struct SQLTests {
   }
 
   @Test
+  func andParenthesizesBothConditions() {
+    let either: SQL = "a = \(1) OR b = \(2)"
+    let both = either && "c = \(3)"
+    #expect(both.text == "(a = ? OR b = ?) AND (c = ?)")
+    #expect(both.bindings == [.integer(1), .integer(2), .integer(3)])
+  }
+
+  @Test
+  func andDropsEmptyConditions() {
+    let condition: SQL = "a = \(1)"
+    #expect((condition && "") == condition)
+    #expect(("" && condition) == condition)
+    #expect((SQL(parts: []) && condition) == condition)
+    #expect((("" as SQL) && "") == "")
+    let conditions: [SQL] = ["a = \(1)", "", "b = \(2)"]
+    #expect(conditions.reduce("", &&) == "(a = \(1)) AND (b = \(2))")
+    #expect([SQL]().reduce("", &&) == "")
+  }
+
+  @Test
+  func andKeepsFailedConversionsAndValuesWithoutText() {
+    let failing: SQL = "a = \(FailingValue())"
+    #expect(throws: FailingValue.Failure.self) { try (failing && "b").validatedParts() }
+    #expect(throws: FailingValue.Failure.self) { try ("b" && failing).validatedParts() }
+    // A value with no text is a mistake for the database to report, not an absent condition.
+    let textless = SQL(text: "", bindings: [1])
+    #expect((textless && "b").bindings == [.integer(1)])
+  }
+
+  @Test
   func equalityComparesTextAndBindings() {
     let first: SQL = "SELECT \(1)"
     let second: SQL = "SELECT \(1)"
@@ -138,6 +168,12 @@ struct SQLTests {
     let sql: SQL = "SELECT '?', \(1), \("it's"), \(nil as String?), \([0x0a] as [UInt8]), \(1.5)"
     #expect(sql.debugDescription == "SELECT '?', 1, 'it''s', NULL, X'0a', 1.5")
   }
+}
+
+private struct FailingValue: ConvertibleToOrbitDatabaseValue {
+  struct Failure: Error {}
+
+  func orbitDatabaseValue() throws -> OrbitDatabaseValue { throw Failure() }
 }
 
 @Suite

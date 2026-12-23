@@ -60,6 +60,15 @@ value converts conforms with no body, as in `enum Priority: Int, OrbitDatabaseVa
 a statement that are chosen at runtime but cannot be bound. `+`, `+=`, `append`, and
 `joined(separator:)` build a statement from pieces. There is deliberately no initializer from a `String` value.
 
+`&&` joins two conditions, wrapping each in parentheses so that it keeps its meaning. Empty `SQL`
+stands for no condition and is dropped, so a filter can start out empty:
+
+```swift
+var filter: SQL = ""
+if let listID { filter = filter && "list_id = \(listID)" }
+if let search { filter = filter && "title LIKE \("%" + search + "%")" }
+```
+
 Execution adapters can inspect validated construction parts and reconstruct SQL through public APIs:
 
 ```swift

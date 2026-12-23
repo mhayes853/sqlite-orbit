@@ -283,6 +283,51 @@ extension SQL {
   }
 }
 
+// MARK: - Conditions
+
+extension SQL {
+  /// Joins two conditions with `AND`, so that a row must satisfy both.
+  ///
+  /// Each side is wrapped in parentheses, so an `OR` inside one keeps its meaning. Empty SQL
+  /// stands for no condition: when either side is empty, the result is the other side as it is.
+  ///
+  /// ```swift
+  /// var filter: SQL = "is_completed = \(false)"
+  /// if let listID {
+  ///   filter = filter && "list_id = \(listID)"
+  /// }
+  /// // (is_completed = ?) AND (list_id = ?)
+  /// ```
+  ///
+  /// Since empty SQL is dropped, `conditions.reduce("", &&)` joins any number of conditions.
+  ///
+  /// - Parameters:
+  ///   - lhs: The first condition, or empty SQL for none.
+  ///   - rhs: The second condition, or empty SQL for none.
+  /// - Returns: A condition both sides satisfy, with `lhs`'s parameters ahead of `rhs`'s.
+  public static func && (lhs: SQL, rhs: SQL) -> SQL {
+    joiningConditions(lhs, "AND", rhs)
+  }
+
+  private static func joiningConditions(_ lhs: SQL, _ keyword: String, _ rhs: SQL) -> SQL {
+    if lhs.isEmpty { return rhs }
+    if rhs.isEmpty { return lhs }
+    return "(\(lhs)) \(raw: keyword) (\(rhs))"
+  }
+
+  // Whether this holds neither text nor values, which the condition operators read as no
+  // condition. Text of only whitespace is not empty, and neither is a value without text.
+  fileprivate var isEmpty: Bool {
+    parts.allSatisfy { part in
+      switch part {
+      case .text(let text): text.isEmpty
+      case .binding: false
+      case .statement(let text, let bindings): text.isEmpty && bindings.isEmpty
+      }
+    }
+  }
+}
+
 extension Sequence<SQL> {
   /// Concatenates the statements, putting `separator` between each.
   ///
