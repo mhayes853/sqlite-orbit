@@ -60,8 +60,8 @@ value converts conforms with no body, as in `enum Priority: Int, OrbitDatabaseVa
 a statement that are chosen at runtime but cannot be bound. `+`, `+=`, `append`, and
 `joined(separator:)` build a statement from pieces. There is deliberately no initializer from a `String` value.
 
-`&&` and `||` join two conditions, wrapping each in parentheses so that it keeps its meaning. Empty
-`SQL` stands for no condition and is dropped, so a filter can start out empty:
+`&&` and `||` join two conditions, and `!` negates one, wrapping each in parentheses so that it keeps
+its meaning. Empty `SQL` stands for no condition and is dropped, so a filter can start out empty:
 
 ```swift
 var filter: SQL = ""

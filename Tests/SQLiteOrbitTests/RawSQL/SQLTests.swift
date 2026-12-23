@@ -166,6 +166,14 @@ struct SQLTests {
   }
 
   @Test
+  func notNegatesTheWholeCondition() {
+    let condition: SQL = "a = \(1) OR b = \(2)"
+    #expect(!condition == "NOT (a = \(1) OR b = \(2))")
+    #expect((!condition && "c").text == "(NOT (a = ? OR b = ?)) AND (c)")
+    #expect(!("" as SQL) == "")
+  }
+
+  @Test
   func equalityComparesTextAndBindings() {
     let first: SQL = "SELECT \(1)"
     let second: SQL = "SELECT \(1)"

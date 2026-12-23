@@ -330,6 +330,26 @@ extension SQL {
     joiningConditions(lhs, "OR", rhs)
   }
 
+  /// Negates a condition with `NOT`.
+  ///
+  /// The condition is wrapped in parentheses, so all of it is negated. Empty SQL stands for no
+  /// condition, whose negation is no condition either, so it stays empty.
+  ///
+  /// As everywhere in SQL, negating a condition that is `NULL` for a row gives `NULL`, so neither
+  /// the condition nor its negation selects that row.
+  ///
+  /// ```swift
+  /// let isUrgent: SQL = "priority >= \(3) OR is_flagged"
+  /// let query: SQL = "SELECT title FROM reminders WHERE \(!isUrgent)"
+  /// // SELECT title FROM reminders WHERE NOT (priority >= ? OR is_flagged)
+  /// ```
+  ///
+  /// - Parameter condition: The condition to negate, or empty SQL for none.
+  /// - Returns: The negated condition.
+  public static prefix func ! (condition: SQL) -> SQL {
+    condition.isEmpty ? condition : "NOT (\(condition))"
+  }
+
   private static func joiningConditions(_ lhs: SQL, _ keyword: String, _ rhs: SQL) -> SQL {
     if lhs.isEmpty { return rhs }
     if rhs.isEmpty { return lhs }
