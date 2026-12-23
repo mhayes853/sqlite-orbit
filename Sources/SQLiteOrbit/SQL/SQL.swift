@@ -309,6 +309,27 @@ extension SQL {
     joiningConditions(lhs, "AND", rhs)
   }
 
+  /// Joins two conditions with `OR`, so that a row must satisfy at least one.
+  ///
+  /// Each side is wrapped in parentheses, so the result keeps the meaning of both. Empty SQL
+  /// stands for no condition: when either side is empty, the result is the other side as it is,
+  /// rather than a condition every row satisfies.
+  ///
+  /// ```swift
+  /// let isUrgent: SQL = "priority >= \(3)" || "due_date < \(today)"
+  /// // (priority >= ?) OR (due_date < ?)
+  /// ```
+  ///
+  /// As with `Bool`, `&&` binds more tightly than `||`.
+  ///
+  /// - Parameters:
+  ///   - lhs: The first condition, or empty SQL for none.
+  ///   - rhs: The second condition, or empty SQL for none.
+  /// - Returns: A condition either side satisfies, with `lhs`'s parameters ahead of `rhs`'s.
+  public static func || (lhs: SQL, rhs: SQL) -> SQL {
+    joiningConditions(lhs, "OR", rhs)
+  }
+
   private static func joiningConditions(_ lhs: SQL, _ keyword: String, _ rhs: SQL) -> SQL {
     if lhs.isEmpty { return rhs }
     if rhs.isEmpty { return lhs }

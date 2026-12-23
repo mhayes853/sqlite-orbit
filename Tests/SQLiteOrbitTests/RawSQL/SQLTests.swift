@@ -152,6 +152,20 @@ struct SQLTests {
   }
 
   @Test
+  func orParenthesizesBothConditionsAndDropsEmptyOnes() {
+    let a: SQL = "a = \(1)"
+    let b: SQL = "b = \(2)"
+    let c: SQL = "c = \(3)"
+    #expect((a || b) == "(a = \(1)) OR (b = \(2))")
+    #expect((a || b && c).text == "(a = ?) OR ((b = ?) AND (c = ?))")
+    #expect(((a || b) && c).text == "((a = ?) OR (b = ?)) AND (c = ?)")
+    #expect((a || b && c).bindings == [.integer(1), .integer(2), .integer(3)])
+    #expect((a || "") == a)
+    #expect(("" || a) == a)
+    #expect([a, "", b].reduce("", ||) == (a || b))
+  }
+
+  @Test
   func equalityComparesTextAndBindings() {
     let first: SQL = "SELECT \(1)"
     let second: SQL = "SELECT \(1)"
