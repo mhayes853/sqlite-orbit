@@ -67,7 +67,11 @@ its meaning. Empty `SQL` stands for no condition and is dropped, so a filter can
 var filter: SQL = ""
 if let listID { filter = filter && "list_id = \(listID)" }
 if let search { filter = filter && "title LIKE \("%" + search + "%")" }
+let reminders: SQL = "SELECT id, title FROM reminders \(where: filter) ORDER BY id"
 ```
+
+`\(where:)` splices in a `WHERE` clause, or nothing when the condition is empty. A statement then
+applies to every row, so check a condition that could be empty before a `DELETE` or `UPDATE`.
 
 Execution adapters can inspect validated construction parts and reconstruct SQL through public APIs:
 

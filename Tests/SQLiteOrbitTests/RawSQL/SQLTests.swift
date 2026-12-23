@@ -174,6 +174,15 @@ struct SQLTests {
   }
 
   @Test
+  func whereSplicesAClauseOnlyForACondition() {
+    let filter: SQL = "a = \(1)"
+    let filtered: SQL = "SELECT \(0) FROM t \(where: filter && "b = \(2)") LIMIT \(3)"
+    #expect(filtered.text == "SELECT ? FROM t WHERE (a = ?) AND (b = ?) LIMIT ?")
+    #expect(filtered.bindings == [.integer(0), .integer(1), .integer(2), .integer(3)])
+    #expect("SELECT 1 FROM t \(where: "")" as SQL == "SELECT 1 FROM t ")
+  }
+
+  @Test
   func equalityComparesTextAndBindings() {
     let first: SQL = "SELECT \(1)"
     let second: SQL = "SELECT \(1)"

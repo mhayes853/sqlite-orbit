@@ -417,7 +417,8 @@ extension SQL: ExpressibleByStringInterpolation {
   /// Builds ``SQL`` from a string literal.
   ///
   /// A ``ConvertibleToOrbitDatabaseValue`` is bound as a parameter, ``SQL`` is spliced in along
-  /// with its own parameters, and `\(raw:)` and `\(quote:)` splice text in directly.
+  /// with its own parameters, `\(where:)` splices in a condition as a `WHERE` clause, and `\(raw:)`
+  /// and `\(quote:)` splice text in directly.
   ///
   /// ```swift
   /// let query: SQL = """
@@ -510,6 +511,28 @@ extension SQL: ExpressibleByStringInterpolation {
     /// - Parameter identifier: The table, column, or other name to quote.
     public mutating func appendInterpolation(quote identifier: String) {
       appendLiteral(orbitQuoted(identifier, delimiter: "\""))
+    }
+
+    /// Splices in a `WHERE` clause for a condition, or nothing when the condition is empty.
+    ///
+    /// This lets a filter whose parts are all optional be written into a statement without
+    /// checking whether any of them applied.
+    ///
+    /// ```swift
+    /// var filter: SQL = ""
+    /// if let listID { filter = filter && "list_id = \(listID)" }
+    /// let query: SQL = "SELECT title FROM reminders \(where: filter) ORDER BY title"
+    /// ```
+    ///
+    /// - Warning: With an empty condition the statement applies to every row, so
+    ///   `"DELETE FROM reminders \(where: filter)"` deletes them all. Check a condition that could
+    ///   be empty before writing with it.
+    ///
+    /// - Parameter condition: The condition, without its `WHERE`, or empty SQL for none.
+    public mutating func appendInterpolation(where condition: SQL) {
+      guard !condition.isEmpty else { return }
+      appendLiteral("WHERE ")
+      appendInterpolation(condition)
     }
   }
 }
