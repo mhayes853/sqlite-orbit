@@ -57,8 +57,21 @@ Any `ConvertibleToOrbitDatabaseValue` binds as a parameter: the standard library
 `String`, `[UInt8]`, `OrbitDatabaseValue`, their optionals, and your own types. An enum whose raw
 value converts conforms with no body, as in `enum Priority: Int, OrbitDatabaseValueConvertible`.
 `\(quote:)` splices in a quoted identifier, and `\(raw:)` splices in text as it is, for the parts of
-a statement that are chosen at runtime but cannot be bound. `+`, `append`, and `joined(separator:)`
-build a statement from pieces. There is deliberately no initializer from a `String` value.
+a statement that are chosen at runtime but cannot be bound. `+`, `+=`, `append`, and
+`joined(separator:)` build a statement from pieces. There is deliberately no initializer from a `String` value.
+
+`&&` and `||` join two conditions, and `!` negates one, wrapping each in parentheses so that it keeps
+its meaning. Empty `SQL` stands for no condition and is dropped, so a filter can start out empty:
+
+```swift
+var filter: SQL = ""
+if let listID { filter = filter && "list_id = \(listID)" }
+if let search { filter = filter && "title LIKE \("%" + search + "%")" }
+let reminders: SQL = "SELECT id, title FROM reminders \(where: filter) ORDER BY id"
+```
+
+`\(where:)` splices in a `WHERE` clause, or nothing when the condition is empty. A statement then
+applies to every row, so check a condition that could be empty before a `DELETE` or `UPDATE`.
 
 Execution adapters can inspect validated construction parts and reconstruct SQL through public APIs:
 

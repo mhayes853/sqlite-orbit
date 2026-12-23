@@ -247,6 +247,24 @@ public struct SQL: Hashable, Sendable {
     sql.append(rhs)
     return sql
   }
+
+  /// Appends another statement's text and parameters to this one, as ``append(_:)`` does.
+  ///
+  /// The two are joined exactly as they are written, with no space put between them.
+  ///
+  /// ```swift
+  /// var query: SQL = "SELECT title FROM reminders"
+  /// if let limit {
+  ///   query += " LIMIT \(limit)"
+  /// }
+  /// ```
+  ///
+  /// - Parameters:
+  ///   - lhs: The SQL to append to.
+  ///   - rhs: The SQL to append.
+  public static func += (lhs: inout SQL, rhs: SQL) {
+    lhs.append(rhs)
+  }
 }
 
 extension SQL {
@@ -262,6 +280,92 @@ extension SQL {
     hasher.combine(text)
     hasher.combine(bindings)
     hasher.combine(bindingFailure == nil)
+  }
+}
+
+// MARK: - Conditions
+
+extension SQL {
+  /// Joins two conditions with `AND`, so that a row must satisfy both.
+  ///
+  /// Each side is wrapped in parentheses, so an `OR` inside one keeps its meaning. Empty SQL
+  /// stands for no condition: when either side is empty, the result is the other side as it is.
+  ///
+  /// ```swift
+  /// var filter: SQL = "is_completed = \(false)"
+  /// if let listID {
+  ///   filter = filter && "list_id = \(listID)"
+  /// }
+  /// // (is_completed = ?) AND (list_id = ?)
+  /// ```
+  ///
+  /// Since empty SQL is dropped, `conditions.reduce("", &&)` joins any number of conditions.
+  ///
+  /// - Parameters:
+  ///   - lhs: The first condition, or empty SQL for none.
+  ///   - rhs: The second condition, or empty SQL for none.
+  /// - Returns: A condition both sides satisfy, with `lhs`'s parameters ahead of `rhs`'s.
+  public static func && (lhs: SQL, rhs: SQL) -> SQL {
+    joiningConditions(lhs, "AND", rhs)
+  }
+
+  /// Joins two conditions with `OR`, so that a row must satisfy at least one.
+  ///
+  /// Each side is wrapped in parentheses, so the result keeps the meaning of both. Empty SQL
+  /// stands for no condition: when either side is empty, the result is the other side as it is,
+  /// rather than a condition every row satisfies.
+  ///
+  /// ```swift
+  /// let isUrgent: SQL = "priority >= \(3)" || "due_date < \(today)"
+  /// // (priority >= ?) OR (due_date < ?)
+  /// ```
+  ///
+  /// As with `Bool`, `&&` binds more tightly than `||`.
+  ///
+  /// - Parameters:
+  ///   - lhs: The first condition, or empty SQL for none.
+  ///   - rhs: The second condition, or empty SQL for none.
+  /// - Returns: A condition either side satisfies, with `lhs`'s parameters ahead of `rhs`'s.
+  public static func || (lhs: SQL, rhs: SQL) -> SQL {
+    joiningConditions(lhs, "OR", rhs)
+  }
+
+  /// Negates a condition with `NOT`.
+  ///
+  /// The condition is wrapped in parentheses, so all of it is negated. Empty SQL stands for no
+  /// condition, whose negation is no condition either, so it stays empty.
+  ///
+  /// As everywhere in SQL, negating a condition that is `NULL` for a row gives `NULL`, so neither
+  /// the condition nor its negation selects that row.
+  ///
+  /// ```swift
+  /// let isUrgent: SQL = "priority >= \(3) OR is_flagged"
+  /// let query: SQL = "SELECT title FROM reminders WHERE \(!isUrgent)"
+  /// // SELECT title FROM reminders WHERE NOT (priority >= ? OR is_flagged)
+  /// ```
+  ///
+  /// - Parameter condition: The condition to negate, or empty SQL for none.
+  /// - Returns: The negated condition.
+  public static prefix func ! (condition: SQL) -> SQL {
+    condition.isEmpty ? condition : "NOT (\(condition))"
+  }
+
+  private static func joiningConditions(_ lhs: SQL, _ keyword: String, _ rhs: SQL) -> SQL {
+    if lhs.isEmpty { return rhs }
+    if rhs.isEmpty { return lhs }
+    return "(\(lhs)) \(raw: keyword) (\(rhs))"
+  }
+
+  // Whether this holds neither text nor values, which the condition operators read as no
+  // condition. Text of only whitespace is not empty, and neither is a value without text.
+  fileprivate var isEmpty: Bool {
+    parts.allSatisfy { part in
+      switch part {
+      case .text(let text): text.isEmpty
+      case .binding: false
+      case .statement(let text, let bindings): text.isEmpty && bindings.isEmpty
+      }
+    }
   }
 }
 
@@ -313,7 +417,8 @@ extension SQL: ExpressibleByStringInterpolation {
   /// Builds ``SQL`` from a string literal.
   ///
   /// A ``ConvertibleToOrbitDatabaseValue`` is bound as a parameter, ``SQL`` is spliced in along
-  /// with its own parameters, and `\(raw:)` and `\(quote:)` splice text in directly.
+  /// with its own parameters, `\(where:)` splices in a condition as a `WHERE` clause, and `\(raw:)`
+  /// and `\(quote:)` splice text in directly.
   ///
   /// ```swift
   /// let query: SQL = """
@@ -406,6 +511,28 @@ extension SQL: ExpressibleByStringInterpolation {
     /// - Parameter identifier: The table, column, or other name to quote.
     public mutating func appendInterpolation(quote identifier: String) {
       appendLiteral(orbitQuoted(identifier, delimiter: "\""))
+    }
+
+    /// Splices in a `WHERE` clause for a condition, or nothing when the condition is empty.
+    ///
+    /// This lets a filter whose parts are all optional be written into a statement without
+    /// checking whether any of them applied.
+    ///
+    /// ```swift
+    /// var filter: SQL = ""
+    /// if let listID { filter = filter && "list_id = \(listID)" }
+    /// let query: SQL = "SELECT title FROM reminders \(where: filter) ORDER BY title"
+    /// ```
+    ///
+    /// - Warning: With an empty condition the statement applies to every row, so
+    ///   `"DELETE FROM reminders \(where: filter)"` deletes them all. Check a condition that could
+    ///   be empty before writing with it.
+    ///
+    /// - Parameter condition: The condition, without its `WHERE`, or empty SQL for none.
+    public mutating func appendInterpolation(where condition: SQL) {
+      guard !condition.isEmpty else { return }
+      appendLiteral("WHERE ")
+      appendInterpolation(condition)
     }
   }
 }
