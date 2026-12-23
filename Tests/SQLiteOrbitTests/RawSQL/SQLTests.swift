@@ -113,6 +113,15 @@ struct SQLTests {
   }
 
   @Test
+  func addingInPlaceAppends() {
+    var sql: SQL = "SELECT * FROM reminders WHERE id = \(1)"
+    sql += " OR id = \(2)"
+    sql += ""
+    #expect(sql.text == "SELECT * FROM reminders WHERE id = ? OR id = ?")
+    #expect(sql.bindings == [.integer(1), .integer(2)])
+  }
+
+  @Test
   func equalityComparesTextAndBindings() {
     let first: SQL = "SELECT \(1)"
     let second: SQL = "SELECT \(1)"

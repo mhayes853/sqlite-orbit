@@ -57,8 +57,8 @@ Any `ConvertibleToOrbitDatabaseValue` binds as a parameter: the standard library
 `String`, `[UInt8]`, `OrbitDatabaseValue`, their optionals, and your own types. An enum whose raw
 value converts conforms with no body, as in `enum Priority: Int, OrbitDatabaseValueConvertible`.
 `\(quote:)` splices in a quoted identifier, and `\(raw:)` splices in text as it is, for the parts of
-a statement that are chosen at runtime but cannot be bound. `+`, `append`, and `joined(separator:)`
-build a statement from pieces. There is deliberately no initializer from a `String` value.
+a statement that are chosen at runtime but cannot be bound. `+`, `+=`, `append`, and
+`joined(separator:)` build a statement from pieces. There is deliberately no initializer from a `String` value.
 
 Execution adapters can inspect validated construction parts and reconstruct SQL through public APIs:
 

@@ -247,6 +247,24 @@ public struct SQL: Hashable, Sendable {
     sql.append(rhs)
     return sql
   }
+
+  /// Appends another statement's text and parameters to this one, as ``append(_:)`` does.
+  ///
+  /// The two are joined exactly as they are written, with no space put between them.
+  ///
+  /// ```swift
+  /// var query: SQL = "SELECT title FROM reminders"
+  /// if let limit {
+  ///   query += " LIMIT \(limit)"
+  /// }
+  /// ```
+  ///
+  /// - Parameters:
+  ///   - lhs: The SQL to append to.
+  ///   - rhs: The SQL to append.
+  public static func += (lhs: inout SQL, rhs: SQL) {
+    lhs.append(rhs)
+  }
 }
 
 extension SQL {
