@@ -3,8 +3,6 @@
 
   #if canImport(SwiftUI)
     import protocol SwiftUI.DynamicProperty
-    import struct SwiftUI.Environment
-    import struct SwiftUI.State
   #endif
 
   /// A property that observes and writes the singleton row of a ``SingleRowTable``.
@@ -29,18 +27,7 @@
     Value: SingleRowTable & Sendable,
     Value.PrimaryKey.QueryOutput: Equatable & Sendable
   {
-    #if canImport(SwiftUI)
-      private let box: OrbitRowStorage<Value>
-      private let state: SwiftUI.State<OrbitRowStorage<Value>>
-      private let writeGeneration = SwiftUI.State(wrappedValue: 0)
-      private let fetchGeneration = SwiftUI.State(wrappedValue: 0)
-      @Environment(\.orbitDatabase) private var environmentDatabase
-      private var defaultDatabase = OrbitDefaultDatabaseSource()
-
-      private var storage: OrbitRowStorage<Value> { state.wrappedValue }
-    #else
-      private let storage: OrbitRowStorage<Value>
-    #endif
+    @OrbitRowState private var storage: OrbitRowStorage<Value>
 
     /// Creates a property observing this table's singleton row.
     ///
@@ -63,12 +50,7 @@
           scheduler: scheduler
         )
       )
-      #if canImport(SwiftUI)
-        self.box = storage
-        self.state = SwiftUI.State(wrappedValue: storage)
-      #else
-        self.storage = storage
-      #endif
+      _storage = OrbitRowState(wrappedValue: storage)
     }
 
     /// The persisted singleton, or its default when no row has been persisted.
@@ -181,12 +163,7 @@
     extension SingleRow: DynamicProperty {
       /// Reconciles the property SwiftUI built for this render with the one that survived the last.
       public func update() {
-        storage.update(
-          declared: box,
-          database: environmentDatabase ?? defaultDatabase.currentIfConfigured,
-          fetchGeneration: fetchGeneration,
-          writeGeneration: writeGeneration
-        )
+        _storage.reconcile()
       }
     }
   #endif

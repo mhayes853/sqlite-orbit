@@ -3,8 +3,6 @@
 
   #if canImport(SwiftUI)
     import protocol SwiftUI.DynamicProperty
-    import struct SwiftUI.Environment
-    import struct SwiftUI.State
   #endif
 
   /// A property that observes and writes one primary-keyed table row.
@@ -32,18 +30,7 @@
   {
     private let primaryKey: Value.PrimaryKey.QueryOutput
 
-    #if canImport(SwiftUI)
-      private let box: OrbitRowStorage<Value?>
-      private let state: SwiftUI.State<OrbitRowStorage<Value?>>
-      private let writeGeneration = SwiftUI.State(wrappedValue: 0)
-      private let fetchGeneration = SwiftUI.State(wrappedValue: 0)
-      @Environment(\.orbitDatabase) private var environmentDatabase
-      private var defaultDatabase = OrbitDefaultDatabaseSource()
-
-      private var storage: OrbitRowStorage<Value?> { state.wrappedValue }
-    #else
-      private let storage: OrbitRowStorage<Value?>
-    #endif
+    @OrbitRowState private var storage: OrbitRowStorage<Value?>
 
     /// Creates a property observing the row with `primaryKey`.
     ///
@@ -70,12 +57,7 @@
           scheduler: scheduler
         )
       )
-      #if canImport(SwiftUI)
-        self.box = storage
-        self.state = SwiftUI.State(wrappedValue: storage)
-      #else
-        self.storage = storage
-      #endif
+      _storage = OrbitRowState(wrappedValue: storage)
     }
 
     /// The observed row, or `nil` when it does not exist.
@@ -183,12 +165,7 @@
     extension Row: DynamicProperty {
       /// Reconciles the property SwiftUI built for this render with the one that survived the last.
       public func update() {
-        storage.update(
-          declared: box,
-          database: environmentDatabase ?? defaultDatabase.currentIfConfigured,
-          fetchGeneration: fetchGeneration,
-          writeGeneration: writeGeneration
-        )
+        _storage.reconcile()
       }
     }
   #endif
