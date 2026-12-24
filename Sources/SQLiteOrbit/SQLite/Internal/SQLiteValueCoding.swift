@@ -192,6 +192,18 @@
       guard parsed else { return nil }
       self.init(uuid: raw)
     }
+
+    @usableFromInline
+    init(orbitUUIDUTF8 utf8: UnsafeBufferPointer<UInt8>) throws {
+      if let uuid = UUID(orbitUTF8: utf8) {
+        self = uuid
+        return
+      }
+      guard let uuid = UUID(uuidString: String(decoding: utf8, as: UTF8.self)) else {
+        throw InvalidOrbitDatabaseUUIDError()
+      }
+      self = uuid
+    }
   }
 
   @usableFromInline
