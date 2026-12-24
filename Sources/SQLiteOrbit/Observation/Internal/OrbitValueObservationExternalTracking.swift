@@ -45,11 +45,7 @@ final class ExternalTracking: Sendable {
   }
 
   func stop() {
-    let dependencies = activeDependencies.withLock { active in
-      defer { active = nil }
-      return active
-    }
-    dependencies?.cancel()
+    activeDependencies.withLock { $0.take() }?.cancel()
   }
 
   deinit { stop() }

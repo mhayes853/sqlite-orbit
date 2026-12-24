@@ -44,11 +44,7 @@ public struct OrbitSubscription: Sendable {
     deinit { self.cancel() }
 
     func cancel() {
-      let action = self.onCancel.withLock { action in
-        defer { action = nil }
-        return action
-      }
-      action?()
+      self.onCancel.withLock { $0.take() }?()
     }
   }
 }

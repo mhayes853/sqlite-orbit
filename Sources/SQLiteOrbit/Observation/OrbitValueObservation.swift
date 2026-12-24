@@ -1395,11 +1395,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     // A local commit this runtime saw coming was either fetched inside its transaction or judged
     // irrelevant there. Any other commit is refetched after the fact.
     if commit.origin == .local {
-      let pending = state.withLock { state in
-        defer { state.pendingLocal = nil }
-        return state.pendingLocal
-      }
-      switch pending {
+      switch state.withLock({ $0.pendingLocal.take() }) {
       case .skipped:
         return
       case .fetched(let result, let fetch):
@@ -1833,8 +1829,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     let stopped = state.withLock { state -> (Bool, PendingLocal?) in
       guard !state.isStopped else { return (false, nil) }
       state.isStopped = true
-      defer { state.pendingLocal = nil }
-      return (true, state.pendingLocal)
+      return (true, state.pendingLocal.take())
     }
     guard stopped.0 else { return }
     discard(stopped.1)
@@ -1843,11 +1838,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
 
   private func tearDown() {
     externalTracking.stop()
-    let subscription = transactionSubscription.withLock { subscription in
-      defer { subscription = nil }
-      return subscription
-    }
-    subscription?.cancel()
+    transactionSubscription.withLock { $0.take() }?.cancel()
   }
 }
 

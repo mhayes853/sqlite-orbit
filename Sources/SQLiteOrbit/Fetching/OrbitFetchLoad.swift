@@ -70,11 +70,7 @@ final class OrbitFetchLoadLifetime: Sendable {
   }
 
   func cancel() {
-    let action = state.withLock { state -> (@Sendable () -> Void)? in
-      defer { state.onCancel = nil }
-      return state.onCancel
-    }
-    guard let action else { return }
+    guard let action = state.withLock({ $0.onCancel.take() }) else { return }
     action()
     finish(.success(()))
   }
