@@ -219,8 +219,6 @@ actor SQLiteSerialConnectionActor {
   private nonisolated(unsafe) var handle: SQLiteConnection
   private let interrupt: @Sendable () -> Void
   private let suspension: SQLiteWriteSuspension?
-  // Made once rather than for every access, since it depends only on the connection.
-  private let suspensionInterceptor: SQLiteStatementStepInterceptor?
 
   #if _runtime(_multithreaded)
     private let executor: SQLiteConnectionExecutor
@@ -246,7 +244,8 @@ actor SQLiteSerialConnectionActor {
     // with the driver's privilege rather than the application's authorization. The interrupt
     // callback remains valid because this driver owns the connection for its lifetime.
     let authorizer = handle.authorizer
-    (self.interrupt, self.suspensionInterceptor) = try handle.withConnectionAccess { connection in
+    (self.interrupt, handle.settings.pointee.stepInterceptor) = try handle.withConnectionAccess {
+      connection in
       try authorizer.withoutUserAuthorization {
         try authorizer.requiringExecution {
           for setup in driverSetups { try setup(connection) }
@@ -273,49 +272,25 @@ actor SQLiteSerialConnectionActor {
   func withReadConnection<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) async throws -> Result {
-    try await perform { handle, cancellation in
-      try handle.withReadConnection(cancellation: cancellation) { connection in
-        try connection.withSuspension(self.suspensionInterceptor) {
-          try body(connection)
-        }
-      }
-    }
+    try await perform { try $0.withReadConnection(cancellation: $1, body) }
   }
 
   func withWriteConnection<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) async throws -> Result {
-    try await perform { handle, cancellation in
-      try handle.withWriteConnection(cancellation: cancellation) { connection in
-        try connection.withSuspension(self.suspensionInterceptor) {
-          try body(connection)
-        }
-      }
-    }
+    try await perform { try $0.withWriteConnection(cancellation: $1, body) }
   }
 
   nonisolated func withReadConnectionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) throws -> Result {
-    try performBlocking { handle, cancellation in
-      try handle.withReadConnection(cancellation: cancellation) { connection in
-        try connection.withSuspension(self.suspensionInterceptor) {
-          try body(connection)
-        }
-      }
-    }
+    try performBlocking { try $0.withReadConnection(cancellation: $1, body) }
   }
 
   nonisolated func withWriteConnectionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) throws -> Result {
-    try performBlocking { handle, cancellation in
-      try handle.withWriteConnection(cancellation: cancellation) { connection in
-        try connection.withSuspension(self.suspensionInterceptor) {
-          try body(connection)
-        }
-      }
-    }
+    try performBlocking { try $0.withWriteConnection(cancellation: $1, body) }
   }
 
   // Not an access: it runs no SQL, so it needs neither a cancellation token nor the suspension's
@@ -400,25 +375,3 @@ actor SQLiteSerialConnectionActor {
     }
   }
 #endif
-
-// Driver policy composes only public connection capabilities.
-extension SQLiteReadConnection {
-  fileprivate borrowing func withSuspension<Result: ~Copyable>(
-    _ interceptor: SQLiteStatementStepInterceptor?,
-    _ body: () throws -> Result
-  ) rethrows -> Result {
-    guard let interceptor else { return try body() }
-    return try withStatementStepInterceptor(interceptor, perform: body)
-  }
-}
-
-// Driver policy composes only public connection capabilities.
-extension SQLiteWriteConnection {
-  fileprivate borrowing func withSuspension<Result: ~Copyable>(
-    _ interceptor: SQLiteStatementStepInterceptor?,
-    _ body: () throws -> Result
-  ) rethrows -> Result {
-    guard let interceptor else { return try body() }
-    return try withStatementStepInterceptor(interceptor, perform: body)
-  }
-}

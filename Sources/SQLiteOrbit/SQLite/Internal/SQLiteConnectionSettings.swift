@@ -26,6 +26,10 @@ struct SQLiteConnectionSettings: ~Copyable {
   private let configuredBusyPolicy: SQLiteBusyPolicy
   private let configuredForeignKeys: Bool
 
+  // Wraps every step the body of an access takes, for a driver whose writes can be suspended. The
+  // driver's to set, once its connection is open.
+  var stepInterceptor: SQLiteStatementStepInterceptor?
+
   /// The busy policy in effect on the connection.
   private(set) var busyPolicy: SQLiteBusyPolicy
 

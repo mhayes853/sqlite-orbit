@@ -406,7 +406,12 @@ public struct SQLiteConnection: ~Copyable {
     return try authorizer.withHandler(handler) {
       // The connection reaches back to the handle to run its transactions. The address is only
       // valid for this call, which the connection, being nonescapable, cannot outlive.
-      try withUnsafePointer(to: self) { address in try body(address, state) }
+      try withUnsafePointer(to: self) { address in
+        guard let interceptor = settings.pointee.stepInterceptor else {
+          return try body(address, state)
+        }
+        return try withStatementStepInterceptor(interceptor) { try body(address, state) }
+      }
     }
   }
 
