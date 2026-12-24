@@ -89,22 +89,15 @@
         let read = state.withLock {
           ($0.value, valueVersion.value)
         }
-        recordAccess(
+        ExternalAccess(
           id: ObjectIdentifier(valueVersion),
           version: .init(member: read.1, replacement: 0),
           isCurrent: { [valueVersion] in valueVersion.value == read.1 }
         )
+        .record()
         return read.0
       }
-      set {
-        withWholeValueMutation {
-          state.withLock { state in
-            state.value = newValue
-            valueVersion.increment()
-            replacementVersion.increment()
-          }
-        }
-      }
+      set { update { $0 = newValue } }
       _modify {
         var value = self.value
         defer { self.value = value }
@@ -135,7 +128,7 @@
           member: read.2,
           replacement: read.3
         )
-        recordAccess(
+        ExternalAccess(
           id: ObjectIdentifier(read.1),
           version: version,
           isCurrent: { [memberVersion = read.1, replacementVersion] in
@@ -143,19 +136,10 @@
               && replacementVersion.value == version.replacement
           }
         )
+        .record()
         return read.0
       }
-      set {
-        let memberPath = MemberPath(keyPath)
-        withMemberMutation(memberPath) {
-          let path = boxedPath(for: memberPath)
-          state.withLock { state in
-            state.value[keyPath: memberPath.value] = newValue
-            valueVersion.increment()
-            Self.memberVersion(for: path, in: &state).increment()
-          }
-        }
-      }
+      set { update(keyPath) { $0 = newValue } }
       _modify {
         var value = self[dynamicMember: keyPath]
         defer { self[dynamicMember: keyPath] = value }
@@ -170,14 +154,18 @@
     public func update(
       _ operation: (inout Wrapped) throws -> Void
     ) rethrows {
-      try withWholeValueMutation {
-        try state.withLock { state in
-          defer {
-            valueVersion.increment()
-            replacementVersion.increment()
-          }
-          try operation(&state.value)
+      registrar.willSet(self, keyPath: \.value)
+      registrar.willSet(self, keyPath: \.replacementEpoch)
+      defer {
+        registrar.didSet(self, keyPath: \.replacementEpoch)
+        registrar.didSet(self, keyPath: \.value)
+      }
+      try state.withLock { state in
+        defer {
+          valueVersion.increment()
+          replacementVersion.increment()
         }
+        try operation(&state.value)
       }
     }
 
@@ -187,15 +175,20 @@
       _ operation: (inout Member) throws -> Void
     ) rethrows {
       let memberPath = MemberPath(keyPath)
-      try withMemberMutation(memberPath) {
-        let path = boxedPath(for: memberPath)
-        try state.withLock { state in
-          defer {
-            valueVersion.increment()
-            Self.memberVersion(for: path, in: &state).increment()
-          }
-          try operation(&state.value[keyPath: memberPath.value])
+      let path = boxedPath(for: memberPath)
+      let modelPath = modelKeyPath(for: path)
+      registrar.willSet(self, keyPath: modelPath)
+      registrar.willSet(self, keyPath: \.value)
+      defer {
+        registrar.didSet(self, keyPath: \.value)
+        registrar.didSet(self, keyPath: modelPath)
+      }
+      try state.withLock { state in
+        defer {
+          valueVersion.increment()
+          Self.memberVersion(for: path, in: &state).increment()
         }
+        try operation(&state.value[keyPath: memberPath.value])
       }
     }
 
@@ -228,46 +221,6 @@
       let version = VersionToken()
       state.memberVersions[path] = version
       return version
-    }
-
-    private func recordAccess(
-      id: ObjectIdentifier,
-      version: ExternalAccess.Version,
-      isCurrent: @escaping @Sendable () -> Bool
-    ) {
-      ExternalAccess(
-        id: id,
-        version: version,
-        isCurrent: isCurrent
-      )
-      .record()
-    }
-
-    private func withMemberMutation<Member: Sendable, Result: ~Copyable>(
-      _ memberPath: MemberPath<Member>,
-      _ operation: () throws -> Result
-    ) rethrows -> Result {
-      let path = boxedPath(for: memberPath)
-      let modelPath = modelKeyPath(for: path)
-      registrar.willSet(self, keyPath: modelPath)
-      registrar.willSet(self, keyPath: \.value)
-      defer {
-        registrar.didSet(self, keyPath: \.value)
-        registrar.didSet(self, keyPath: modelPath)
-      }
-      return try operation()
-    }
-
-    private func withWholeValueMutation<Result: ~Copyable>(
-      _ operation: () throws -> Result
-    ) rethrows -> Result {
-      registrar.willSet(self, keyPath: \.value)
-      registrar.willSet(self, keyPath: \.replacementEpoch)
-      defer {
-        registrar.didSet(self, keyPath: \.replacementEpoch)
-        registrar.didSet(self, keyPath: \.value)
-      }
-      return try operation()
     }
   }
 #endif
