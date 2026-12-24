@@ -8,5 +8,4 @@ struct SQLiteStatementContext {
   let statements: SQLiteStatementCache
   let authorizer: SQLiteAuthorizerDispatcher
   let observations: SQLiteConnectionEvents
-  let connectionState: SQLiteConnectionState?
 }

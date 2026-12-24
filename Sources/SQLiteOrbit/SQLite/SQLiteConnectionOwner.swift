@@ -210,15 +210,8 @@ public struct SQLiteConnection: ~Copyable {
     _ body: (borrowing SQLiteReadConnection) throws -> Result
   ) throws -> Result {
     try withManagedAccess(cancellation: cancellation) { observations in
-      try withoutTransaction { address, state in
-        try body(
-          SQLiteReadConnection(
-            handle: self,
-            at: address,
-            observations: observations,
-            state: state
-          )
-        )
+      try withoutTransaction { address in
+        try body(SQLiteReadConnection(handle: self, at: address, observations: observations))
       }
     }
   }
@@ -310,15 +303,8 @@ public struct SQLiteConnection: ~Copyable {
     return try withManagedAccess(cancellation: cancellation, commitsPendingChanges: true) {
       observations in
       try beginWritable()
-      return try withoutTransaction { address, state in
-        try body(
-          SQLiteWriteConnection(
-            handle: self,
-            at: address,
-            observations: observations,
-            state: state
-          )
-        )
+      return try withoutTransaction { address in
+        try body(SQLiteWriteConnection(handle: self, at: address, observations: observations))
       }
     }
   }
@@ -371,11 +357,10 @@ public struct SQLiteConnection: ~Copyable {
   // The caller restores the access's settings once this returns, which is after any transaction
   // left open has been rolled back: SQLite ignores `PRAGMA foreign_keys` inside one.
   private borrowing func withoutTransaction<Result: ~Copyable>(
-    _ body: (UnsafePointer<SQLiteConnection>, SQLiteConnectionState) throws -> Result
+    _ body: (UnsafePointer<SQLiteConnection>) throws -> Result
   ) throws -> Result {
-    let state = SQLiteConnectionState()
-    // Declared before the handler below is installed, so that it runs after the handler has been
-    // taken back off: the rollback is itself transaction control, which the handler would refuse.
+    // Declared before transaction control is restricted below, so that it runs after the
+    // restriction is lifted: the rollback is itself transaction control.
     defer {
       // Raw native access can still leave a transaction open. Roll it back so its locks and
       // uncommitted changes cannot survive into the next access.
@@ -383,24 +368,16 @@ public struct SQLiteConnection: ~Copyable {
         rollbackIgnoringFailure()
       }
     }
-    // Outside a transaction each statement commits on its own, which is what tells the
-    // connection when to report a change as committed. A statement that began or ended a
-    // transaction behind its back would leave it reporting commits that have not happened, so
-    // only the connection's own `transaction` may run one.
-    let handler: SQLiteAuthorizerDispatcher.Handler = { authorization in
-      switch authorization.action {
-      case .transaction, .savepoint: state.isInTransaction ? .allow : .deny
-      default: .allow
-      }
-    }
-    return try authorizer.withHandler(handler) {
+    // Outside a transaction each statement commits on its own, so only the connection's own
+    // `transaction` may begin or end a transaction or savepoint.
+    return try authorizer.withTransactionControlRestricted {
       // The connection reaches back to the handle to run its transactions. The address is only
       // valid for this call, which the connection, being nonescapable, cannot outlive.
       try withUnsafePointer(to: self) { address in
         guard let interceptor = settings.pointee.stepInterceptor else {
-          return try body(address, state)
+          return try body(address)
         }
-        return try withStatementStepInterceptor(interceptor) { try body(address, state) }
+        return try withStatementStepInterceptor(interceptor) { try body(address) }
       }
     }
   }

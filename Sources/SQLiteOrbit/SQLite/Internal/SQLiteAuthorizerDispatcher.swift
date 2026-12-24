@@ -49,9 +49,13 @@ struct SQLiteRawAuthorization {
 /// so internal recording handlers do not invalidate prepared statements. Application policy changes
 /// explicitly invalidate the cache and advance the authorization generation.
 final class SQLiteAuthorizerDispatcher {
-  typealias Handler = (SQLiteRawAuthorization) -> SQLiteAuthorizationDecision
+  private enum TransactionControl {
+    case unrestricted
+    case disallowed
+    case insideTransaction
+  }
 
-  private var handlers: [Handler] = []
+  private var transactionControl = TransactionControl.unrestricted
   // What SQLite has authorized since the outermost `recordingAuthorizations` call in progress
   // began. Each call takes what was added while it ran, so nested calls share the one log rather
   // than each appending to a list of its own. These are kept here rather than captured by a
@@ -141,12 +145,30 @@ final class SQLiteAuthorizerDispatcher {
     try library.pointee.check(code, on: connection)
   }
 
-  func withHandler<Result: ~Copyable>(
-    _ handler: @escaping Handler,
-    perform operation: () throws -> Result
+  var forbidsTransactionControl: Bool { transactionControl == .disallowed }
+  var isInTransaction: Bool { transactionControl == .insideTransaction }
+
+  func withTransactionControlRestricted<Result: ~Copyable>(
+    _ operation: () throws -> Result
   ) rethrows -> Result {
-    handlers.append(handler)
-    defer { handlers.removeLast() }
+    let previous = transactionControl
+    transactionControl = .disallowed
+    defer { transactionControl = previous }
+    return try operation()
+  }
+
+  func inTransaction<Result: ~Copyable>(_ operation: () throws -> Result) rethrows -> Result {
+    precondition(
+      transactionControl != .insideTransaction,
+      """
+      A connection's transaction cannot be nested inside another one: the inner BEGIN would fail \
+      and its rollback would end the outer transaction. Use a savepoint inside the transaction \
+      already in hand.
+      """
+    )
+    let previous = transactionControl
+    transactionControl = .insideTransaction
+    defer { transactionControl = previous }
     return try operation()
   }
 
@@ -182,7 +204,11 @@ final class SQLiteAuthorizerDispatcher {
       }
     }
     if recordingDepth > 0 { recorded.append(authorization) }
-    for handler in handlers { combine(handler(authorization)) }
+    if transactionControl == .disallowed,
+      authorization.action == .transaction || authorization.action == .savepoint
+    {
+      decision = .deny
+    }
     // The request is only made for a policy to see, since making one copies every argument into
     // an action.
     if !isUserAuthorizationSuspended, policy != nil || !scopedPolicies.isEmpty {

@@ -62,7 +62,6 @@ public struct SQLiteReadTransaction: SQLiteTransaction, ~Copyable, ~Escapable {
   init(
     handle: borrowing SQLiteConnection,
     observations: SQLiteConnectionEvents,
-    connectionState: SQLiteConnectionState? = nil,
     queryOnlySettings: UnsafeMutablePointer<SQLiteConnectionSettings>? = nil
   ) {
     self.access = SQLiteConnectionAccess(handle: handle)
@@ -71,8 +70,7 @@ public struct SQLiteReadTransaction: SQLiteTransaction, ~Copyable, ~Escapable {
       library: handle.library,
       statements: handle.statements,
       authorizer: handle.authorizer,
-      observations: observations,
-      connectionState: connectionState
+      observations: observations
     )
     self.queryOnlySettings = queryOnlySettings
   }
@@ -208,14 +206,9 @@ public struct SQLiteWriteTransaction: OrbitDatabaseWriteTransaction, SQLiteTrans
   @_lifetime(borrow handle)
   init(
     handle: borrowing SQLiteConnection,
-    observations: SQLiteConnectionEvents,
-    connectionState: SQLiteConnectionState? = nil
+    observations: SQLiteConnectionEvents
   ) {
-    self.base = SQLiteReadTransaction(
-      handle: handle,
-      observations: observations,
-      connectionState: connectionState
-    )
+    self.base = SQLiteReadTransaction(handle: handle, observations: observations)
   }
 
   /// The underlying `sqlite3 *`.

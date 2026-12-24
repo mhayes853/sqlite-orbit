@@ -153,7 +153,7 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
     // Preparation-time authorization does not run again when a cached statement is reused.
     // Consult the live scope here, before any SQL executes or observations are published.
     if compiledStatement?.controlsTransactions == true,
-      context.connectionState?.isInTransaction == false
+      context.authorizer.forbidsTransactionControl
     {
       isExhausted = true
       throw SQLiteError(
