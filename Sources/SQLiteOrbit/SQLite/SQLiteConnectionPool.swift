@@ -104,11 +104,9 @@ public final class SQLiteConnectionPool: OrbitSuspendable {
       )
     }
     self.scheduler = SQLitePoolScheduler(
+      path: path,
       maximumReaders: readerCount,
-      openReader: { try openReader(nil) },
-      openReaderAsynchronously: {
-        try await SQLiteSerialConnection.openOnOwnExecutor(path: path, openReader)
-      },
+      openReader: openReader,
       writers: writers
     )
     self.writerSuspensions = suspensions
@@ -120,14 +118,18 @@ public final class SQLiteConnectionPool: OrbitSuspendable {
   public func withReadConnection<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) async throws -> Result {
-    try await scheduler.readWithoutTransaction(body)
+    let lease = try await scheduler.acquire(.read)
+    defer { scheduler.release(lease) }
+    return try await lease.connection!.withReadConnection(body)
   }
 
   /// Lends a writer after earlier loans finish, holding later loans until it returns.
   public func withWriteConnection<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) async throws -> Result {
-    try await scheduler.writeWithoutTransaction(body)
+    let lease = try await scheduler.acquire(.barrierWrite)
+    defer { scheduler.release(lease) }
+    return try await lease.connection!.withWriteConnection(body)
   }
 
   /// Lends a writer that may overlap readers and other concurrent writer loans.
@@ -135,7 +137,9 @@ public final class SQLiteConnectionPool: OrbitSuspendable {
   public func withConcurrentWriteConnection<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) async throws -> Result {
-    try await scheduler.writeWithoutTransaction(concurrent: true, body)
+    let lease = try await scheduler.acquire(.concurrentWrite)
+    defer { scheduler.release(lease) }
+    return try await lease.connection!.withWriteConnection(body)
   }
 
   /// Lends a reader, blocking the calling thread. Never call from a cooperative task. May open a
@@ -143,14 +147,18 @@ public final class SQLiteConnectionPool: OrbitSuspendable {
   public func withReadConnectionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) throws -> Result {
-    try scheduler.readWithoutTransactionBlocking(body)
+    let lease = try scheduler.acquireBlocking(.read)
+    defer { scheduler.release(lease) }
+    return try lease.connection!.withReadConnectionBlocking(body)
   }
 
   /// Lends a writer as a barrier, blocking the calling thread. Never call from a cooperative task.
   public func withWriteConnectionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) throws -> Result {
-    try scheduler.writeWithoutTransactionBlocking(body)
+    let lease = try scheduler.acquireBlocking(.barrierWrite)
+    defer { scheduler.release(lease) }
+    return try lease.connection!.withWriteConnectionBlocking(body)
   }
 
   /// Lends a concurrent writer, blocking the calling thread. Never call from a cooperative task.
@@ -158,7 +166,9 @@ public final class SQLiteConnectionPool: OrbitSuspendable {
   public func withConcurrentWriteConnectionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) throws -> Result {
-    try scheduler.writeWithoutTransactionBlocking(concurrent: true, body)
+    let lease = try scheduler.acquireBlocking(.concurrentWrite)
+    defer { scheduler.release(lease) }
+    return try lease.connection!.withWriteConnectionBlocking(body)
   }
 
   /// Captures the finite set of writer loans active now. Later loans do not extend the wait.
