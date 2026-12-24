@@ -170,22 +170,19 @@
     // Runs a plan's statement once, straight from the connection's cache, without the prepared
     // statement a bulk insert runs, which a single row would pay to make and destroy.
     private borrowing func runInsert<Row>(_ plan: SQLiteInsertPlan, _ row: Row) throws {
-      try withOrbitCursor(
-        SQLiteRowCursor(
-          plan.query,
-          cached: true,
-          requiresReadOnly: false,
-          binding: { statement, library in
-            try withUnsafePointer(to: row) {
-              try SQLiteInsertArguments(plan: plan, library: library, statement: statement)
-                .bind(row: $0)
-            }
-          },
-          context: base.context
-        )
-      ) { cursor in
-        while try cursor.next() != nil {}
-      }
+      try SQLiteRowCursor(
+        plan.query,
+        cached: true,
+        requiresReadOnly: false,
+        binding: { statement, library in
+          try withUnsafePointer(to: row) {
+            try SQLiteInsertArguments(plan: plan, library: library, statement: statement)
+              .bind(row: $0)
+          }
+        },
+        context: base.context
+      )
+      .runToCompletion()
     }
   }
 #endif

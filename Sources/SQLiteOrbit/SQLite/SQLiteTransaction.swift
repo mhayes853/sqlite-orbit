@@ -352,8 +352,7 @@ public struct SQLiteWriteTransaction: OrbitDatabaseWriteTransaction, SQLiteTrans
   ///   - cached: Whether the connection may reuse a prepared statement for this SQL.
   /// - Throws: A ``SQLiteError`` when the statement fails.
   public borrowing func execute(_ sql: SQL, cached: Bool) throws {
-    var cursor = try base.cursor(for: sql, cached: cached, requiresReadOnly: false)
-    while try cursor.next() != nil {}
+    try base.cursor(for: sql, cached: cached, requiresReadOnly: false).runToCompletion()
   }
 
   /// Runs SQL that may write to completion through the connection's cache of prepared statements,

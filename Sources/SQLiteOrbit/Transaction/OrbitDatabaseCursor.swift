@@ -47,6 +47,14 @@ extension OrbitDatabaseRowCursor where Self: ~Copyable & ~Escapable {
       try body(&row)
     }
   }
+
+  // Steps to the end, discarding every row, as a statement run only for its effect is.
+  // Inlined, so that a run made for every inserted row does not move its cursor to get here.
+  @inlinable
+  @inline(__always)
+  consuming func runToCompletion() throws {
+    while try next() != nil {}
+  }
 }
 
 // Swift 6.3 deinitializes the uninitialized result of a throwing call when the caller binds a

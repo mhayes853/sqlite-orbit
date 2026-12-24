@@ -166,6 +166,7 @@ public struct SQLitePreparedStatement: ~Copyable, ~Escapable {
   }
 
   // Steps a run whose arguments are bound to completion, discarding its rows.
+  // Spelled out rather than left to the cursor, whose own method costs a bulk insert more per row.
   mutating func runToCompletion() throws {
     try withOrbitCursor(runCursor()) { cursor in
       while try cursor.next() != nil {}

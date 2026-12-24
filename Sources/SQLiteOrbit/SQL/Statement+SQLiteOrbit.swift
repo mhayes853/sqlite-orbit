@@ -135,9 +135,7 @@
   extension OrbitDatabaseReadTransaction where Self: ~Copyable & ~Escapable {
     // Steps SQL that only reads to completion, discarding its rows.
     fileprivate borrowing func executeReadOnly(_ sql: SQL) throws {
-      try withOrbitCursor(try rowCursor(sql, cached: true)) { cursor in
-        while try cursor.next() != nil {}
-      }
+      try rowCursor(sql, cached: true).runToCompletion()
     }
   }
 
