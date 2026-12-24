@@ -236,12 +236,10 @@ public struct SQLiteReadConnection: SQLiteTransaction, ~Copyable, ~Escapable {
     _ body: (borrowing SQLiteReadTransaction) throws -> Result
   ) throws -> Result {
     try state.inTransaction {
-      if let observer {
-        return try withObservation(observer) {
-          try handle.pointee.runRead(observations: base.context.observations, body)
-        }
+      let observations = base.context.observations
+      return try observations.withObservation(observer) {
+        try handle.pointee.runRead(observations: observations, body)
       }
-      return try handle.pointee.runRead(observations: base.context.observations, body)
     }
   }
 }
@@ -665,21 +663,11 @@ public struct SQLiteWriteConnection: SQLiteTransaction, ~Copyable, ~Escapable {
     observer: (any OrbitDatabaseTransactionObserver)? = nil,
     _ body: (borrowing SQLiteWriteTransaction) throws -> Result
   ) throws -> Result {
-    return try state.inTransaction {
-      if let observer {
-        return try withObservation(observer) {
-          try handle.pointee.runWrite(
-            mode: mode,
-            observations: base.base.context.observations,
-            body
-          )
-        }
+    try state.inTransaction {
+      let observations = base.base.context.observations
+      return try observations.withObservation(observer) {
+        try handle.pointee.runWrite(mode: mode, observations: observations, body)
       }
-      return try handle.pointee.runWrite(
-        mode: mode,
-        observations: base.base.context.observations,
-        body
-      )
     }
   }
 
