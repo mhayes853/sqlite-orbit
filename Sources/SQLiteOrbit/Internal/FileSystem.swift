@@ -74,19 +74,10 @@ enum FileSystem {
     #if os(Windows)
       return wideString { GetCurrentDirectoryW($1, $0) }.map(FilePath.init(windowsPath:))
     #else
-      var capacity = 1024
-      while true {
-        var buffer = [CChar](repeating: 0, count: capacity)
-        let path = buffer.withUnsafeMutableBufferPointer { buffer -> FilePath? in
-          guard getcwd(buffer.baseAddress, buffer.count) != nil else { return nil }
-          return FilePath(String(cString: buffer.baseAddress!))
-        }
-        if let path {
-          return path
-        }
-        guard errno == ERANGE else { return nil }
-        capacity *= 2
-      }
+      // Every C library here allocates a buffer long enough when it is given none.
+      guard let path = getcwd(nil, 0) else { return nil }
+      defer { free(path) }
+      return FilePath(String(cString: path))
     #endif
   }
 
