@@ -1179,19 +1179,6 @@ private final class OrbitValueObservationDefinition<Value: Sendable>: Sendable {
   }
 }
 
-private struct OrbitValueObservationDelivery: Sendable {
-  static let idle = Self()
-
-  var shouldDrain = false
-
-  var didFail = false
-}
-
-private struct OrbitValueObservationAcceptance: Sendable {
-  let delivery: OrbitValueObservationDelivery
-  let requiresObservableRefetch: Bool
-}
-
 private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabaseTransactionObserver
 {
   private enum PendingLocal: Sendable {
@@ -1359,16 +1346,10 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
 
     events.willFetch()
     let result = Result { try database.readBlocking { try self.fetch($0) } }
-    let delivery = state.withLock { state -> OrbitValueObservationDelivery in
-      let floor = state.advertisement.endFetch(fetch)
-      guard !state.isStopped, !state.reads.initialFetchCompleted else {
-        discard(result)
-        return .idle
-      }
-      return accept(result, source: .initial, floor: floor, state: &state)?.delivery ?? .idle
+    finish(fetch, with: result, from: isolation) { state, floor in
+      guard !state.reads.initialFetchCompleted else { return nil }
+      return accept(result, source: .initial, floor: floor, state: &state)?.shouldDrain
     }
-    advertiseObservedRegion()
-    deliver(delivery, from: isolation)
   }
 
   // MARK: - Transactions
@@ -1471,29 +1452,21 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     _ result: Result<OrbitValueObservationFetchOutput, any Error>,
     fetch: UInt64
   ) {
-    let delivery = state.withLock { state -> OrbitValueObservationDelivery in
-      let floor = state.advertisement.endFetch(fetch)
-      guard !state.isStopped else {
-        discard(result)
-        return .idle
-      }
-      guard
-        let acceptance = accept(
-          result,
-          source: .transaction(.local),
-          floor: floor,
-          state: &state
-        )
-      else { return .idle }
+    finish(fetch, with: result, from: nil) { state, floor in
+      let acceptance = accept(
+        result,
+        source: .transaction(.local),
+        floor: floor,
+        state: &state
+      )
+      guard let acceptance else { return nil }
       // The fetch inside this transaction includes every commit visible before this one, so it
       // also satisfies an older external invalidation whose read has not completed yet.
       state.reads.supersedePendingRead()
       state.refetches.supersedePendingFetch()
       state.dropOutstandingInvalidations()
-      return acceptance.delivery
+      return acceptance.shouldDrain
     }
-    advertiseObservedRegion()
-    deliver(delivery, from: nil)
   }
 
   // MARK: - Reads
@@ -1603,33 +1576,22 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
 
     events.willFetch()
     let result = await read()
-    let completed = state.withLock {
-      state -> (
-        result: OrbitValueObservationFetchResult,
-        delivery: OrbitValueObservationDelivery
-      ) in
-      let floor = state.advertisement.endFetch(fetch)
-      guard !state.isStopped else {
-        discard(result)
-        return (.cancelled, .idle)
-      }
-      if behavior == .ifCurrent, !state.refetches.isCurrent(request) {
+    var outcome = OrbitValueObservationFetchResult.cancelled
+    // This advertises before returning, so that a withheld fetch the controller makes again reads
+    // what it read under an advertisement that covers it.
+    finish(fetch, with: result, from: nil) { state, floor in
+      guard behavior == .force || state.refetches.isCurrent(request),
+        let acceptance = accept(
+          result,
+          source: request.source,
+          floor: floor,
+          refetchBehavior: behavior,
+          state: &state
+        )
+      else {
         state.refetches.finishSupersededFetch()
-        discard(result)
-        return (.superseded, .idle)
-      }
-
-      let acceptance = accept(
-        result,
-        source: request.source,
-        floor: floor,
-        isRefetch: true,
-        forcingPublication: behavior == .force,
-        state: &state
-      )
-      guard let acceptance else {
-        state.refetches.finishSupersededFetch()
-        return (.superseded, .idle)
+        outcome = .superseded
+        return nil
       }
 
       state.refetches.finishPublishedFetch()
@@ -1638,13 +1600,10 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
         state.refetches.require(source: .observable)
         state.refetchReasons.insert(.observableChange)
       }
-      return (.published, acceptance.delivery)
+      outcome = .published
+      return acceptance.shouldDrain
     }
-    // Before returning, so that a withheld fetch the controller makes again reads what it read
-    // under an advertisement that covers it.
-    advertiseObservedRegion()
-    deliver(completed.delivery, from: nil)
-    return completed.result
+    return outcome
   }
 
   private func finishRefetching(conclusively: Bool, startedAt invalidationRevision: UInt64) {
@@ -1680,28 +1639,44 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     request: OrbitValueObservationFetchRequest,
     fetch: UInt64
   ) {
-    let completed = state.withLock {
-      state -> (OrbitValueObservationDelivery, OrbitValueObservationFetchRequest?) in
-      let floor = state.advertisement.endFetch(fetch)
-      guard !state.isStopped else {
-        discard(result)
-        return (.idle, nil)
-      }
-      let delivery: OrbitValueObservationDelivery
-      if state.reads.completeRead(request) {
-        delivery =
-          accept(result, source: request.source, floor: floor, state: &state)?.delivery ?? .idle
-      } else {
-        discard(result)
-        delivery = .idle
-      }
+    var next: OrbitValueObservationFetchRequest?
+    finish(fetch, with: result, from: nil) { state, floor in
+      let shouldDrain =
+        state.reads.completeRead(request)
+        ? accept(result, source: request.source, floor: floor, state: &state)?.shouldDrain : nil
       // Accepting a failure ends the observation, and an ended observation reads no further.
-      guard !state.isStopped else { return (delivery, nil) }
-      return (delivery, state.reads.takeRequestIfPossible())
+      if !state.isStopped { next = state.reads.takeRequestIfPossible() }
+      return shouldDrain
+    }
+    start(next)
+  }
+
+  /// Ends a fetch, has `accept` decide what becomes of its result, then advertises what the
+  /// observation now reads and delivers what was published.
+  ///
+  /// - Parameters:
+  ///   - fetch: The fetch, as the advertisement tracks it.
+  ///   - result: The fetch's outcome, which is discarded unless it is accepted.
+  ///   - isolation: The actor the caller is isolated to.
+  ///   - accept: Receives the state and the region the database honored for all of the fetch's
+  ///     duration, unless the observation has stopped. Returns whether the caller has publications
+  ///     to deliver, or `nil` if it did not accept the result.
+  private func finish(
+    _ fetch: UInt64,
+    with result: Result<OrbitValueObservationFetchOutput, any Error>,
+    from isolation: isolated (any Actor)?,
+    _ accept: (inout State, _ floor: OrbitDatabaseRegion) -> Bool?
+  ) {
+    let shouldDrain = state.withLock { state in
+      let floor = state.advertisement.endFetch(fetch)
+      guard !state.isStopped, let shouldDrain = accept(&state, floor) else {
+        discard(result)
+        return false
+      }
+      return shouldDrain
     }
     advertiseObservedRegion()
-    deliver(completed.0, from: nil)
-    start(completed.1)
+    deliver(shouldDrain: shouldDrain, from: isolation)
   }
 
   /// Accepts a fetch and publishes its outcome.
@@ -1712,87 +1687,55 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
   ///   - floor: The region the database honored for all of the fetch's duration. A fetch that read
   ///     beyond it may have missed a commit, so it is followed by another once
   ///     `advertiseObservedRegion()` has registered what it read.
-  ///   - isRefetch: Whether the fetch was made by a refetch controller, which can make it again.
-  ///     Such a fetch that read beyond `floor` is withheld and required again rather than
-  ///     published, sparing subscribers a value followed at once by one likely the same.
-  ///   - forcingPublication: Whether to publish even though the fetch may be stale.
+  ///   - refetchBehavior: How a refetch controller asked to publish the fetch, or `nil` if none
+  ///     made it. A controller can make a fetch again, so one that is not forced and read beyond
+  ///     `floor` is withheld and required again rather than published, sparing subscribers a value
+  ///     followed at once by one likely the same. A forced one is published even if it is stale.
   ///   - state: The runtime's state.
-  /// - Returns: What accepting the fetch requires, or `nil` if it was not accepted.
+  /// - Returns: Whether the caller has publications to deliver, and whether a dependency changed
+  ///   since the fetch read it, or `nil` if the fetch was not accepted and is to be discarded.
   private func accept(
     _ result: Result<OrbitValueObservationFetchOutput, any Error>,
     source: OrbitValueObservationSource,
     floor: OrbitDatabaseRegion,
-    isRefetch: Bool = false,
-    forcingPublication: Bool = false,
+    refetchBehavior: OrbitValueObservationPublicationBehavior? = nil,
     state: inout State
-  ) -> OrbitValueObservationAcceptance? {
-    let outcome: Result<OrbitValueObservationChange<Value>, any Error>
+  ) -> (shouldDrain: Bool, requiresObservableRefetch: Bool)? {
+    let event: OrbitValueObservationPublicationEvent<Value>
+    let subscribers: [OrbitValueObservationSubscriber<Value>]
     var requiresObservableRefetch = false
-    switch result {
-    case .success(let output):
-      let isCovered = floor.contains(output.output.region)
-      if isRefetch, !forcingPublication, !isCovered {
+    do {
+      let fetched = try result.get()
+      let region = fetched.output.region
+      let isCovered = floor.contains(region)
+      if refetchBehavior == .ifCurrent, !isCovered {
         // What it read joins the observed region, so the advertisement covers it before the
         // fetch is made again.
-        state.observedRegion?.formUnion(output.output.region)
+        state.observedRegion?.formUnion(region)
         state.refetches.require(source: source)
-        output.dependencies?.cancel()
         return nil
       }
-      let dependenciesAreCurrent = externalTracking.accept(output.dependencies)
-      guard dependenciesAreCurrent || forcingPublication else { return nil }
-      requiresObservableRefetch = !dependenciesAreCurrent
+      requiresObservableRefetch = !externalTracking.accept(fetched.dependencies)
+      guard !requiresObservableRefetch || refetchBehavior == .force else { return nil }
       completeInitialFetch(state: &state)
-      state.observedRegion = output.output.region
+      state.observedRegion = region
       state.owesCoveringFetch = !isCovered
-      do {
-        guard let value = try pipeline.reduce(output.output.payload) else {
-          let subscribers = state.subscribers.publishNoEmission(source: source)
-          let publication = OrbitValueObservationPublication<Value>(
-            event: .noEmission(source: source),
-            subscribers: subscribers
-          )
-          let delivery =
-            subscribers.isEmpty
-            ? .idle
-            : OrbitValueObservationDelivery(
-              shouldDrain: state.deliveries.enqueue(publication)
-            )
-          return OrbitValueObservationAcceptance(
-            delivery: delivery,
-            requiresObservableRefetch: requiresObservableRefetch
-          )
-        }
-        outcome = .success(OrbitValueObservationChange(value: value, source: source))
-      } catch {
-        outcome = .failure(error)
+      if let value = try pipeline.reduce(fetched.output.payload) {
+        let change = OrbitValueObservationChange(value: value, source: source)
+        event = .outcome(.success(change))
+        subscribers = state.subscribers.publish(change)
+      } else {
+        event = .noEmission(source: source)
+        subscribers = state.subscribers.publishNoEmission(source: source)
       }
-    case .failure(let error):
+    } catch {
       completeInitialFetch(state: &state)
-      outcome = .failure(error)
-    }
-
-    let owed: [OrbitValueObservationSubscriber<Value>]
-    var didFail = false
-    switch outcome {
-    case .success(let change):
-      owed = state.subscribers.publish(change)
-    case .failure(let error):
       state.isStopped = true
-      didFail = true
-      owed = state.subscribers.fail(error)
+      event = .outcome(.failure(error))
+      subscribers = state.subscribers.fail(error)
     }
-    let publication = OrbitValueObservationPublication(
-      event: .outcome(outcome),
-      subscribers: owed
-    )
-    return OrbitValueObservationAcceptance(
-      delivery: OrbitValueObservationDelivery(
-        shouldDrain: state.deliveries.enqueue(publication),
-        didFail: didFail
-      ),
-      requiresObservableRefetch: requiresObservableRefetch
-    )
+    let publication = OrbitValueObservationPublication(event: event, subscribers: subscribers)
+    return (state.deliveries.enqueue(publication), requiresObservableRefetch)
   }
 
   /// Marks the initial read done, dropping the invalidations it answered.
@@ -1862,26 +1805,20 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     case .success(false):
       break
     case .failure(let error):
-      let delivery = state.withLock { state -> OrbitValueObservationDelivery in
-        guard !state.isStopped else { return .idle }
-        return accept(.failure(error), source: .observable, floor: .empty, state: &state)?
-          .delivery ?? .idle
+      let acceptance = state.withLock { state in
+        state.isStopped
+          ? nil : accept(.failure(error), source: .observable, floor: .empty, state: &state)
       }
-      deliver(delivery, from: nil)
+      deliver(shouldDrain: acceptance?.shouldDrain ?? false, from: nil)
     }
   }
 
   // MARK: - Delivery
 
-  private func deliver(
-    _ delivery: OrbitValueObservationDelivery,
-    from isolation: isolated (any Actor)?
-  ) {
-    if delivery.didFail {
-      externalTracking.stop()
-      stopObservingTransactions()
-    }
-    guard delivery.shouldDrain else { return }
+  private func deliver(shouldDrain: Bool, from isolation: isolated (any Actor)?) {
+    // An observation a failure ended lets go of everything it watches before anyone is told.
+    if !isActive { tearDown() }
+    guard shouldDrain else { return }
     while let publication = state.withLock({ $0.deliveries.next() }) {
       if case .outcome(.failure(let error)) = publication.event { events.didFail(error) }
       for subscriber in publication.subscribers {
@@ -1901,11 +1838,11 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     }
     guard stopped.0 else { return }
     discard(stopped.1)
-    externalTracking.stop()
-    stopObservingTransactions()
+    tearDown()
   }
 
-  private func stopObservingTransactions() {
+  private func tearDown() {
+    externalTracking.stop()
     let subscription = transactionSubscription.withLock { subscription in
       defer { subscription = nil }
       return subscription
