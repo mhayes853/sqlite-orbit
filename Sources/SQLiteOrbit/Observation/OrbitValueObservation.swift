@@ -421,7 +421,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
     public static func trackingAll<QueryValue: QueryRepresentable>(
       _ query: some Statement<QueryValue>
     ) -> Self where Value == [QueryValue.QueryOutput] {
-      trackingAllValues(query.query, as: QueryValue.self)
+      tracking(query.allRowsRequest())
     }
 
     /// Creates an observation that fetches the first value a Structured Queries statement selects.
@@ -441,7 +441,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
     public static func trackingOne<QueryValue: QueryRepresentable>(
       _ query: some Statement<QueryValue>
     ) -> Self where Value == QueryValue.QueryOutput? {
-      trackingOneValue(query.query, as: QueryValue.self)
+      tracking(query.firstRowRequest())
     }
 
     /// Creates an observation that fetches every tuple a Structured Queries statement selects.
@@ -459,7 +459,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
     public static func trackingAll<each QueryValue: QueryRepresentable>(
       _ query: some Statement<(repeat each QueryValue)>
     ) -> Self where Value == [(repeat (each QueryValue).QueryOutput)] {
-      trackingAllTuples(query.query, as: (repeat each QueryValue).self)
+      tracking(query.allRowsRequest())
     }
 
     /// Creates an observation that fetches the first tuple a Structured Queries statement
@@ -472,7 +472,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
     public static func trackingOne<each QueryValue: QueryRepresentable>(
       _ query: some Statement<(repeat each QueryValue)>
     ) -> Self where Value == (repeat (each QueryValue).QueryOutput)? {
-      trackingOneTuple(query.query, as: (repeat each QueryValue).self)
+      tracking(query.firstRowRequest())
     }
 
     /// Creates an observation that fetches every row of a table query.
@@ -486,7 +486,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
     public static func trackingAll<S: SelectStatement>(
       _ query: S
     ) -> Self where S.QueryValue == (), S.Joins == (), Value == [S.From.QueryOutput] {
-      trackingAllValues(query.query, as: S.From.self)
+      tracking(query.allRowsRequest())
     }
 
     /// Creates an observation that fetches the first row of a table query.
@@ -502,7 +502,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
     public static func trackingOne<S: SelectStatement>(
       _ query: S
     ) -> Self where S.QueryValue == (), S.Joins == (), Value == S.From.QueryOutput? {
-      trackingOneValue(query.asSelect().limit(1).query, as: S.From.self)
+      tracking(query.asSelect().limit(1).firstRowRequest())
     }
 
     /// Creates an observation that fetches every row of a joined table query.
@@ -530,8 +530,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
       Value
         == [(S.From.QueryOutput, FirstJoin.QueryOutput, repeat (each AdditionalJoin).QueryOutput)]
     {
-      let query = query.selectStar().query
-      return trackingAllTuples(query, as: (S.From, FirstJoin, repeat each AdditionalJoin).self)
+      tracking(query.selectStar().allRowsRequest())
     }
 
     /// Creates an observation that fetches the first row of a joined table query.
@@ -556,64 +555,14 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
           S.From.QueryOutput, FirstJoin.QueryOutput, repeat (each AdditionalJoin).QueryOutput
         )?
     {
-      let query = query.asSelect().limit(1).selectStar().query
-      return trackingOneTuple(query, as: (S.From, FirstJoin, repeat each AdditionalJoin).self)
+      tracking(query.asSelect().limit(1).selectStar().firstRowRequest())
     }
 
-    // The query is lowered to SQL once, rather than every time the observation fetches. Its region
-    // is tracked automatically: the read-only row cursor reports the read region of the statement
-    // it runs, which a cached statement carries with it, so a refetch compiles nothing.
-
-    private static func trackingAllValues<QueryValue: QueryRepresentable>(
-      _ query: QueryFragment,
-      as _: QueryValue.Type
-    ) -> Self where Value == [QueryValue.QueryOutput] {
-      let sql = SQL(fragment: query)
-      return tracking { transaction in
-        try OrbitDatabaseQueryCursor<SQLiteRowCursor, QueryValue>(
-          base: try transaction.rowCursor(sql, cached: true)
-        )
-        .collect()
-      }
-    }
-
-    private static func trackingOneValue<QueryValue: QueryRepresentable>(
-      _ query: QueryFragment,
-      as _: QueryValue.Type
-    ) -> Self where Value == QueryValue.QueryOutput? {
-      let sql = SQL(fragment: query)
-      return tracking { transaction in
-        try OrbitDatabaseQueryCursor<SQLiteRowCursor, QueryValue>(
-          base: try transaction.rowCursor(sql, cached: true)
-        )
-        .first()
-      }
-    }
-
-    @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
-    private static func trackingAllTuples<each QueryValue: QueryRepresentable>(
-      _ query: QueryFragment,
-      as _: (repeat each QueryValue).Type
-    ) -> Self where Value == [(repeat (each QueryValue).QueryOutput)] {
-      let sql = SQL(fragment: query)
-      return tracking { transaction in
-        try withOrbitCursor(try transaction.rowCursor(sql, cached: true)) { cursor in
-          try cursor.collectTuples((repeat each QueryValue).self)
-        }
-      }
-    }
-
-    @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
-    private static func trackingOneTuple<each QueryValue: QueryRepresentable>(
-      _ query: QueryFragment,
-      as _: (repeat each QueryValue).Type
-    ) -> Self where Value == (repeat (each QueryValue).QueryOutput)? {
-      let sql = SQL(fragment: query)
-      return tracking { transaction in
-        try withOrbitCursor(try transaction.rowCursor(sql, cached: true)) { cursor in
-          try cursor.firstTuple((repeat each QueryValue).self)
-        }
-      }
+    // A request lowers its query to SQL once, rather than every time the observation fetches. Its
+    // region is tracked automatically: the read-only row cursor reports the read region of the
+    // statement it runs, which a cached statement carries with it, so a refetch compiles nothing.
+    private static func tracking(_ request: OrbitStatementRequest<Value>) -> Self {
+      tracking { try request.fetch($0) }
     }
   #endif
 
