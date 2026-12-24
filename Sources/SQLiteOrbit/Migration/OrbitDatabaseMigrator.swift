@@ -439,10 +439,7 @@ public struct OrbitDatabaseMigrator: Sendable {
     // A build that cannot check would let the migration commit whatever it left dangling. Failing
     // here, with the error the check itself throws, runs none of it and takes no write lock.
     if checksForeignKeys, !connection.sqlite.isForeignKeyCheckAvailable {
-      throw SQLiteFeatureUnavailableError(
-        libraryName: connection.sqlite.name,
-        feature: .foreignKeyCheck
-      )
+      throw connection.sqlite.unavailable(.foreignKeyCheck)
     }
     try transaction(
       on: connection,

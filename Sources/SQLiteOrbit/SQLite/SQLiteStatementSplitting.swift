@@ -118,9 +118,7 @@ private func sqliteFirstStatementLength(
         &tail
       )
       if let statement { _ = library.statements.execution.finalize(statement) }
-      guard code == SQLiteResultCode.ok.rawValue else {
-        throw SQLiteError.reported(by: library, on: connection, code: code, sql: String(sql))
-      }
+      try library.check(code, on: connection, sql: String(sql))
       // SQLite always moves past an empty statement, but stop rather than spin should it not.
       guard let tail, tail > next else { return nil }
       if statement != nil { return start.distance(to: tail) }

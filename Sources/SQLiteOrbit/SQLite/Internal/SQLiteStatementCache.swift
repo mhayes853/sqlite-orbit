@@ -285,17 +285,9 @@ final class SQLiteStatementCache {
       controlStatements[control.rawValue] = compiled
       statement = compiled
     }
-    var code: Int32
-    repeat {
-      code = library.pointee.statements.execution.step(statement)
-    } while code == SQLiteResultCode.row.rawValue
-    guard code == SQLiteResultCode.done.rawValue else {
-      let error = SQLiteError.reported(
-        by: library.pointee,
-        on: connection,
-        code: code,
-        sql: control.sql
-      )
+    do {
+      try library.stepToCompletion(statement, on: connection, sql: control.sql)
+    } catch {
       if control.isFlagPragma {
         // A flag pragma takes effect as it compiles, and its program expires every statement, itself
         // included, so that it compiles again on its next step. One that failed before its program

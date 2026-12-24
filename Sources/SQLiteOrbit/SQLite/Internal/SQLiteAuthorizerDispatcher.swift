@@ -99,9 +99,7 @@ final class SQLiteAuthorizerDispatcher {
   }
 
   private func checkPolicyChange(using library: SQLiteLibrary) throws {
-    guard library.authorizer != nil else {
-      throw SQLiteFeatureUnavailableError(libraryName: library.name, feature: .authorizer)
-    }
+    _ = try library.require(library.authorizer, for: .authorizer)
     guard activeCursors == 0 else {
       throw SQLiteError(
         code: .misuse,
@@ -140,14 +138,7 @@ final class SQLiteAuthorizerDispatcher {
     guard let authorizer = library.pointee.authorizer else { return }
     let context = Unmanaged.passUnretained(self).toOpaque()
     let code = authorizer.install(connection, Self.callback, context)
-    guard code == SQLiteResultCode.ok.rawValue else {
-      throw SQLiteError.reported(
-        by: library.pointee,
-        on: connection,
-        code: code,
-        sql: nil
-      )
-    }
+    try library.pointee.check(code, on: connection)
   }
 
   func withHandler<Result: ~Copyable>(

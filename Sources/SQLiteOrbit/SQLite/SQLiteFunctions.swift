@@ -242,12 +242,7 @@ extension SQLiteConnectionAccess {
     providedBy group: Group?,
     _ body: () -> Int32
   ) throws {
-    guard group != nil else {
-      throw SQLiteFeatureUnavailableError(libraryName: sqlite.name, feature: feature)
-    }
-    let code = body()
-    guard code == SQLiteResultCode.ok.rawValue else {
-      throw SQLiteError.reported(by: sqlite, on: sqliteConnection, code: code, sql: nil)
-    }
+    _ = try sqlite.require(group, for: feature)
+    try sqlite.check(body(), on: sqliteConnection)
   }
 }

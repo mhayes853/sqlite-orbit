@@ -74,7 +74,7 @@ extension SQLiteTransaction where Self: ~Copyable & ~Escapable {
   ///   the library does not implement the check, or a ``SQLiteError`` when the check cannot run.
   public borrowing func foreignKeyViolations() throws -> [OrbitDatabaseForeignKeyViolation] {
     guard sqlite.isForeignKeyCheckAvailable else {
-      throw SQLiteFeatureUnavailableError(libraryName: sqlite.name, feature: .foreignKeyCheck)
+      throw sqlite.unavailable(.foreignKeyCheck)
     }
     return try fetchAll("PRAGMA foreign_key_check") { row in
       OrbitDatabaseForeignKeyViolation(

@@ -92,9 +92,7 @@ struct SQLiteConnectionSettings: ~Copyable {
     case .timeout, .waitIndefinitely:
       let milliseconds = policy.timeoutMilliseconds ?? 0
       let code = library.pointee.connections.setBusyTimeout(connection, milliseconds)
-      guard code == SQLiteResultCode.ok.rawValue else {
-        throw SQLiteError.reported(by: library.pointee, on: connection, code: code, sql: nil)
-      }
+      try library.pointee.check(code, on: connection)
     }
     busyPolicy = policy
   }

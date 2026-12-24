@@ -476,9 +476,7 @@ public struct SQLiteWriteConnection: SQLiteTransaction, ~Copyable, ~Escapable {
       )
     }
     let code = schema.map { $0.rawValue.withCString(runCheckpoint) } ?? runCheckpoint(nil)
-    guard code == SQLiteResultCode.ok.rawValue else {
-      throw SQLiteError.reported(by: library.pointee, on: connection, code: code, sql: nil)
-    }
+    try library.pointee.check(code, on: connection)
     return SQLiteWALCheckpointResult(
       logFrameCount: Int(logFrameCount),
       checkpointedFrameCount: Int(checkpointedFrameCount)

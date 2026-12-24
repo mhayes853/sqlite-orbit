@@ -26,18 +26,16 @@ final class SQLiteBusyHandlerInstallation {
     on connection: OpaquePointer,
     library: UnsafePointer<SQLiteLibrary>
   ) throws {
-    guard let install = library.pointee.busyHandler?.install else {
-      throw SQLiteFeatureUnavailableError(
-        libraryName: library.pointee.name,
-        feature: .busyHandler
-      )
-    }
+    let busyHandler = try library.pointee.require(library.pointee.busyHandler, for: .busyHandler)
     let previous = self.handler
     self.handler = handler
-    let code = install(connection, Self.callback, Unmanaged.passUnretained(self).toOpaque())
-    guard code == SQLiteResultCode.ok.rawValue else {
+    let context = Unmanaged.passUnretained(self).toOpaque()
+    let code = busyHandler.install(connection, Self.callback, context)
+    do {
+      try library.pointee.check(code, on: connection)
+    } catch {
       self.handler = previous
-      throw SQLiteError.reported(by: library.pointee, on: connection, code: code, sql: nil)
+      throw error
     }
   }
 }

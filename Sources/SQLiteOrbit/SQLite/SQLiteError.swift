@@ -94,6 +94,32 @@ public struct SQLiteError: Error, Hashable, Sendable {
   }
 }
 
+extension SQLiteLibrary {
+  // Throws what the connection reports unless a call into the library returned `expected`. The SQL
+  // is only read for the error.
+  @inline(__always)
+  func check(
+    _ code: Int32,
+    is expected: SQLiteResultCode = .ok,
+    on connection: OpaquePointer,
+    sql: @autoclosure () -> String? = nil
+  ) throws {
+    guard code == expected.rawValue else {
+      throw SQLiteError.reported(by: self, on: connection, code: code, sql: sql())
+    }
+  }
+
+  // Unwraps a group of functions that only some builds of SQLite provide.
+  func require<Group>(_ group: Group?, for feature: SQLiteLibraryFeature) throws -> Group {
+    guard let group else { throw unavailable(feature) }
+    return group
+  }
+
+  func unavailable(_ feature: SQLiteLibraryFeature) -> SQLiteFeatureUnavailableError {
+    SQLiteFeatureUnavailableError(libraryName: name, feature: feature)
+  }
+}
+
 extension SQLiteError: CustomStringConvertible {
   /// The code, SQLite's message, and the SQL that was running.
   public var description: String {

@@ -127,10 +127,7 @@ public struct SQLiteConnection: ~Copyable {
     if let trustedSchema = libraryStorage.pointee.trustedSchema {
       try trustedSchema(connection, configuration.isTrustedSchemaEnabled)
     } else if !configuration.isTrustedSchemaEnabled {
-      throw SQLiteFeatureUnavailableError(
-        libraryName: libraryStorage.pointee.name,
-        feature: .trustedSchema
-      )
+      throw libraryStorage.pointee.unavailable(.trustedSchema)
     }
     // The journal mode is the driver's to choose, so it is set with the driver's own privilege
     // before the application's policy is installed, and before any setup can run against a mode
@@ -153,12 +150,7 @@ public struct SQLiteConnection: ~Copyable {
 
   private borrowing func unlock(with key: SQLiteKey?) throws {
     guard let key else { return }
-    guard let encryption = libraryStorage.pointee.encryption else {
-      throw SQLiteFeatureUnavailableError(
-        libraryName: libraryStorage.pointee.name,
-        feature: .encryption
-      )
-    }
+    let encryption = try library.pointee.require(library.pointee.encryption, for: .encryption)
     // The key is passed as bytes, so it never reaches a statement and never lands in the `sql` of
     // the error a wrong key produces.
     let code = key.withUnsafeBytes { bytes in
@@ -167,9 +159,7 @@ public struct SQLiteConnection: ~Copyable {
           encryption.key(pointer, name, bytes.baseAddress, Int32(bytes.count))
         }
     }
-    guard code == SQLiteResultCode.ok.rawValue else {
-      throw SQLiteError.reported(by: libraryStorage.pointee, on: pointer, code: code, sql: nil)
-    }
+    try library.pointee.check(code, on: pointer)
     // A codec accepts any key and only reports a wrong one when something reads the file. Reading
     // the schema here is what turns that into a failed open rather than a failed first query.
     try execute("SELECT count(*) FROM sqlite_schema")
@@ -464,7 +454,7 @@ public struct SQLiteConnection: ~Copyable {
     }
     defer { _ = library.pointee.statements.execution.finalize(statement) }
     try bind(query, to: statement, library: library)
-    try stepToCompletion(statement, on: connection, library: library, sql: text)
+    try library.stepToCompletion(statement, on: connection, sql: text)
   }
 
   static func executeScript(
@@ -490,9 +480,7 @@ public struct SQLiteConnection: ~Copyable {
             &tail
           )
         }
-        guard code == SQLiteResultCode.ok.rawValue else {
-          throw SQLiteError.reported(by: library.pointee, on: connection, code: code, sql: sql)
-        }
+        try library.pointee.check(code, on: connection, sql: sql)
         defer { _ = library.pointee.statements.execution.finalize(statement) }
 
         // A trailing comment or whitespace prepares nothing; stop rather than spin on it.
@@ -519,26 +507,27 @@ public struct SQLiteConnection: ~Copyable {
           observations.didChange(in: compiledStatement.changedRegion)
         }
 
-        try stepToCompletion(statement, on: connection, library: library, sql: sql)
+        try library.stepToCompletion(statement, on: connection, sql: sql)
       }
     }
   }
+}
 
+// On the pointer rather than the library, since every transaction begins and ends through this and
+// would otherwise copy the library's whole table of functions to call it.
+extension UnsafePointer<SQLiteLibrary> {
   // Steps past every row the statement produces, which is how a statement run for its effect is
   // run to its end.
-  private static func stepToCompletion(
+  func stepToCompletion(
     _ statement: OpaquePointer,
     on connection: OpaquePointer,
-    library: UnsafePointer<SQLiteLibrary>,
-    sql: String
+    sql: @autoclosure () -> String
   ) throws {
     var code: Int32
     repeat {
-      code = library.pointee.statements.execution.step(statement)
+      code = pointee.statements.execution.step(statement)
     } while code == SQLiteResultCode.row.rawValue
-    guard code == SQLiteResultCode.done.rawValue else {
-      throw SQLiteError.reported(by: library.pointee, on: connection, code: code, sql: sql)
-    }
+    try pointee.check(code, is: .done, on: connection, sql: sql())
   }
 }
 
