@@ -95,40 +95,11 @@
     /// - Parameter transaction: The transaction in which to execute the SQL.
     /// - Throws: A ``SQLiteError`` when the statement fails, including one with the code
     ///   ``SQLiteResultCode/readOnly`` when the SQL may write.
+    @_disfavoredOverload
     public func execute(
       _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
     ) throws {
       try transaction.executeReadOnly(SQL(fragment: query))
-    }
-
-    /// Executes this raw SQL in a write transaction, discarding any rows it returns.
-    ///
-    /// ```swift
-    /// try await database.write { transaction in
-    ///   try #sql("DELETE FROM reminders WHERE isCompleted").execute(transaction)
-    /// }
-    /// ```
-    ///
-    /// - Parameter transaction: The write transaction in which to execute the SQL.
-    /// - Throws: A ``SQLiteError`` when the statement fails.
-    public func execute(
-      _ transaction: borrowing some OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable
-    ) throws {
-      try transaction.execute(SQL(fragment: query))
-    }
-
-    /// Executes this raw SQL on a write connection outside a transaction.
-    ///
-    /// ```swift
-    /// try await database.writeWithoutTransaction { connection in
-    ///   try #sql("VACUUM").execute(connection)
-    /// }
-    /// ```
-    ///
-    /// - Parameter connection: The write connection on which to execute the SQL.
-    /// - Throws: A ``SQLiteError`` when the statement fails.
-    public func execute(_ connection: borrowing SQLiteWriteConnection) throws {
-      try connection.execute(SQL(fragment: query))
     }
   }
 
