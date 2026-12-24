@@ -1323,15 +1323,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>:
   // MARK: - Initial value
 
   func fetchInitialValueIfNeeded() {
-    let revision = state.withLock { state -> UInt64? in
-      guard !state.isStopped, state.fetches.requireInitial(), !state.isRefetching else {
-        return nil
-      }
-      state.isRefetching = true
-      state.refetchConcluded = false
-      return state.fetches.revision
-    }
-    if let revision { startRefetching(startedAt: revision, isInitial: true) }
+    startRefetchingIfNeeded { $0.fetches.requireInitial() }
   }
 
   func fetchInitialValueImmediatelyIfNeeded(
@@ -1483,9 +1475,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>:
     affectedRegion: OrbitDatabaseRegion? = nil,
     activeWriterBarrier: (any OrbitDatabaseWriterBarrier)? = nil
   ) {
-    let start = state.withLock { state -> (revision: UInt64, isInitial: Bool)? in
-      guard !state.isStopped else { return nil }
-
+    startRefetchingIfNeeded { state in
       // Recorded whether or not a controller will see them, so that one running later is told the
       // truth about what is outstanding. Accepting the initial value drops them again.
       state.refetchReasons.insert(reason)
@@ -1500,15 +1490,19 @@ private final class OrbitValueObservationRuntime<Value: Sendable>:
       }
 
       state.fetches.require(source: source)
-      guard !state.isRefetching else { return nil }
+      return true
+    }
+  }
+
+  // Record new work even when a controller is running. Only one caller can claim the next run.
+  private func startRefetchingIfNeeded(_ update: (inout State) -> Bool) {
+    let start = state.withLock { state -> (UInt64, Bool)? in
+      guard !state.isStopped, update(&state), !state.isRefetching else { return nil }
       state.isRefetching = true
       state.refetchConcluded = false
       return (state.fetches.revision, !state.fetches.initialFetchCompleted)
     }
-    if let start { startRefetching(startedAt: start.revision, isInitial: start.isInitial) }
-  }
-
-  private func startRefetching(startedAt invalidationRevision: UInt64, isInitial: Bool) {
+    guard let (invalidationRevision, isInitial) = start else { return }
     let driver = WeakRefetchDriver(value: self, isInitial: isInitial)
     let controller: any OrbitValueObservationRefetchController =
       isInitial ? OrbitImmediateValueObservationRefetchController.immediate : refetchController
@@ -1596,21 +1590,15 @@ private final class OrbitValueObservationRuntime<Value: Sendable>:
   }
 
   private func finishRefetching(startedAt invalidationRevision: UInt64) {
-    let restart = state.withLock { state -> (revision: UInt64, isInitial: Bool)? in
+    startRefetchingIfNeeded { state in
       state.isRefetching = false
-      guard !state.isStopped, state.fetches.hasPendingFetch else { return nil }
       // A controller that reached a conclusive fetch did what it was asked and is run again for
       // whatever arrived since. One that returned without ever concluding is only run again when
       // there is something new for it to look at, so a controller that never fetches raises the
       // invalidation it was given once and then stops, rather than spinning.
-      guard state.refetchConcluded || state.fetches.revision != invalidationRevision else {
-        return nil
-      }
-      state.isRefetching = true
-      state.refetchConcluded = false
-      return (state.fetches.revision, !state.fetches.initialFetchCompleted)
+      return state.fetches.hasPendingFetch
+        && (state.refetchConcluded || state.fetches.revision != invalidationRevision)
     }
-    if let restart { startRefetching(startedAt: restart.revision, isInitial: restart.isInitial) }
   }
 
   /// Ends a fetch, has `accept` decide what becomes of its result, then advertises what the
