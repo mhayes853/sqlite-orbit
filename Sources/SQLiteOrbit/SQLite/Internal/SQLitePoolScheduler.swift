@@ -102,10 +102,10 @@ final class SQLitePoolScheduler: Sendable {
     var continuation: CheckedContinuation<Lease, any Error>?
     var outcome: Result<Lease, any Error>?
 
-    init(kind: Kind, blockingHolder: ThreadID? = nil, semaphore: PoolSemaphore? = nil) {
+    init(kind: Kind, blockingHolder: ThreadID?) {
       self.kind = kind
       self.blockingHolder = blockingHolder
-      self.semaphore = semaphore
+      self.semaphore = blockingHolder == nil ? nil : PoolSemaphore(value: 0)
     }
 
     func settle(_ result: Result<Lease, any Error>) -> Wakeup? {
@@ -193,21 +193,43 @@ final class SQLitePoolScheduler: Sendable {
 
   // MARK: - Acquiring
 
+  private enum Acquisition {
+    case granted(Lease)
+    case waiting(Waiter)
+  }
+
+  private func request(_ kind: Kind, blockingHolder holder: ThreadID? = nil) -> Acquisition {
+    state.withLock { state in
+      if let holder {
+        precondition(
+          !state.blockingHolders.contains(holder),
+          """
+          A blocking database access cannot be nested inside another one on the same database: \
+          the inner access may wait for a connection the outer access still holds. Use the \
+          transaction already in hand rather than opening a second one.
+          """
+        )
+        state.blockingHolders.append(holder)
+      }
+      // A new request cannot pass a queued barrier, and a barrier must wait its own turn.
+      if !state.isBarrierWriteActive, Self.canGrant(kind, in: state),
+        !state.waiting.contains(where: { kind == .barrierWrite || $0.kind == .barrierWrite })
+      {
+        return .granted(Self.grantLease(kind: kind, blockingHolder: holder, in: &state))
+      }
+      let waiter = Waiter(kind: kind, blockingHolder: holder)
+      state.waiting.append(waiter)
+      return .waiting(waiter)
+    }
+  }
+
   func acquire(_ kind: Kind) async throws -> Lease {
     try Task.checkCancellation()
-    let acquired = state.withLock { state -> (lease: Lease?, waiter: Waiter?) in
-      if let lease = Self.tryGrant(kind: kind, blockingHolder: nil, in: &state) {
-        return (lease, nil)
-      }
-      let waiter = Waiter(kind: kind)
-      state.waiting.append(waiter)
-      return (nil, waiter)
-    }
     var lease: Lease
-    if let granted = acquired.lease {
+    switch request(kind) {
+    case .granted(let granted):
       lease = granted
-    } else {
-      let waiter = acquired.waiter!
+    case .waiting(let waiter):
       lease = try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
           let settled = state.withLock { _ -> Result<Lease, any Error>? in
@@ -237,33 +259,11 @@ final class SQLitePoolScheduler: Sendable {
   }
 
   func acquireBlocking(_ kind: Kind) throws -> Lease {
-    let holder = ThreadID.current
-    let acquired = state.withLock { state -> (lease: Lease?, waiter: Waiter?) in
-      precondition(
-        !state.blockingHolders.contains(holder),
-        """
-        A blocking database access cannot be nested inside another one on the same database: \
-        the inner access may wait for a connection the outer access still holds. Use the \
-        transaction already in hand rather than opening a second one.
-        """
-      )
-      state.blockingHolders.append(holder)
-      if let lease = Self.tryGrant(kind: kind, blockingHolder: holder, in: &state) {
-        return (lease, nil)
-      }
-      let waiter = Waiter(
-        kind: kind,
-        blockingHolder: holder,
-        semaphore: PoolSemaphore(value: 0)
-      )
-      state.waiting.append(waiter)
-      return (nil, waiter)
-    }
     var lease: Lease
-    if let granted = acquired.lease {
+    switch request(kind, blockingHolder: .current) {
+    case .granted(let granted):
       lease = granted
-    } else {
-      let waiter = acquired.waiter!
+    case .waiting(let waiter):
       waiter.semaphore!.wait()
       guard case .success(let granted) = waiter.outcome else {
         preconditionFailure("A blocking pool request was not settled by a grant.")
@@ -340,20 +340,6 @@ final class SQLitePoolScheduler: Sendable {
     }
   }
 
-  private static func tryGrant(
-    kind: Kind,
-    blockingHolder: ThreadID?,
-    in state: inout State
-  ) -> Lease? {
-    guard !state.isBarrierWriteActive, canGrant(kind, in: state) else { return nil }
-    if kind == .barrierWrite {
-      guard state.waiting.isEmpty else { return nil }
-    } else {
-      guard !state.waiting.contains(where: { $0.kind == .barrierWrite }) else { return nil }
-    }
-    return grantLease(kind: kind, blockingHolder: blockingHolder, in: &state)
-  }
-
   private static func grantLease(
     kind: Kind,
     blockingHolder: ThreadID?,
@@ -379,34 +365,24 @@ final class SQLitePoolScheduler: Sendable {
   }
 
   private static func grant(_ state: inout State) -> [Wakeup] {
-    guard !state.isBarrierWriteActive else { return [] }
     var wakeups: [Wakeup] = []
-
-    while true {
-      // A barrier write is a fairness boundary: accesses behind it cannot keep it waiting.
-      let boundary = state.waiting.firstIndex { $0.kind == .barrierWrite } ?? state.waiting.endIndex
-      if let index = state.waiting[..<boundary].firstIndex(where: { canGrant($0.kind, in: state) }) {
-        let waiter = state.waiting.remove(at: index)
-        if let wakeup = wake(waiter, in: &state) { wakeups.append(wakeup) }
-        continue
-      }
-      if state.waiting.first?.kind == .barrierWrite, canGrant(.barrierWrite, in: state) {
-        let waiter = state.waiting.removeFirst()
-        if let wakeup = wake(waiter, in: &state) { wakeups.append(wakeup) }
-      }
-      break
+    while !state.isBarrierWriteActive, let index = nextGrant(in: state) {
+      let waiter = state.waiting.remove(at: index)
+      let lease = grantLease(kind: waiter.kind, blockingHolder: waiter.blockingHolder, in: &state)
+      if let wakeup = waiter.settle(.success(lease)) { wakeups.append(wakeup) }
     }
-
     return wakeups
   }
 
-  private static func wake(_ waiter: Waiter, in state: inout State) -> Wakeup? {
-    let lease = grantLease(
-      kind: waiter.kind,
-      blockingHolder: waiter.blockingHolder,
-      in: &state
-    )
-    return waiter.settle(.success(lease))
+  private static func nextGrant(in state: State) -> Int? {
+    // A barrier can run only at the head of the queue. Nothing behind it may pass it.
+    for (index, waiter) in state.waiting.enumerated() {
+      if waiter.kind == .barrierWrite {
+        return index == 0 && canGrant(.barrierWrite, in: state) ? index : nil
+      }
+      if canGrant(waiter.kind, in: state) { return index }
+    }
+    return nil
   }
 
   private func cancel(_ waiter: Waiter) {
