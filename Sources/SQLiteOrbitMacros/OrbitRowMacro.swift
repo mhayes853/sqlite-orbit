@@ -13,7 +13,7 @@ public struct OrbitRowMacro: ExtensionMacro {
     in context: some MacroExpansionContext
   ) throws -> [ExtensionDeclSyntax] {
     guard let declaration = declaration.as(StructDeclSyntax.self) else {
-      throw rowDiagnostic(at: node, "'@OrbitRow' can only be applied to structs")
+      throw diagnostic(at: node, "'@OrbitRow' can only be applied to structs")
     }
     let rowType = context.makeUniqueName("Row")
 
@@ -24,50 +24,43 @@ public struct OrbitRowMacro: ExtensionMacro {
         initializer.signature.parameterClause.parameters.count == 1,
         initializer.signature.parameterClause.parameters.first?.firstName.text == "orbitDatabaseRow"
       {
-        throw rowDiagnostic(
+        throw diagnostic(
           at: initializer,
           "'@OrbitRow' would duplicate this row initializer; use a handwritten conformance instead"
         )
       }
       if member.decl.is(IfConfigDeclSyntax.self) {
-        throw rowDiagnostic(
+        throw diagnostic(
           at: member.decl,
           "'@OrbitRow' does not support conditional members; use a handwritten conformance"
         )
       }
-      if let function = member.decl.as(FunctionDeclSyntax.self),
-        function.name.text.trimmingBackticks == "orbitColumnName"
-      {
-        throw rowDiagnostic(
-          at: function,
+      let property = member.decl.as(VariableDeclSyntax.self)
+      let names =
+        property?.bindings.map { $0.pattern.as(IdentifierPatternSyntax.self)?.identifier.text }
+        ?? [member.decl.as(FunctionDeclSyntax.self)?.name.text]
+      if names.contains(where: { $0?.trimmingBackticks == "orbitColumnName" }) {
+        throw diagnostic(
+          at: member.decl,
           "'@OrbitRow' would duplicate this column mapping; use a handwritten conformance instead"
         )
       }
-      guard let property = member.decl.as(VariableDeclSyntax.self) else { continue }
-      if property.bindings.contains(where: {
-        $0.pattern.as(IdentifierPatternSyntax.self)?.identifier.text.trimmingBackticks
-          == "orbitColumnName"
-      }) {
-        throw rowDiagnostic(
-          at: property,
-          "'@OrbitRow' would duplicate this column mapping; use a handwritten conformance instead"
-        )
-      }
+      guard let property else { continue }
       guard isStoredInstanceProperty(property) else { continue }
       guard property.bindings.count == 1,
         let binding = property.bindings.first,
         let identifier = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier
       else {
-        throw rowDiagnostic(at: property, "'@OrbitRow' requires one named property per declaration")
+        throw diagnostic(at: property, "'@OrbitRow' requires one named property per declaration")
       }
       guard !property.modifiers.contains(where: { $0.name.text == "lazy" }) else {
-        throw rowDiagnostic(
+        throw diagnostic(
           at: property,
           "'@OrbitRow' does not support lazy properties; use a handwritten conformance"
         )
       }
       guard let propertyType = binding.typeAnnotation?.type else {
-        throw rowDiagnostic(
+        throw diagnostic(
           at: identifier,
           "'@OrbitRow' requires an explicit type for stored property '\(identifier.text)'"
         )
@@ -75,7 +68,7 @@ public struct OrbitRowMacro: ExtensionMacro {
       if property.bindingSpecifier.tokenKind == .keyword(.let),
         let initializer = binding.initializer
       {
-        throw rowDiagnostic(
+        throw diagnostic(
           at: initializer,
           "'@OrbitRow' cannot decode a 'let' property with an initializer; remove the initializer or use a handwritten conformance"
         )
@@ -85,20 +78,20 @@ public struct OrbitRowMacro: ExtensionMacro {
       var isNested = false
       for element in property.attributes {
         guard let attribute = element.as(AttributeSyntax.self) else {
-          throw rowDiagnostic(
+          throw diagnostic(
             at: element,
             "'@OrbitRow' does not support conditional property attributes"
           )
         }
         let name = macroName(attribute)
         guard name == "OrbitColumn" || name == "OrbitColumns" else {
-          throw rowDiagnostic(
+          throw diagnostic(
             at: attribute,
             "'@OrbitRow' does not support property wrappers or other property attributes; use a handwritten conformance"
           )
         }
         guard !didRename else {
-          throw rowDiagnostic(
+          throw diagnostic(
             at: attribute,
             "a property can have only one '@OrbitColumn' or '@OrbitColumns' attribute"
           )
@@ -113,7 +106,7 @@ public struct OrbitRowMacro: ExtensionMacro {
           arguments.count == 1, let argument = arguments.first, argument.label == nil,
           let name = argument.expression.as(StringLiteralExprSyntax.self)?.representedLiteralValue
         else {
-          throw rowDiagnostic(
+          throw diagnostic(
             at: attribute,
             "'@OrbitColumn' requires one string literal column name"
           )
@@ -186,8 +179,7 @@ public struct OrbitColumnMacro: PeerMacro {
     providingPeersOf declaration: some DeclSyntaxProtocol,
     in context: some MacroExpansionContext
   ) throws -> [DeclSyntax] {
-    try validateColumnMarker(node, named: "OrbitColumn", on: declaration, in: context)
-    return []
+    try expandColumnMarker(node, on: declaration, in: context)
   }
 }
 
@@ -199,8 +191,7 @@ public struct OrbitColumnsMacro: PeerMacro {
     in context: some MacroExpansionContext
   ) throws -> [DeclSyntax] {
     // The enclosing '@OrbitRow' reads the prefix, and reports it when it is malformed.
-    try validateColumnMarker(node, named: "OrbitColumns", on: declaration, in: context)
-    return []
+    try expandColumnMarker(node, on: declaration, in: context)
   }
 }
 
@@ -211,7 +202,7 @@ private func columnsPrefix(of attribute: AttributeSyntax) throws -> String {
     list.count == 1, let argument = list.first, argument.label?.text == "prefix",
     let prefix = argument.expression.as(StringLiteralExprSyntax.self)?.representedLiteralValue
   else {
-    throw rowDiagnostic(
+    throw diagnostic(
       at: attribute,
       "'@OrbitColumns' takes no arguments or one string literal 'prefix'"
     )
@@ -219,12 +210,12 @@ private func columnsPrefix(of attribute: AttributeSyntax) throws -> String {
   return prefix
 }
 
-private func validateColumnMarker(
+/// Checks that a marker attribute, which the enclosing `@OrbitRow` reads, is somewhere that it does.
+private func expandColumnMarker(
   _ node: AttributeSyntax,
-  named name: String,
   on declaration: some DeclSyntaxProtocol,
   in context: some MacroExpansionContext
-) throws {
+) throws -> [DeclSyntax] {
   let enclosingType = context.lexicalContext.first {
     $0.is(StructDeclSyntax.self) || $0.is(ClassDeclSyntax.self) || $0.is(EnumDeclSyntax.self)
   }?
@@ -236,11 +227,12 @@ private func validateColumnMarker(
       $0.as(AttributeSyntax.self).map { macroName($0) == "OrbitRow" } ?? false
     })
   else {
-    throw rowDiagnostic(
+    throw diagnostic(
       at: node,
-      "'@\(name)' requires a stored instance property inside an '@OrbitRow' struct"
+      "'@\(macroName(node) ?? "")' requires a stored instance property inside an '@OrbitRow' struct"
     )
   }
+  return []
 }
 
 private func isStoredInstanceProperty(_ property: VariableDeclSyntax) -> Bool {
@@ -267,7 +259,7 @@ private func macroName(_ attribute: AttributeSyntax) -> String? {
   return attribute.attributeName.as(MemberTypeSyntax.self)?.name.text
 }
 
-private func rowDiagnostic(at node: some SyntaxProtocol, _ message: String) -> DiagnosticsError {
+func diagnostic(at node: some SyntaxProtocol, _ message: String) -> DiagnosticsError {
   DiagnosticsError(diagnostics: [
     Diagnostic(node: node, message: MacroExpansionErrorMessage(message))
   ])

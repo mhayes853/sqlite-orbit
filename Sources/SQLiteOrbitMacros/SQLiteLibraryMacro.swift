@@ -1,4 +1,3 @@
-import SwiftDiagnostics
 import SwiftSyntax
 import SwiftSyntaxBuilder
 import SwiftSyntaxMacros
@@ -310,15 +309,6 @@ public struct SQLiteLibraryMacro: ExpressionMacro {
       }
     }
     return result
-  }
-
-  private static func diagnostic(
-    at node: some SyntaxProtocol,
-    _ message: String
-  ) -> DiagnosticsError {
-    DiagnosticsError(
-      diagnostics: [Diagnostic(node: node, message: MacroExpansionErrorMessage(message))]
-    )
   }
 }
 
