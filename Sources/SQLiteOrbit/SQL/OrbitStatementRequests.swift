@@ -130,23 +130,24 @@ extension SQL {
     }
   }
 
+  extension SelectStatement where QueryValue == (), Joins == () {
+    var starSelect: Select<From, From, ()> { selectStar() }
+  }
+
   extension SelectStatement where QueryValue == (), Joins == (), From.QueryOutput: Sendable {
     /// A reusable request for every row of the selected table.
     public func allRowsRequest() -> OrbitStatementRequest<[From.QueryOutput]> {
-      let statement: Select<From, From, ()> = selectStar()
-      return statement.allRowsRequest()
+      starSelect.allRowsRequest()
     }
 
     /// A reusable request for the first selected table row, or `nil` when there is none.
     public func firstRowRequest() -> OrbitStatementRequest<From.QueryOutput?> {
-      let statement: Select<From, From, ()> = selectStar()
-      return statement.firstRowRequest()
+      starSelect.firstRowRequest()
     }
 
     /// A reusable request for the first table row, throwing when the result is empty.
     public func requiredFirstRowRequest() -> OrbitStatementRequest<From.QueryOutput> {
-      let statement: Select<From, From, ()> = selectStar()
-      return statement.requiredFirstRowRequest()
+      starSelect.requiredFirstRowRequest()
     }
   }
 

@@ -80,29 +80,25 @@
 
     /// Reports a write that failed before it reached the database.
     func rejectWrite(_ error: any Error) {
-      beginWrite()
-      finishWrite(error: error)
+      updateWrites { $0.saveError = error }
     }
 
     private func beginWrite() {
-      writeObservers.withMutation {
-        writes.withLock {
-          $0.savesInFlight += 1
-          $0.saveError = nil
-        }
+      updateWrites {
+        $0.savesInFlight += 1
+        $0.saveError = nil
       }
-      writeObservers.notify()
     }
 
     private func finishWrite(error: (any Error)? = nil) {
-      writeObservers.withMutation {
-        writes.withLock {
-          $0.savesInFlight -= 1
-          if let error {
-            $0.saveError = error
-          }
-        }
+      updateWrites {
+        $0.savesInFlight -= 1
+        if let error { $0.saveError = error }
       }
+    }
+
+    private func updateWrites(_ body: (inout WriteState) -> Void) {
+      writeObservers.withMutation { writes.withLock { body(&$0) } }
       writeObservers.notify()
     }
   }

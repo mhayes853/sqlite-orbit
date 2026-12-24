@@ -48,11 +48,11 @@
       scheduler: some OrbitValueObservationScheduler = .immediate
     ) {
       self.primaryKey = primaryKey
-      let statement: Select<Value, Value, ()> = Value.all.selectStar()
       let storage = OrbitRowStorage(
         fetch: .make(
           value: nil,
-          request: statement.find(Value.PrimaryKey(queryOutput: primaryKey)).firstRowRequest(),
+          request: Value.all.starSelect.find(Value.PrimaryKey(queryOutput: primaryKey))
+            .firstRowRequest(),
           writableDatabase: database,
           scheduler: scheduler
         )

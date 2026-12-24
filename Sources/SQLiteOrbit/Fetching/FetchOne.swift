@@ -161,10 +161,9 @@
       database: (any OrbitObservableDatabase)? = nil,
       scheduler: some OrbitValueObservationScheduler = .immediate
     ) where Value: Table & QueryRepresentable, Value.QueryOutput == Value {
-      let statement: Select<Value, Value, ()> = Value.all.selectStar()
       self.init(
         wrappedValue: wrappedValue,
-        request: statement.limit(1).requiredFirstRowRequest(),
+        request: Value.all.starSelect.limit(1).requiredFirstRowRequest(),
         database: database,
         scheduler: scheduler
       )
@@ -217,8 +216,7 @@
     /// them and the non-optional overload; the read itself is the same one.
     private static func firstRowRequest() -> some OrbitFetchKeyRequest<Value>
     where Value: _OptionalProtocol & Table, Value.QueryOutput == Value {
-      let statement: Select<Value, Value, ()> = Value.all.selectStar()
-      return statement.limit(1).firstRowRequest()
+      Value.all.starSelect.limit(1).firstRowRequest()
     }
 
     /// Creates a property observing the row the value it is declared with identifies.
@@ -240,10 +238,9 @@
       database: (any OrbitObservableDatabase)? = nil,
       scheduler: some OrbitValueObservationScheduler = .immediate
     ) where Value: PrimaryKeyedTable & QueryRepresentable, Value.QueryOutput == Value {
-      let statement: Select<Value, Value, ()> = Value.all.selectStar()
       self.init(
         wrappedValue: wrappedValue,
-        request: statement.find(Value.PrimaryKey(queryOutput: wrappedValue.primaryKey))
+        request: Value.all.starSelect.find(Value.PrimaryKey(queryOutput: wrappedValue.primaryKey))
           .requiredFirstRowRequest(),
         database: database,
         scheduler: scheduler
@@ -266,10 +263,9 @@
       database: (any OrbitObservableDatabase)? = nil,
       scheduler: some OrbitValueObservationScheduler = .immediate
     ) where Value == S.From.QueryOutput, S.QueryValue == (), S.Joins == () {
-      let statement: Select<S.From, S.From, ()> = statement.selectStar()
       self.init(
         wrappedValue: wrappedValue,
-        statement.asSelect().limit(1),
+        statement.starSelect.limit(1),
         database: database,
         scheduler: scheduler
       )
@@ -367,10 +363,9 @@
       S.QueryValue == (),
       S.Joins == ()
     {
-      let statement: Select<S.From, S.From, ()> = statement.selectStar()
       self.init(
         wrappedValue: wrappedValue,
-        request: statement.asSelect().limit(1).firstRowRequest(),
+        request: statement.starSelect.limit(1).firstRowRequest(),
         database: database,
         scheduler: scheduler
       )
@@ -443,12 +438,7 @@
       scheduler: some OrbitValueObservationScheduler = .immediate
     ) async throws -> OrbitFetchLoad
     where Value == S.From.QueryOutput, S.QueryValue == (), S.Joins == () {
-      let statement: Select<S.From, S.From, ()> = statement.selectStar()
-      return try await load(
-        statement.asSelect().limit(1),
-        database: database,
-        scheduler: scheduler
-      )
+      try await load(statement.starSelect.limit(1), database: database, scheduler: scheduler)
     }
 
     /// Observes the first value of a different statement from now on.
@@ -520,9 +510,8 @@
       S.QueryValue == (),
       S.Joins == ()
     {
-      let statement: Select<S.From, S.From, ()> = statement.selectStar()
-      return try await fetch.load(
-        statement.asSelect().limit(1).firstRowRequest(),
+      try await fetch.load(
+        statement.starSelect.limit(1).firstRowRequest(),
         database: database,
         scheduler: scheduler
       )

@@ -136,16 +136,6 @@
     Value: SingleRowTable & Sendable,
     Value.PrimaryKey.QueryOutput: Equatable & Sendable
   {
-    private let query: QueryFragment
-
-    init() {
-      let statement: Select<Value, Value, ()> = Value.all.selectStar()
-      self.query =
-        statement
-        .find(Value.PrimaryKey(queryOutput: Value.defaultValue.primaryKey))
-        .query
-    }
-
     func fetch(_ transaction: borrowing SQLiteReadTransaction) throws -> Value {
       try Value.find(in: transaction)
     }

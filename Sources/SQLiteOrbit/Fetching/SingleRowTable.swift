@@ -28,20 +28,17 @@
   }
 
   extension SingleRowTable where PrimaryKey.QueryOutput: Equatable {
-    /// Finds the singleton in a read transaction, returning ``defaultValue`` when it has not been
-    /// persisted yet.
-    public static func find(
-      in transaction: borrowing SQLiteReadTransaction
-    ) throws -> Self {
-      try findSingleton(in: transaction)
-    }
-
-    /// Finds the singleton in a write transaction, returning ``defaultValue`` when it has not been
-    /// persisted yet.
-    public static func find(
-      in transaction: borrowing SQLiteWriteTransaction
-    ) throws -> Self {
-      try findSingleton(in: transaction)
+    /// Finds the singleton in a read or write transaction, returning ``defaultValue`` when it has
+    /// not been persisted yet.
+    public static func find<Transaction>(
+      in transaction: borrowing Transaction
+    ) throws -> Self
+    where
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
+      Transaction.Row: OrbitDatabaseStructuredRow
+    {
+      try all.starSelect.find(PrimaryKey(queryOutput: defaultValue.primaryKey))
+        .fetchOne(transaction) ?? defaultValue
     }
 
     /// Inserts or replaces the singleton in a write transaction.
@@ -67,18 +64,6 @@
       let result = try update(&value)
       try value.save(in: transaction)
       return result
-    }
-
-    private static func findSingleton<Transaction>(
-      in transaction: borrowing Transaction
-    ) throws -> Self
-    where
-      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
-      Transaction.Row: OrbitDatabaseStructuredRow
-    {
-      let statement: Select<Self, Self, ()> = all.selectStar()
-      return try statement.find(PrimaryKey(queryOutput: defaultValue.primaryKey))
-        .fetchOne(transaction) ?? defaultValue
     }
   }
 
