@@ -24,7 +24,7 @@ final class OrbitFetchObservers: Sendable {
   init() {
     #if canImport(Observation)
       if #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) {
-        self.token = Token()
+        self.token = ObservationToken()
       } else {
         self.token = nil
       }
@@ -40,9 +40,9 @@ final class OrbitFetchObservers: Sendable {
     #if canImport(Observation)
       guard
         #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *),
-        let token = self.token as? Token
+        let token = self.token as? ObservationToken
       else { return }
-      token.registrar.access(token, keyPath: \.field)
+      token.access()
     #endif
   }
 
@@ -55,9 +55,9 @@ final class OrbitFetchObservers: Sendable {
     #if canImport(Observation)
       guard
         #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *),
-        let token = self.token as? Token
+        let token = self.token as? ObservationToken
       else { return try mutation() }
-      return try token.registrar.withMutation(of: token, keyPath: \.field, mutation)
+      return try token.withMutation(mutation)
     #else
       return try mutation()
     #endif
@@ -100,16 +100,3 @@ final class OrbitFetchObservers: Sendable {
     }
   #endif
 }
-
-#if canImport(Observation)
-  /// The observed subject standing in for one part of a property's state.
-  ///
-  /// Its `field` is never read for its value: the registrar only needs a key path to identify what
-  /// was accessed.
-  @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
-  private final class Token: Observable, Sendable {
-    let registrar = ObservationRegistrar()
-
-    var field: Int { 0 }
-  }
-#endif

@@ -55,9 +55,10 @@ final class ExternalTracking: Sendable {
     private func captureUsingObservation<Output: Sendable>(
       _ fetch: () throws -> Output
     ) throws -> ExternalCapture<Output> {
-      let cancellation = ObservationCancellation()
+      // Mutating this extra dependency consumes the one-shot registrations on cancellation.
+      let cancellation = ObservationToken()
       let dependencies = ExternalDependencies(
-        onDetach: { cancellation.detach() },
+        onDetach: { cancellation.withMutation {} },
         onChange: { [weak self] in
           self?.changeHandler.withLock { $0 }?()
         }
@@ -65,7 +66,7 @@ final class ExternalTracking: Sendable {
       let accesses = ExternalAccessRecorder()
       let result = withObservationTracking {
         accesses.recording {
-          cancellation.recordAccess()
+          cancellation.access()
           return Result { try fetch() }
         }
       } onChange: { [weak dependencies] in
@@ -168,22 +169,3 @@ final class ExternalAccessRecorder: Sendable {
     checks.withLock { $0 }.allSatisfy { $0() }
   }
 }
-
-#if canImport(Observation)
-  /// `withObservationTracking` has no cancellation handle. Reading this private dependency adds it
-  /// to the captured set; mutating it later consumes and detaches that set's one-shot registrations.
-  @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
-  private final class ObservationCancellation: Observable, Sendable {
-    private let registrar = ObservationRegistrar()
-
-    func recordAccess() {
-      registrar.access(self, keyPath: \.value)
-    }
-
-    func detach() {
-      registrar.withMutation(of: self, keyPath: \.value) {}
-    }
-
-    private var value: Void { () }
-  }
-#endif
