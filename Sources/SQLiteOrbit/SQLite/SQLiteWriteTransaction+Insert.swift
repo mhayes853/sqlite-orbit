@@ -173,6 +173,8 @@
       try withOrbitCursor(
         SQLiteRowCursor(
           plan.query,
+          cached: true,
+          requiresReadOnly: false,
           binding: { statement, library in
             try withUnsafePointer(to: row) {
               try SQLiteInsertArguments(plan: plan, library: library, statement: statement)

@@ -60,11 +60,14 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
   // row shares it instead of asking SQLite again for each value read.
   var columnCount: Int32 = -1
 
+  // A cursor over a statement compiled, or lent by the cache, for `query`, whose parameters `bind`
+  // binds from the values `query` carries or from the caller's own.
   @_lifetime(borrow context)
   init(
     _ query: SQL,
     cached: Bool,
     requiresReadOnly: Bool,
+    binding bind: (OpaquePointer, UnsafePointer<SQLiteLibrary>) throws -> Void,
     context: borrowing SQLiteStatementContext
   ) throws {
     let (compiledStatement, loan, sql) = try context.statements.statement(
@@ -74,7 +77,7 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
     )
     if let compiledStatement {
       do {
-        try bind(query, to: compiledStatement.pointer, library: context.library)
+        try bind(compiledStatement.pointer, context.library)
       } catch {
         // The statement never reached a cursor, so nothing else will give it back.
         context.statements.giveBack(compiledStatement, loan: loan)
@@ -83,35 +86,6 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
     }
     self.context = copy context
     self.sql = sql
-    self.loan = loan
-    self.prepared = nil
-    self.preparedRun = 0
-    self.compiledStatement = compiledStatement
-    self.authorizationGeneration = context.authorizer.generation
-    if compiledStatement != nil { context.authorizer.activeCursors += 1 }
-  }
-
-  // A cursor over a statement lent by the cache for `query`, whose parameters `bind` binds from
-  // the caller's own values rather than from values carried in the query. `query` holds no values
-  // of its own.
-  @_lifetime(borrow context)
-  init(
-    _ query: SQL,
-    binding bind: (OpaquePointer, UnsafePointer<SQLiteLibrary>) throws -> Void,
-    context: borrowing SQLiteStatementContext
-  ) throws {
-    let (compiledStatement, loan) = try context.statements.checkOut(query, requiresReadOnly: false)
-    if let compiledStatement {
-      do {
-        try bind(compiledStatement.pointer, context.library)
-      } catch {
-        // The statement never reached a cursor, so nothing else will give it back.
-        context.statements.checkIn(compiledStatement, loan: loan)
-        throw error
-      }
-    }
-    self.context = copy context
-    self.sql = loan.sql
     self.loan = loan
     self.prepared = nil
     self.preparedRun = 0

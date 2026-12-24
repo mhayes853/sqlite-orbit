@@ -177,6 +177,7 @@ public struct SQLiteReadTransaction: SQLiteTransaction, ~Copyable, ~Escapable {
       query,
       cached: cached,
       requiresReadOnly: requiresReadOnly,
+      binding: { try bind(query, to: $0, library: $1) },
       context: context
     )
   }
