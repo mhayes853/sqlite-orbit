@@ -107,9 +107,8 @@ struct KeyedHandlerRegistry<Key: Hashable & Sendable, Handler: Sendable>: Sendab
     for key: Key,
     _ body: (inout Handler) -> Void
   ) -> Bool {
-    guard var handler = self.groups[key]?[identifier] else { return false }
-    body(&handler)
-    self.groups[key]?[identifier] = handler
+    guard let index = groups[key]?.index(forKey: identifier) else { return false }
+    body(&groups[key]!.values[index])
     return true
   }
 
@@ -136,14 +135,9 @@ struct KeyedHandlerRegistry<Key: Hashable & Sendable, Handler: Sendable>: Sendab
     _ identifier: UInt64,
     for key: Key
   ) -> (didRemove: Bool, isLastForKey: Bool) {
-    guard var group = self.groups[key], group.removeValue(forKey: identifier) != nil else {
-      return (false, false)
-    }
-    guard group.isEmpty else {
-      self.groups[key] = group
-      return (true, false)
-    }
-    self.groups.removeValue(forKey: key)
+    guard groups[key]?.removeValue(forKey: identifier) != nil else { return (false, false) }
+    guard groups[key]?.isEmpty == true else { return (true, false) }
+    groups.removeValue(forKey: key)
     return (true, true)
   }
 
