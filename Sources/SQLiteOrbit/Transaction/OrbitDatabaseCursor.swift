@@ -890,12 +890,11 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     precondition(k >= 0, "Cannot take a negative number of top elements from a cursor")
     guard k > 0 else { return [] }
 
-    // A heap rooted at the smallest kept value: the root is what a larger newcomer displaces.
-    var heap = OrbitDatabaseCursorHeap<Element>(capacity: k)
+    var maximums: [Element] = []
     try forEach { value in
-      try heap.insert(value, by: areInIncreasingOrder)
+      try maximums.insert(value, keepingFirst: k, by: { try areInIncreasingOrder($1, $0) })
     }
-    return try heap.drain(by: areInIncreasingOrder)
+    return maximums
   }
 
   /// Returns the `k` smallest and the `k` largest remaining values.
@@ -939,18 +938,13 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     precondition(k >= 0, "Cannot take a negative number of extreme elements from a cursor")
     guard k > 0 else { return (min: [], max: []) }
 
-    // The smallest values are kept by a heap rooted at the largest of them, so its ordering is the
-    // reverse of the one the largest values use.
-    var minimums = OrbitDatabaseCursorHeap<Element>(capacity: k)
-    var maximums = OrbitDatabaseCursorHeap<Element>(capacity: k)
+    var minimums: [Element] = []
+    var maximums: [Element] = []
     try forEach { value in
-      try minimums.insert(value, by: { try areInIncreasingOrder($1, $0) })
-      try maximums.insert(value, by: areInIncreasingOrder)
+      try minimums.insert(value, keepingFirst: k, by: areInIncreasingOrder)
+      try maximums.insert(value, keepingFirst: k, by: { try areInIncreasingOrder($1, $0) })
     }
-    return (
-      min: try minimums.drain(by: { try areInIncreasingOrder($1, $0) }),
-      max: try maximums.drain(by: areInIncreasingOrder)
-    )
+    return (min: minimums, max: maximums)
   }
 }
 
