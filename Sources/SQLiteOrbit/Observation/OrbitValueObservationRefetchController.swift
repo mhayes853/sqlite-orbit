@@ -186,34 +186,25 @@ where Self == OrbitOnceValueObservationRefetchController {
 }
 
 final class OrbitValueObservationRefetchOperation: Sendable {
-  private let makeSnapshot: @Sendable () -> OrbitValueObservationRefetchSnapshot
-  private let wait: @Sendable () async -> Void
-  private let performFetch:
+  typealias Fetch =
     @Sendable (OrbitValueObservationPublicationBehavior) async -> OrbitValueObservationFetchResult
+
+  let snapshot: @Sendable () -> OrbitValueObservationRefetchSnapshot
+  let waitForActiveWriters: @Sendable () async -> Void
+  private let performFetch: Fetch
   private let conclusion = Lock(false)
 
   init(
     snapshot: @escaping @Sendable () -> OrbitValueObservationRefetchSnapshot,
-    wait: @escaping @Sendable () async -> Void,
-    fetch:
-      @escaping @Sendable (
-        OrbitValueObservationPublicationBehavior
-      ) async -> OrbitValueObservationFetchResult
+    waitForActiveWriters: @escaping @Sendable () async -> Void,
+    fetch: @escaping Fetch
   ) {
-    self.makeSnapshot = snapshot
-    self.wait = wait
+    self.snapshot = snapshot
+    self.waitForActiveWriters = waitForActiveWriters
     self.performFetch = fetch
   }
 
   var didConclude: Bool { conclusion.withLock { $0 } }
-
-  func snapshot() -> OrbitValueObservationRefetchSnapshot {
-    makeSnapshot()
-  }
-
-  func waitForActiveWriters() async {
-    await wait()
-  }
 
   func fetch(
     publishing behavior: OrbitValueObservationPublicationBehavior

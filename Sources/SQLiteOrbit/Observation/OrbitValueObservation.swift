@@ -78,86 +78,22 @@ public enum OrbitValueObservationUpdate<Value: Sendable>: Sendable {
 extension OrbitValueObservationUpdate: Equatable where Value: Equatable {}
 extension OrbitValueObservationUpdate: Hashable where Value: Hashable {}
 
-private enum OrbitValueObservationRegionSource: Sendable {
-  case automatic
-  case constantOnFirstFetch
-  case constant(OrbitDatabaseRegion)
-  case resolvedOnFirstFetch(
-    @Sendable (borrowing SQLiteReadTransaction) throws -> OrbitDatabaseRegion
-  )
-
-  var initialRegion: OrbitDatabaseRegion? {
-    guard case .constant(let region) = self else { return nil }
-    return region
-  }
-
-  /// Runs `fetch`, working out the region it read the way this source says to.
-  func fetch(
-    _ fetch: OrbitValueObservationFetch,
-    in transaction: borrowing SQLiteReadTransaction,
-    firstFetchRegion: OrbitValueObservationFirstFetchRegion
-  ) throws -> (payload: any Sendable, region: OrbitDatabaseRegion) {
-    switch self {
-    case .automatic:
-      return try Self.fetchRecordingRegion(fetch, in: transaction)
-    case .constantOnFirstFetch:
-      if let region = firstFetchRegion.region { return (try fetch(transaction), region) }
-      let output = try Self.fetchRecordingRegion(fetch, in: transaction)
-      firstFetchRegion.record(output.region)
-      return output
-    case .constant(let region):
-      return (try fetch(transaction), region)
-    case .resolvedOnFirstFetch(let resolve):
-      if let region = firstFetchRegion.region { return (try fetch(transaction), region) }
-      let region = try resolve(transaction)
-      firstFetchRegion.record(region)
-      return (try fetch(transaction), region)
-    }
-  }
-
-  private static func fetchRecordingRegion(
-    _ fetch: OrbitValueObservationFetch,
-    in transaction: borrowing SQLiteReadTransaction
-  ) throws -> (payload: any Sendable, region: OrbitDatabaseRegion) {
-    let recorder = OrbitDatabaseRegionRecorder()
-    let payload = try transaction.withObservation(recorder) {
-      try fetch(transaction)
-    }
-    return (payload, recorder.readRegion)
-  }
+/// How an observation knows which part of the database its fetch reads. Unless it says, the region
+/// is whatever each fetch is recorded reading.
+private struct OrbitValueObservationRegionSource: Sendable {
+  /// The region every fetch reads, when it is known before the first one.
+  var region: OrbitDatabaseRegion?
+  /// Works the region out, once per runtime, just before the first fetch.
+  var resolve: (@Sendable (borrowing SQLiteReadTransaction) throws -> OrbitDatabaseRegion)?
+  /// Whether every fetch reads what the first one is recorded reading.
+  var isConstant = false
 }
 
-private struct OrbitValueObservationFetchOutput: Sendable {
-  let payload: any Sendable
-  let region: OrbitDatabaseRegion
-  let externalDependencies: ExternalDependencies?
-}
+private typealias OrbitValueObservationFetchOutput =
+  ExternalCapture<(payload: any Sendable, region: OrbitDatabaseRegion)>
 
 private typealias OrbitValueObservationFetch =
   @Sendable (borrowing SQLiteReadTransaction) throws -> any Sendable
-
-private typealias OrbitValueObservationRuntimeFetch =
-  @Sendable (borrowing SQLiteReadTransaction) throws -> OrbitValueObservationFetchOutput
-
-/// The region an observation recorded the first time it fetched, for it to reuse afterwards.
-///
-/// One of these belongs to one runtime rather than to the observation it came from, because the
-/// same observation subscribed to two databases is two schemas, and a region recorded against one
-/// says nothing about the other.
-private final class OrbitValueObservationFirstFetchRegion: Sendable {
-  private let recorded = Lock<OrbitDatabaseRegion?>(nil)
-
-  var region: OrbitDatabaseRegion? {
-    recorded.withLock { $0 }
-  }
-
-  func record(_ region: OrbitDatabaseRegion) {
-    recorded.withLock { recorded in
-      guard recorded == nil else { return }
-      recorded = region
-    }
-  }
-}
 
 private struct OrbitValueObservationPipeline<Value: Sendable>: Sendable {
   let reduce: @Sendable (any Sendable) throws -> Value?
@@ -255,20 +191,6 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
     self.definition = definition
   }
 
-  private init(
-    regionSource: OrbitValueObservationRegionSource,
-    fetch: @escaping @Sendable (borrowing SQLiteReadTransaction) throws -> any Sendable,
-    refetchController: any OrbitValueObservationRefetchController = .immediate,
-    makePipeline: @escaping @Sendable () -> OrbitValueObservationPipeline<Value>
-  ) {
-    self.definition = OrbitValueObservationDefinition(
-      regionSource: regionSource,
-      fetch: fetch,
-      refetchController: refetchController,
-      makePipeline: makePipeline
-    )
-  }
-
   /// Creates an observation whose value is produced by `fetch`.
   ///
   /// `fetch` runs inside a read transaction, so everything it reads comes from one consistent
@@ -292,7 +214,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
   public static func tracking(
     _ fetch: @escaping @Sendable (borrowing SQLiteReadTransaction) throws -> Value
   ) -> Self {
-    tracking(regionSource: .automatic, fetch)
+    tracking(regionSource: OrbitValueObservationRegionSource(), fetch)
   }
 
   /// Creates an observation whose value is produced by `fetch`, watching whatever the first
@@ -322,7 +244,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
   public static func trackingConstantRegion(
     _ fetch: @escaping @Sendable (borrowing SQLiteReadTransaction) throws -> Value
   ) -> Self {
-    tracking(regionSource: .constantOnFirstFetch, fetch)
+    tracking(regionSource: OrbitValueObservationRegionSource(isConstant: true), fetch)
   }
 
   /// Creates an observation whose value is produced by `fetch` and whose region is supplied by
@@ -336,7 +258,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
     region: OrbitDatabaseRegion,
     _ fetch: @escaping @Sendable (borrowing SQLiteReadTransaction) throws -> Value
   ) -> Self {
-    tracking(regionSource: .constant(region), fetch)
+    tracking(regionSource: OrbitValueObservationRegionSource(region: region), fetch)
   }
 
   /// Creates an observation whose value is produced by `fetch` and whose region `region` works
@@ -371,18 +293,19 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
     region: @escaping @Sendable (borrowing SQLiteReadTransaction) throws -> OrbitDatabaseRegion,
     _ fetch: @escaping @Sendable (borrowing SQLiteReadTransaction) throws -> Value
   ) -> Self {
-    tracking(regionSource: .resolvedOnFirstFetch(region), fetch)
+    tracking(regionSource: OrbitValueObservationRegionSource(resolve: region), fetch)
   }
 
   private static func tracking(
     regionSource: OrbitValueObservationRegionSource,
     _ fetch: @escaping @Sendable (borrowing SQLiteReadTransaction) throws -> Value
   ) -> Self {
-    Self(
+    let definition = OrbitValueObservationDefinition(
       regionSource: regionSource,
       fetch: fetch,
+      refetchController: .immediate,
       makePipeline: {
-        OrbitValueObservationPipeline(
+        OrbitValueObservationPipeline<Value>(
           reduce: { payload in
             guard let value = payload as? Value else {
               preconditionFailure("invalid value observation payload")
@@ -393,6 +316,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
         )
       }
     )
+    return Self(definition: definition)
   }
 
   #if StructuredQueries
@@ -574,10 +498,12 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
   ) -> OrbitValueObservation<Output> {
     let definition = self.definition
     return OrbitValueObservation<Output>(
-      regionSource: definition.regionSource,
-      fetch: definition.fetch,
-      refetchController: definition.refetchController,
-      makePipeline: { derive(definition.makePipeline()) }
+      definition: OrbitValueObservationDefinition(
+        regionSource: definition.regionSource,
+        fetch: definition.fetch,
+        refetchController: definition.refetchController,
+        makePipeline: { derive(definition.makePipeline()) }
+      )
     )
   }
 
@@ -722,12 +648,13 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
   public func refetching<Controller: OrbitValueObservationRefetchController>(
     _ controller: Controller
   ) -> Self {
-    let definition = self.definition
-    return Self(
-      regionSource: definition.regionSource,
-      fetch: definition.fetch,
-      refetchController: controller,
-      makePipeline: definition.makePipeline
+    Self(
+      definition: OrbitValueObservationDefinition(
+        regionSource: definition.regionSource,
+        fetch: definition.fetch,
+        refetchController: controller,
+        makePipeline: definition.makePipeline
+      )
     )
   }
 
@@ -1224,11 +1151,7 @@ private final class OrbitValueObservationDefinition<Value: Sendable>: Sendable {
   let makePipeline: @Sendable () -> OrbitValueObservationPipeline<Value>
 
   private struct WeakRuntime: Sendable {
-    let value: @Sendable () -> OrbitValueObservationRuntime<Value>?
-
-    init(_ value: OrbitValueObservationRuntime<Value>) {
-      self.value = { [weak value] in value }
-    }
+    weak var value: OrbitValueObservationRuntime<Value>?
   }
 
   private let runtimes = Lock<[ObjectIdentifier: WeakRuntime]>([:])
@@ -1245,26 +1168,20 @@ private final class OrbitValueObservationDefinition<Value: Sendable>: Sendable {
     self.makePipeline = makePipeline
   }
 
-  func runtime<Database: OrbitObservableDatabase>(
-    for database: Database
+  func runtime(
+    for database: any OrbitObservableDatabase
   ) throws -> OrbitValueObservationRuntime<Value> {
     let identifier = ObjectIdentifier(database)
     if let existing = activeRuntime(for: identifier) { return existing }
 
-    let candidate = OrbitValueObservationRuntime(
-      database: database,
-      regionSource: regionSource,
-      fetch: fetch,
-      refetchController: refetchController,
-      pipeline: makePipeline()
-    )
-    try candidate.install(on: database)
+    let candidate = OrbitValueObservationRuntime(definition: self, database: database)
+    try candidate.install()
 
     let selected = runtimes.withLock { runtimes in
-      if let existing = runtimes[identifier]?.value(), existing.isActive {
+      if let existing = runtimes[identifier]?.value, existing.isActive {
         return existing
       }
-      runtimes[identifier] = WeakRuntime(candidate)
+      runtimes[identifier] = WeakRuntime(value: candidate)
       return candidate
     }
     if selected !== candidate { candidate.stop() }
@@ -1275,7 +1192,7 @@ private final class OrbitValueObservationDefinition<Value: Sendable>: Sendable {
     for identifier: ObjectIdentifier
   ) -> OrbitValueObservationRuntime<Value>? {
     runtimes.withLock { runtimes in
-      guard let runtime = runtimes[identifier]?.value(), runtime.isActive else {
+      guard let runtime = runtimes[identifier]?.value, runtime.isActive else {
         runtimes.removeValue(forKey: identifier)
         return nil
       }
@@ -1343,10 +1260,12 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     }
   }
 
-  private let fetch: OrbitValueObservationRuntimeFetch
-  private let read: @Sendable () async -> Result<OrbitValueObservationFetchOutput, any Error>
-  private let readBlocking: @Sendable () -> Result<OrbitValueObservationFetchOutput, any Error>
-  private let captureActiveWriters: @Sendable () -> (any OrbitDatabaseWriterBarrier)?
+  private let database: any OrbitObservableDatabase
+  private let regionSource: OrbitValueObservationRegionSource
+  /// The region every fetch reads, once it is known. It belongs to the runtime rather than to the
+  /// observation, because the same observation subscribed to two databases is two schemas.
+  private let constantRegion: Lock<OrbitDatabaseRegion?>
+  private let fetchPayload: OrbitValueObservationFetch
   private let refetchController: any OrbitValueObservationRefetchController
   private let pipeline: OrbitValueObservationPipeline<Value>
   private var events: OrbitValueObservationEvents { pipeline.events }
@@ -1355,58 +1274,44 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
   // Held across a region update so that updates reach the database in the order they are decided
   // in, but never together with `state`, since the database may do file I/O to apply one.
   private let advertising = Lock(())
-  private let externalTracking: ExternalTracking
+  private let externalTracking = ExternalTracking()
 
-  init<Database: OrbitObservableDatabase>(
-    database: Database,
-    regionSource: OrbitValueObservationRegionSource,
-    fetch: @escaping OrbitValueObservationFetch,
-    refetchController: any OrbitValueObservationRefetchController,
-    pipeline: OrbitValueObservationPipeline<Value>
+  init(
+    definition: OrbitValueObservationDefinition<Value>,
+    database: any OrbitObservableDatabase
   ) {
-    let externalTracking = ExternalTracking()
-    let firstFetchRegion = OrbitValueObservationFirstFetchRegion()
-    self.pipeline = pipeline
-    self.refetchController = refetchController
-    self.state = Lock(State(observedRegion: regionSource.initialRegion))
-    self.externalTracking = externalTracking
-    self.captureActiveWriters = { database.captureActiveWriters() }
-    let resolveAndFetch: OrbitValueObservationRuntimeFetch = { transaction in
-      let capture = try externalTracking.capture {
-        try regionSource.fetch(fetch, in: transaction, firstFetchRegion: firstFetchRegion)
-      }
-      return OrbitValueObservationFetchOutput(
-        payload: capture.output.payload,
-        region: capture.output.region,
-        externalDependencies: capture.dependencies
-      )
-    }
-    self.fetch = resolveAndFetch
-    self.read = {
-      do {
-        let output = try await database.read(resolveAndFetch)
-        return .success(output)
-      } catch {
-        return .failure(error)
-      }
-    }
-    self.readBlocking = {
-      Result {
-        try database.readBlocking(resolveAndFetch)
-      }
-    }
+    self.database = database
+    self.regionSource = definition.regionSource
+    self.constantRegion = Lock(definition.regionSource.region)
+    self.fetchPayload = definition.fetch
+    self.refetchController = definition.refetchController
+    self.pipeline = definition.makePipeline()
+    self.state = Lock(State(observedRegion: definition.regionSource.region))
     externalTracking.onDependencyChange { [weak self] in
-      self?
-        .requestRefetch(
-          source: .observable,
-          reason: .observableChange,
-          affectedRegion: nil,
-          activeWriterBarrier: nil
-        )
+      self?.requestRefetch(source: .observable, reason: .observableChange)
     }
   }
 
-  func install<Database: OrbitObservableDatabase>(on database: Database) throws {
+  private func fetch(
+    _ transaction: borrowing SQLiteReadTransaction
+  ) throws -> OrbitValueObservationFetchOutput {
+    try externalTracking.capture {
+      var constantRegion = self.constantRegion.withLock { $0 }
+      if constantRegion == nil, let resolve = regionSource.resolve {
+        constantRegion = try resolve(transaction)
+        self.constantRegion.withLock { [constantRegion] in $0 = $0 ?? constantRegion }
+      }
+      if let constantRegion { return (try fetchPayload(transaction), constantRegion) }
+      let recorder = OrbitDatabaseRegionRecorder()
+      let payload = try transaction.withObservation(recorder) { try fetchPayload(transaction) }
+      if regionSource.isConstant {
+        self.constantRegion.withLock { $0 = $0 ?? recorder.readRegion }
+      }
+      return (payload, recorder.readRegion)
+    }
+  }
+
+  func install() throws {
     let observer = WeakValueObservationObserver(runtime: self)
     let region = state.withLock { $0.advertisement.region }
     let subscription = try database.subscribe(transactionObserver: observer, region: region)
@@ -1475,7 +1380,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     guard let fetch else { return }
 
     events.willFetch()
-    let result = readBlocking()
+    let result = Result { try database.readBlocking { try self.fetch($0) } }
     let delivery = state.withLock { state -> OrbitValueObservationDelivery in
       let floor = state.advertisement.endFetch(fetch)
       guard !state.isStopped, !state.reads.initialFetchCompleted else {
@@ -1553,7 +1458,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
       source: .transaction(commit.origin),
       reason: commit.origin == .local ? .databaseChange : .externalProcessChange,
       affectedRegion: affectedRegion,
-      activeWriterBarrier: commit.origin == .local ? captureActiveWriters() : nil
+      activeWriterBarrier: commit.origin == .local ? database.captureActiveWriters() : nil
     )
   }
 
@@ -1615,11 +1520,19 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
 
   // MARK: - Reads
 
+  private func read() async -> Result<OrbitValueObservationFetchOutput, any Error> {
+    do {
+      return .success(try await database.read { try self.fetch($0) })
+    } catch {
+      return .failure(error)
+    }
+  }
+
   private func requestRefetch(
     source: OrbitValueObservationSource,
     reason: OrbitValueObservationRefetchReason,
-    affectedRegion: OrbitDatabaseRegion?,
-    activeWriterBarrier: (any OrbitDatabaseWriterBarrier)?
+    affectedRegion: OrbitDatabaseRegion? = nil,
+    activeWriterBarrier: (any OrbitDatabaseWriterBarrier)? = nil
   ) {
     let action = state.withLock {
       state -> (
@@ -1670,14 +1583,8 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
             commits: []
           )
       },
-      wait: { [weak self] in
-        guard let self else { return }
-        await self.waitForActiveWriters()
-      },
-      fetch: { [weak self] behavior in
-        guard let self else { return .cancelled }
-        return await self.performRefetch(publishing: behavior)
-      }
+      waitForActiveWriters: { [weak self] in await self?.waitForActiveWriters() },
+      fetch: { [weak self] in await self?.performRefetch(publishing: $0) ?? .cancelled }
     )
     Task { [weak self, refetchController] in
       let context = OrbitValueObservationRefetchContext(operation: operation)
@@ -1845,23 +1752,23 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     var requiresObservableRefetch = false
     switch result {
     case .success(let output):
-      let isCovered = floor.contains(output.region)
+      let isCovered = floor.contains(output.output.region)
       if isRefetch, !forcingPublication, !isCovered {
         // What it read joins the observed region, so the advertisement covers it before the
         // fetch is made again.
-        state.observedRegion?.formUnion(output.region)
+        state.observedRegion?.formUnion(output.output.region)
         state.refetches.require(source: source)
-        output.externalDependencies?.cancel()
+        output.dependencies?.cancel()
         return nil
       }
-      let dependenciesAreCurrent = externalTracking.accept(output.externalDependencies)
+      let dependenciesAreCurrent = externalTracking.accept(output.dependencies)
       guard dependenciesAreCurrent || forcingPublication else { return nil }
       requiresObservableRefetch = !dependenciesAreCurrent
       completeInitialFetch(state: &state)
-      state.observedRegion = output.region
+      state.observedRegion = output.output.region
       state.owesCoveringFetch = !isCovered
       do {
-        guard let value = try pipeline.reduce(output.payload) else {
+        guard let value = try pipeline.reduce(output.output.payload) else {
           let subscribers = state.subscribers.publishNoEmission(source: source)
           let publication = OrbitValueObservationPublication<Value>(
             event: .noEmission(source: source),
@@ -1924,7 +1831,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     _ result: Result<OrbitValueObservationFetchOutput, any Error>
   ) {
     guard case .success(let output) = result else { return }
-    output.externalDependencies?.cancel()
+    output.dependencies?.cancel()
   }
 
   private func discard(_ pending: PendingLocal?) {
@@ -1973,12 +1880,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     case .success(true):
       // The missed commit, if any, was not reported, so it is looked for as one from another
       // process would be.
-      requestRefetch(
-        source: .transaction(.external),
-        reason: .externalProcessChange,
-        affectedRegion: nil,
-        activeWriterBarrier: nil
-      )
+      requestRefetch(source: .transaction(.external), reason: .externalProcessChange)
     case .success(false):
       break
     case .failure(let error):
