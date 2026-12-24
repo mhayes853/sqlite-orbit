@@ -17,7 +17,7 @@ extension SQLiteStatementSplit: Equatable {}
 extension SQLiteStatementSplit: Hashable {}
 extension SQLiteStatementSplit: Sendable where Remainder: Sendable {}
 
-extension SQLiteTransaction where Self: ~Copyable, Self: ~Escapable {
+extension SQLiteTransaction where Self: ~Copyable & ~Escapable {
   /// Splits the first statement SQLite would run off the front of `sql`, without running it.
   ///
   /// SQLite finds where the statement ends, so a semicolon inside a string, a comment or a

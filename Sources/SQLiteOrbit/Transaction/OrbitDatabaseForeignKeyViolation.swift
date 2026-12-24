@@ -53,7 +53,7 @@ public struct OrbitDatabaseForeignKeyViolation: Hashable, Sendable {
   }
 }
 
-extension SQLiteTransaction where Self: ~Copyable, Self: ~Escapable {
+extension SQLiteTransaction where Self: ~Copyable & ~Escapable {
   /// Returns every row in the database whose foreign key refers to a row that does not exist.
   ///
   /// This runs `PRAGMA foreign_key_check`, which reads every table that has a foreign key, so it

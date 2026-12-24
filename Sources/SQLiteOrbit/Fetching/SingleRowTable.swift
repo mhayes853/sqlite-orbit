@@ -73,7 +73,7 @@
       in transaction: borrowing Transaction
     ) throws -> Self
     where
-      Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       let statement: Select<Self, Self, ()> = all.selectStar()

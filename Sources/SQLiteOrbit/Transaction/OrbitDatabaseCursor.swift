@@ -35,7 +35,7 @@ public protocol OrbitDatabaseRowCursor: ~Copyable, ~Escapable {
   mutating func forEach(_ body: (inout Row) throws -> Void) throws
 }
 
-extension OrbitDatabaseRowCursor where Self: ~Copyable, Self: ~Escapable {
+extension OrbitDatabaseRowCursor where Self: ~Copyable & ~Escapable {
   /// Calls `body` for every remaining row in the cursor.
   ///
   /// - Parameter body: Receives each row in turn.
@@ -96,7 +96,7 @@ public protocol OrbitDatabaseCursor<Element>: ~Copyable, ~Escapable {
   mutating func forEach(_ body: (inout Element) throws -> Void) throws
 }
 
-extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
+extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
   /// Calls `body` for every remaining value in the cursor.
   ///
   /// - Parameter body: Receives each value in turn.
@@ -119,7 +119,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
 /// ```
 public struct OrbitDatabaseMapCursor<Base: OrbitDatabaseCursor, Output>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = Output
 
@@ -155,7 +155,7 @@ where Base: ~Copyable, Base: ~Escapable {
 /// ```
 public struct OrbitDatabaseFilterCursor<Base: OrbitDatabaseCursor>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = Base.Element
 
@@ -195,7 +195,7 @@ where Base: ~Copyable, Base: ~Escapable {
 /// ```
 public struct OrbitDatabaseCompactMapCursor<Base: OrbitDatabaseCursor, Output>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = Output
 
@@ -235,7 +235,7 @@ where Base: ~Copyable, Base: ~Escapable {
 /// ```
 public struct OrbitDatabaseDropFirstCursor<Base: OrbitDatabaseCursor>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = Base.Element
 
@@ -276,7 +276,7 @@ where Base: ~Copyable, Base: ~Escapable {
 /// ```
 public struct OrbitDatabaseDropWhileCursor<Base: OrbitDatabaseCursor>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = Base.Element
 
@@ -324,7 +324,7 @@ where Base: ~Copyable, Base: ~Escapable {
 /// ```
 public struct OrbitDatabasePrefixCursor<Base: OrbitDatabaseCursor>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = Base.Element
 
@@ -364,7 +364,7 @@ where Base: ~Copyable, Base: ~Escapable {
 /// ```
 public struct OrbitDatabasePrefixWhileCursor<Base: OrbitDatabaseCursor>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = Base.Element
 
@@ -412,7 +412,7 @@ where Base: ~Copyable, Base: ~Escapable {
 /// ```
 public struct OrbitDatabaseEnumeratedCursor<Base: OrbitDatabaseCursor>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = (offset: Int, element: Base.Element)
 
@@ -436,7 +436,7 @@ where Base: ~Copyable, Base: ~Escapable {
   }
 }
 
-extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
+extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
   /// Lazily transforms each value in this cursor.
   ///
   /// Nothing is read from the database until the returned cursor is advanced.
@@ -972,7 +972,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
   /// ```
   public struct OrbitDatabaseQueryCursor<Base: OrbitDatabaseRowCursor, Value: QueryRepresentable>:
     OrbitDatabaseCursor, ~Copyable, ~Escapable
-  where Base: ~Copyable, Base: ~Escapable, Base.Row: OrbitDatabaseStructuredRow {
+  where Base: ~Copyable & ~Escapable, Base.Row: OrbitDatabaseStructuredRow {
     /// The value this cursor produces for each row.
     public typealias Element = Value.QueryOutput
 
@@ -1012,7 +1012,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
     each Value: QueryRepresentable
   >:
     OrbitDatabaseCursor, ~Copyable, ~Escapable
-  where Base: ~Copyable, Base: ~Escapable, Base.Row: OrbitDatabaseStructuredRow {
+  where Base: ~Copyable & ~Escapable, Base.Row: OrbitDatabaseStructuredRow {
     /// The value this cursor produces for each row.
     public typealias Element = (repeat (each Value).QueryOutput)
 

@@ -574,19 +574,17 @@ public struct OrbitDatabaseMigrator: Sendable {
   ///   ``SQLiteFeatureUnavailableError`` when one is to be checked on a library that cannot check
   ///   foreign keys, or a ``SQLiteError`` when either database cannot be read or the temporary one
   ///   cannot be created or migrated.
-  public func hasSchemaChanges<Transaction>(
-    _ transaction: borrowing Transaction
-  ) throws -> Bool
-  where Transaction: SQLiteTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  public func hasSchemaChanges(
+    _ transaction: borrowing some SQLiteTransaction & ~Copyable & ~Escapable
+  ) throws -> Bool {
     var scratch: ScratchSchema?
     return try schemaChanges(transaction, reusing: &scratch)
   }
 
-  private func schemaChanges<Transaction>(
-    _ transaction: borrowing Transaction,
+  private func schemaChanges(
+    _ transaction: borrowing some SQLiteTransaction & ~Copyable & ~Escapable,
     reusing scratch: inout ScratchSchema?
-  ) throws -> Bool
-  where Transaction: SQLiteTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  ) throws -> Bool {
     let applied = try appliedIdentifiers(transaction)
     guard applied.isSubset(of: migrations) else { return true }
     guard let lastApplied = migrations.last(where: applied.contains) else { return false }
@@ -642,10 +640,9 @@ public struct OrbitDatabaseMigrator: Sendable {
     }
   }
 
-  private func schema<Transaction>(
-    of transaction: borrowing Transaction
-  ) throws -> Set<SchemaObject>
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  private func schema(
+    of transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> Set<SchemaObject> {
     // GRDB leaves out `pragma_` names as well, which SQLite's table-valued pragmas are called by.
     // The table of applied migrations is the migrator's own, compared through its identifiers
     // instead, and one GRDB created is spelled differently from one this migrator creates.
@@ -684,10 +681,9 @@ public struct OrbitDatabaseMigrator: Sendable {
   ///
   /// - Parameter transaction: A read or write transaction, or a connection.
   /// - Throws: A ``SQLiteError`` when the migration history cannot be read.
-  public func status<Transaction>(
-    in transaction: borrowing Transaction
-  ) throws -> OrbitDatabaseMigrationStatus
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  public func status(
+    in transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> OrbitDatabaseMigrationStatus {
     OrbitDatabaseMigrationStatus(
       registeredIdentifiers: migrations,
       appliedIdentifiers: try readAppliedIdentifiers(transaction)
@@ -706,17 +702,15 @@ public struct OrbitDatabaseMigrator: Sendable {
   /// - Parameter transaction: A read or write transaction, or a connection.
   /// - Returns: Every recorded identifier.
   /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func appliedIdentifiers<Transaction>(
-    _ transaction: borrowing Transaction
-  ) throws -> Set<String>
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  public func appliedIdentifiers(
+    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> Set<String> {
     try status(in: transaction).appliedIdentifiers
   }
 
-  private func readAppliedIdentifiers<Transaction>(
-    _ transaction: borrowing Transaction
-  ) throws -> Set<String>
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  private func readAppliedIdentifiers(
+    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> Set<String> {
     // A read cannot create the table, so a missing one is read as nothing applied yet.
     guard try hasMigrationsTable(in: transaction) else { return [] }
     let identifiers = try transaction.fetchAll("SELECT identifier FROM \(quote: tableName)") {
@@ -734,10 +728,9 @@ public struct OrbitDatabaseMigrator: Sendable {
   /// - Parameter transaction: A read or write transaction, or a connection.
   /// - Returns: The identifiers of the registered migrations that have been applied.
   /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func appliedMigrations<Transaction>(
-    _ transaction: borrowing Transaction
-  ) throws -> [String]
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  public func appliedMigrations(
+    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> [String] {
     try status(in: transaction).appliedMigrations
   }
 
@@ -753,10 +746,9 @@ public struct OrbitDatabaseMigrator: Sendable {
   /// - Parameter transaction: A read or write transaction, or a connection.
   /// - Returns: The identifiers of the leading registered migrations that have all been applied.
   /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func completedMigrations<Transaction>(
-    _ transaction: borrowing Transaction
-  ) throws -> [String]
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  public func completedMigrations(
+    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> [String] {
     try status(in: transaction).completedMigrations
   }
 
@@ -769,10 +761,9 @@ public struct OrbitDatabaseMigrator: Sendable {
   /// - Parameter transaction: A read or write transaction, or a connection.
   /// - Returns: `true` when no registered migration is pending.
   /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func hasCompletedMigrations<Transaction>(
-    _ transaction: borrowing Transaction
-  ) throws -> Bool
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  public func hasCompletedMigrations(
+    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> Bool {
     try status(in: transaction).isComplete
   }
 
@@ -790,17 +781,15 @@ public struct OrbitDatabaseMigrator: Sendable {
   /// - Parameter transaction: A read or write transaction, or a connection.
   /// - Returns: `true` when an applied migration is not registered here.
   /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func hasBeenSuperseded<Transaction>(
-    _ transaction: borrowing Transaction
-  ) throws -> Bool
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  public func hasBeenSuperseded(
+    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> Bool {
     try status(in: transaction).isSuperseded
   }
 
-  private func hasMigrationsTable<Transaction>(
-    in transaction: borrowing Transaction
-  ) throws -> Bool
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  private func hasMigrationsTable(
+    in transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> Bool {
     // SQLite resolves table names without regard to case, so the lookup does too.
     return try transaction.fetchOne(
       """

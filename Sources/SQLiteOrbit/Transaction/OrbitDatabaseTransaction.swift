@@ -172,7 +172,7 @@ public protocol OrbitDatabaseWriteTransaction: OrbitDatabaseReadTransaction, ~Co
   var lastInsertedRowID: Int64 { get }
 }
 
-extension OrbitDatabaseReadTransaction where Self: ~Copyable, Self: ~Escapable {
+extension OrbitDatabaseReadTransaction where Self: ~Copyable & ~Escapable {
   /// Creates a cursor over the rows SQL that only reads returns, through the connection's cache of
   /// prepared statements.
   ///
@@ -245,7 +245,7 @@ extension OrbitDatabaseReadTransaction where Self: ~Copyable, Self: ~Escapable {
   }
 }
 
-extension OrbitDatabaseWriteTransaction where Self: ~Copyable, Self: ~Escapable {
+extension OrbitDatabaseWriteTransaction where Self: ~Copyable & ~Escapable {
   /// Runs SQL that may write, discarding any rows it returns, through the connection's cache of
   /// prepared statements.
   ///
@@ -309,7 +309,7 @@ extension OrbitDatabaseWriteTransaction where Self: ~Copyable, Self: ~Escapable 
 
 // MARK: - Cursor terminals
 
-extension OrbitDatabaseRowCursor where Self: ~Copyable, Self: ~Escapable {
+extension OrbitDatabaseRowCursor where Self: ~Copyable & ~Escapable {
   /// Returns a value made from each remaining row, consuming the cursor's rows.
   ///
   /// ```swift

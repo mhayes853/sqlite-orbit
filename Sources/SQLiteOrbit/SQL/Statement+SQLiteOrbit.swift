@@ -35,14 +35,9 @@
     ///
     /// - Parameter transaction: The write transaction in which to execute the statement.
     /// - Throws: A ``SQLiteError`` when the statement fails.
-    public func execute<Transaction>(
-      _ transaction: borrowing Transaction
-    ) throws
-    where
-      Transaction: OrbitDatabaseWriteTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable
-    {
+    public func execute(
+      _ transaction: borrowing some OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable
+    ) throws {
       try transaction.execute(SQL(fragment: query))
     }
 
@@ -78,14 +73,9 @@
     ///
     /// - Parameter transaction: The transaction in which to execute the statement.
     /// - Throws: A ``SQLiteError`` when the statement fails.
-    public func execute<Transaction>(
-      _ transaction: borrowing Transaction
-    ) throws
-    where
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable
-    {
+    public func execute(
+      _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+    ) throws {
       try transaction.executeReadOnly(SQL(fragment: query))
     }
   }
@@ -105,14 +95,9 @@
     /// - Parameter transaction: The transaction in which to execute the SQL.
     /// - Throws: A ``SQLiteError`` when the statement fails, including one with the code
     ///   ``SQLiteResultCode/readOnly`` when the SQL may write.
-    public func execute<Transaction>(
-      _ transaction: borrowing Transaction
-    ) throws
-    where
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable
-    {
+    public func execute(
+      _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+    ) throws {
       try transaction.executeReadOnly(SQL(fragment: query))
     }
 
@@ -126,14 +111,9 @@
     ///
     /// - Parameter transaction: The write transaction in which to execute the SQL.
     /// - Throws: A ``SQLiteError`` when the statement fails.
-    public func execute<Transaction>(
-      _ transaction: borrowing Transaction
-    ) throws
-    where
-      Transaction: OrbitDatabaseWriteTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable
-    {
+    public func execute(
+      _ transaction: borrowing some OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable
+    ) throws {
       try transaction.execute(SQL(fragment: query))
     }
 
@@ -152,7 +132,7 @@
     }
   }
 
-  extension OrbitDatabaseReadTransaction where Self: ~Copyable, Self: ~Escapable {
+  extension OrbitDatabaseReadTransaction where Self: ~Copyable & ~Escapable {
     // Steps SQL that only reads to completion, discarding its rows.
     fileprivate borrowing func executeReadOnly(_ sql: SQL) throws {
       try withOrbitCursor(try rowCursor(sql, cached: true)) { cursor in
@@ -185,9 +165,7 @@
       _ transaction: borrowing Transaction
     ) throws -> OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>
     where
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       OrbitDatabaseQueryCursor(base: try transaction.rowCursor(SQL(fragment: query), cached: true))
@@ -208,9 +186,7 @@
       _ transaction: borrowing Transaction
     ) throws -> [QueryValue.QueryOutput]
     where
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
@@ -232,9 +208,7 @@
       _ transaction: borrowing Transaction
     ) throws -> QueryValue.QueryOutput?
     where
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
@@ -269,9 +243,7 @@
       _ transaction: borrowing Transaction
     ) throws -> OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>
     where
-      Transaction: OrbitDatabaseWriteTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       OrbitDatabaseQueryCursor(
@@ -294,9 +266,7 @@
       _ transaction: borrowing Transaction
     ) throws -> [QueryValue.QueryOutput]
     where
-      Transaction: OrbitDatabaseWriteTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
@@ -323,9 +293,7 @@
       _ transaction: borrowing Transaction
     ) throws -> QueryValue.QueryOutput?
     where
-      Transaction: OrbitDatabaseWriteTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
@@ -354,9 +322,7 @@
       _ transaction: borrowing Transaction
     ) throws -> OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>
     where
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       OrbitDatabaseQueryCursor(base: try transaction.rowCursor(SQL(fragment: query), cached: true))
@@ -377,9 +343,7 @@
       _ transaction: borrowing Transaction
     ) throws -> [QueryValue.QueryOutput]
     where
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
@@ -402,9 +366,7 @@
       _ transaction: borrowing Transaction
     ) throws -> QueryValue.QueryOutput?
     where
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
@@ -429,9 +391,7 @@
       _ transaction: borrowing Transaction
     ) throws -> OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>
     where
-      Transaction: OrbitDatabaseWriteTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       OrbitDatabaseQueryCursor(
@@ -453,9 +413,7 @@
       _ transaction: borrowing Transaction
     ) throws -> [QueryValue.QueryOutput]
     where
-      Transaction: OrbitDatabaseWriteTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
@@ -473,9 +431,7 @@
       _ transaction: borrowing Transaction
     ) throws -> QueryValue.QueryOutput?
     where
-      Transaction: OrbitDatabaseWriteTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
@@ -492,7 +448,7 @@
 
   @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
   extension OrbitDatabaseRowCursor
-  where Self: ~Copyable, Self: ~Escapable, Row: OrbitDatabaseStructuredRow {
+  where Self: ~Copyable & ~Escapable, Row: OrbitDatabaseStructuredRow {
     @_lifetime(self: copy self)
     mutating func collectTuples<each Value: QueryRepresentable>(
       _ type: (repeat each Value).Type
@@ -530,9 +486,7 @@
     ) throws -> OrbitDatabaseTupleQueryCursor<Transaction.RowCursor, repeat each Value>
     where
       QueryValue == (repeat each Value),
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       OrbitDatabaseTupleQueryCursor(
@@ -555,9 +509,7 @@
     ) throws -> [(repeat (each Value).QueryOutput)]
     where
       QueryValue == (repeat each Value),
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try withOrbitCursor(try transaction.rowCursor(SQL(fragment: query), cached: true)) {
@@ -581,9 +533,7 @@
     ) throws -> (repeat (each Value).QueryOutput)?
     where
       QueryValue == (repeat each Value),
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try withOrbitCursor(try transaction.rowCursor(SQL(fragment: query), cached: true)) {
@@ -614,9 +564,7 @@
     ) throws -> OrbitDatabaseTupleQueryCursor<Transaction.RowCursor, repeat each Value>
     where
       QueryValue == (repeat each Value),
-      Transaction: OrbitDatabaseWriteTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       OrbitDatabaseTupleQueryCursor(
@@ -641,9 +589,7 @@
     ) throws -> [(repeat (each Value).QueryOutput)]
     where
       QueryValue == (repeat each Value),
-      Transaction: OrbitDatabaseWriteTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try withOrbitCursor(try transaction.executeRowCursor(SQL(fragment: query), cached: true)) {
@@ -663,9 +609,7 @@
     ) throws -> (repeat (each Value).QueryOutput)?
     where
       QueryValue == (repeat each Value),
-      Transaction: OrbitDatabaseWriteTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try withOrbitCursor(try transaction.executeRowCursor(SQL(fragment: query), cached: true)) {
@@ -695,9 +639,7 @@
     ) throws -> OrbitDatabaseTupleQueryCursor<Transaction.RowCursor, repeat each Value>
     where
       QueryValue == (repeat each Value),
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       OrbitDatabaseTupleQueryCursor(
@@ -722,9 +664,7 @@
     ) throws -> [(repeat (each Value).QueryOutput)]
     where
       QueryValue == (repeat each Value),
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try withOrbitCursor(try transaction.rowCursor(SQL(fragment: query), cached: true)) {
@@ -745,9 +685,7 @@
     ) throws -> (repeat (each Value).QueryOutput)?
     where
       QueryValue == (repeat each Value),
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try withOrbitCursor(try transaction.rowCursor(SQL(fragment: query), cached: true)) {
@@ -769,9 +707,7 @@
     ) throws -> OrbitDatabaseTupleQueryCursor<Transaction.RowCursor, repeat each Value>
     where
       QueryValue == (repeat each Value),
-      Transaction: OrbitDatabaseWriteTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       OrbitDatabaseTupleQueryCursor(
@@ -795,9 +731,7 @@
     ) throws -> [(repeat (each Value).QueryOutput)]
     where
       QueryValue == (repeat each Value),
-      Transaction: OrbitDatabaseWriteTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try withOrbitCursor(try transaction.executeRowCursor(SQL(fragment: query), cached: true)) {
@@ -817,9 +751,7 @@
     ) throws -> (repeat (each Value).QueryOutput)?
     where
       QueryValue == (repeat each Value),
-      Transaction: OrbitDatabaseWriteTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try withOrbitCursor(try transaction.executeRowCursor(SQL(fragment: query), cached: true)) {
@@ -851,9 +783,7 @@
       _ transaction: borrowing Transaction
     ) throws -> OrbitDatabaseQueryCursor<Transaction.RowCursor, From>
     where
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       OrbitDatabaseQueryCursor(base: try transaction.rowCursor(SQL(fragment: query), cached: true))
@@ -874,9 +804,7 @@
       _ transaction: borrowing Transaction
     ) throws -> [From.QueryOutput]
     where
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try OrbitDatabaseQueryCursor<Transaction.RowCursor, From>(
@@ -900,9 +828,7 @@
       _ transaction: borrowing Transaction
     ) throws -> From.QueryOutput?
     where
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       let statement = asSelect().limit(1)
@@ -927,9 +853,7 @@
       _ transaction: borrowing Transaction
     ) throws -> Int
     where
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try asSelect().count().fetchOne(transaction) ?? 0
@@ -954,9 +878,7 @@
       key primaryKey: some QueryExpression<From.PrimaryKey>
     ) throws -> From.QueryOutput
     where
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       guard let record = try asSelect().find(primaryKey).fetchOne(transaction) else {
@@ -988,9 +910,7 @@
     ) throws -> OrbitDatabaseTupleQueryCursor<Transaction.RowCursor, From, repeat each Joined>
     where
       Joins == (repeat each Joined),
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       OrbitDatabaseTupleQueryCursor(
@@ -1013,9 +933,7 @@
     ) throws -> [(From.QueryOutput, repeat (each Joined).QueryOutput)]
     where
       Joins == (repeat each Joined),
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try selectStar().fetchAll(transaction)
@@ -1034,9 +952,7 @@
     ) throws -> (From.QueryOutput, repeat (each Joined).QueryOutput)?
     where
       Joins == (repeat each Joined),
-      Transaction: OrbitDatabaseReadTransaction,
-      Transaction: ~Copyable,
-      Transaction: ~Escapable,
+      Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
       try asSelect().limit(1).selectStar().fetchOne(transaction)
