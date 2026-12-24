@@ -71,33 +71,22 @@ public struct SQLiteConnection: ~Copyable {
     configuration: SQLiteConfiguration,
     flags: SQLiteOpenFlags = [.readWrite, .create, .noMutex]
   ) throws {
-    let libraryStorage = UnsafeMutablePointer<SQLiteLibrary>.allocate(capacity: 1)
-    libraryStorage.initialize(to: configuration.library)
-    let configurationStorage = UnsafeMutablePointer<SQLiteConfiguration>.allocate(capacity: 1)
-    configurationStorage.initialize(to: configuration)
-
+    let library = configuration.library
     var pointer: OpaquePointer?
     let code = path.sqlitePath.withCString {
-      libraryStorage.pointee.connections.open($0, &pointer, flags.rawValue, nil)
+      library.connections.open($0, &pointer, flags.rawValue, nil)
     }
     guard code == SQLiteResultCode.ok.rawValue, let pointer else {
       // SQLite hands back a connection even for most failed opens, and it is the caller's to close.
-      let error = SQLiteError.reported(
-        by: libraryStorage.pointee,
-        on: pointer,
-        code: code,
-        sql: nil
-      )
-      if let pointer {
-        _ = libraryStorage.pointee.connections.close(pointer)
-      }
-      configurationStorage.deinitialize(count: 1)
-      configurationStorage.deallocate()
-      libraryStorage.deinitialize(count: 1)
-      libraryStorage.deallocate()
+      let error = SQLiteError.reported(by: library, on: pointer, code: code, sql: nil)
+      if let pointer { _ = library.connections.close(pointer) }
       throw error
     }
 
+    let libraryStorage = UnsafeMutablePointer<SQLiteLibrary>.allocate(capacity: 1)
+    libraryStorage.initialize(to: library)
+    let configurationStorage = UnsafeMutablePointer<SQLiteConfiguration>.allocate(capacity: 1)
+    configurationStorage.initialize(to: configuration)
     let handle = SQLiteConnection(
       pointer: pointer,
       libraryStorage: libraryStorage,
