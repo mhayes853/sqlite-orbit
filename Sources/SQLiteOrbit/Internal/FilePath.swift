@@ -76,11 +76,6 @@ struct FilePath: Hashable, Sendable, CustomStringConvertible, ExpressibleByStrin
     return utf8.first.map(Self.isSeparator) == true ? 1 : 0
   }
 
-  /// The path's root, as ``rootByteCount`` measures it.
-  private var root: Self {
-    Self(String(decoding: self.string.utf8.prefix(self.rootByteCount), as: UTF8.self))
-  }
-
   // MARK: - Components
 
   /// The path with `component` appended and one slash between them, as a file `URL` appends a
@@ -112,19 +107,12 @@ struct FilePath: Hashable, Sendable, CustomStringConvertible, ExpressibleByStrin
     let path = self.removingTrailingSlashes()
     let utf8 = Array(path.string.utf8)
     let rootByteCount = path.rootByteCount
-    guard utf8.count > rootByteCount, path.lastComponent != ".." else { return path }
-    guard let index = utf8.lastIndex(where: Self.isSeparator), index >= rootByteCount else {
-      return path.root
-    }
-    return Self(String(decoding: utf8[..<index], as: UTF8.self))
-  }
-
-  /// Whether the path is `prefix` or is inside it: `prefix` followed by a slash.
-  func starts(with prefix: Self) -> Bool {
-    let utf8 = self.string.utf8
-    guard utf8.starts(with: prefix.string.utf8) else { return false }
-    let end = utf8.index(utf8.startIndex, offsetBy: prefix.string.utf8.count)
-    return end == utf8.endIndex || Self.isSeparator(utf8[end])
+    guard utf8.count > rootByteCount else { return path }
+    let separator = utf8.lastIndex(where: Self.isSeparator)
+    let start = separator.map { max($0 + 1, rootByteCount) } ?? rootByteCount
+    guard !utf8[start...].elementsEqual(Self.dotDot) else { return path }
+    let end = separator.flatMap { $0 >= rootByteCount ? $0 : nil } ?? rootByteCount
+    return Self(String(decoding: utf8[..<end], as: UTF8.self))
   }
 
   // MARK: - Lexical Normalization
@@ -140,12 +128,18 @@ struct FilePath: Hashable, Sendable, CustomStringConvertible, ExpressibleByStrin
 
   /// The path with each run of slashes replaced with one.
   func compressingSlashes() -> Self {
-    var previousWasSlash = false
-    let utf8 = self.string.utf8.filter { byte in
+    Self(String(decoding: Self.compressingSlashes(in: self.string.utf8), as: UTF8.self))
+  }
+
+  private static func compressingSlashes(
+    in bytes: some Sequence<UInt8>,
+    afterSlash initial: Bool = false
+  ) -> [UInt8] {
+    var previousWasSlash = initial
+    return bytes.filter { byte in
       defer { previousWasSlash = byte == Self.slash }
       return !(previousWasSlash && byte == Self.slash)
     }
-    return Self(String(decoding: utf8, as: UTF8.self))
   }
 
   /// The absolute path with its `.` and `..` segments removed by the rules of RFC 3986, section
@@ -257,15 +251,13 @@ struct FilePath: Hashable, Sendable, CustomStringConvertible, ExpressibleByStrin
           utf8 = rest
         }
       }
-      let path = Self(String(decoding: utf8, as: UTF8.self))
-      let rootByteCount = path.rootByteCount
-      var previousWasSeparator = utf8.prefix(rootByteCount).last == Self.slash
-      let rest = utf8.dropFirst(rootByteCount).filter { byte in
-        defer { previousWasSeparator = byte == Self.slash }
-        return !(previousWasSeparator && byte == Self.slash)
-      }
-      self = Self(String(decoding: utf8.prefix(rootByteCount) + rest, as: UTF8.self))
-        .removingTrailingSlashes()
+      let rootByteCount = Self(String(decoding: utf8, as: UTF8.self)).rootByteCount
+      let prefix = utf8.prefix(rootByteCount)
+      let rest = Self.compressingSlashes(
+        in: utf8.dropFirst(rootByteCount),
+        afterSlash: prefix.last == Self.slash
+      )
+      self = Self(String(decoding: prefix + rest, as: UTF8.self)).removingTrailingSlashes()
     }
   #else
     /// The path made absolute and standardized, preserving the platform's original Foundation
@@ -344,6 +336,36 @@ struct FilePath: Hashable, Sendable, CustomStringConvertible, ExpressibleByStrin
       }
       return result.removingDotSegments().strippingAutomountPrefix()
     }
+
+    /// Whether the path is `prefix` or is inside it: `prefix` followed by a slash.
+    func starts(with prefix: Self) -> Bool {
+      let utf8 = self.string.utf8
+      guard utf8.starts(with: prefix.string.utf8) else { return false }
+      let end = utf8.index(utf8.startIndex, offsetBy: prefix.string.utf8.count)
+      return end == utf8.endIndex || Self.isSeparator(utf8[end])
+    }
+
+    private static let automountPrefixes = [
+      "/private/var/automount/", "/var/automount/", "/private/"
+    ]
+
+    private static let automountExclusions: [Self] = [
+      "/Applications", "/Library", "/System", "/Users", "/Volumes", "/bin", "/cores", "/dev",
+      "/opt", "/private", "/sbin", "/usr"
+    ]
+
+    private func strippingAutomountPrefix() -> Self {
+      let utf8 = self.string.utf8
+      guard let prefix = Self.automountPrefixes.first(where: { utf8.starts(with: $0.utf8) }) else {
+        return self
+      }
+      // The slash that ends the prefix begins what is left.
+      let remainder = Self(String(decoding: utf8.dropFirst(prefix.utf8.count - 1), as: UTF8.self))
+      guard !Self.automountExclusions.contains(where: { remainder.starts(with: $0) }),
+        FileSystem.fileExists(atPath: remainder)
+      else { return self }
+      return remainder
+    }
   #endif
 
   /// Resolves every symbolic link in the path if its components all exist, then standardizes
@@ -353,25 +375,5 @@ struct FilePath: Hashable, Sendable, CustomStringConvertible, ExpressibleByStrin
   /// resolved is standardized as it is.
   func resolvingSymbolicLinks() -> Self {
     (FileSystem.resolvingSymbolicLinks(self) ?? self).standardizingAbsolutePath()
-  }
-
-  private static let automountPrefixes = ["/private/var/automount/", "/var/automount/", "/private/"]
-
-  private static let automountExclusions: [Self] = [
-    "/Applications", "/Library", "/System", "/Users", "/Volumes", "/bin", "/cores", "/dev", "/opt",
-    "/private", "/sbin", "/usr"
-  ]
-
-  private func strippingAutomountPrefix() -> Self {
-    let utf8 = self.string.utf8
-    guard let prefix = Self.automountPrefixes.first(where: { utf8.starts(with: $0.utf8) }) else {
-      return self
-    }
-    // The slash that ends the prefix begins what is left.
-    let remainder = Self(String(decoding: utf8.dropFirst(prefix.utf8.count - 1), as: UTF8.self))
-    guard !Self.automountExclusions.contains(where: { remainder.starts(with: $0) }),
-      FileSystem.fileExists(atPath: remainder)
-    else { return self }
-    return remainder
   }
 }
