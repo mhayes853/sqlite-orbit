@@ -19,10 +19,8 @@ enum OrbitFetchDatabase: Sendable {
 
   /// The database to write to, when the property was given one it may write to.
   var writer: (any OrbitObservableDatabaseWriter)? {
-    switch self {
-    case .reader: nil
-    case .writer(let database): database
-    }
+    guard case .writer(let database) = self else { return nil }
+    return database
   }
 }
 
@@ -30,12 +28,9 @@ enum OrbitFetchDatabase: Sendable {
 struct OrbitFetchSource<Value: Sendable>: Sendable {
   let database: OrbitFetchDatabase
   let observation: OrbitValueObservation<Value>
+}
 
-  init(database: OrbitFetchDatabase, observation: OrbitValueObservation<Value>) {
-    self.database = database
-    self.observation = observation
-  }
-
+extension OrbitFetchSource {
   init(request: some OrbitFetchKeyRequest<Value>, database: OrbitFetchDatabase) {
     self.init(database: database, observation: request.observation())
   }
@@ -138,7 +133,6 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
     // it does not undo the source.
     var schedulerFollowsDeclaration = true
     var active = ActiveObservation()
-    var hasStarted = false
     var generation: UInt64 = 0
 
     var currentSource: OrbitFetchSource<Value>? {
@@ -152,6 +146,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
     struct ActiveObservation {
       var subscription: OrbitSubscription?
       var firstResult: OrbitOneShotSignal?
+      // Set before subscribing, since an immediate delivery can reenter startIfNeeded().
       var lifetime: OrbitFetchLoadLifetime?
     }
 
@@ -283,7 +278,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
   @discardableResult
   func load(_ source: OrbitFetchSource<Value>) async throws -> OrbitFetchLoad {
     let signal = OrbitOneShotSignal()
-    guard let registration = subscribe(to: source, signal: signal) else {
+    guard let lifetime = subscribe(to: source, signal: signal) else {
       throw CancellationError()
     }
     try await withTaskCancellationHandler {
@@ -291,7 +286,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
     } onCancel: {
       signal.finish(.failure(CancellationError()))
     }
-    return OrbitFetchLoad(lifetime: registration.lifetime)
+    return OrbitFetchLoad(lifetime: lifetime)
   }
 
   /// Stops observing, keeping the value the observation last produced.
@@ -302,7 +297,6 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
       state.observation = nil
       state.database = nil
       state.isDatabaseExplicit = false
-      state.hasStarted = true
       return state.invalidateObservation()
     }
     guard let invalidated else { return }
@@ -370,7 +364,6 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
   private func replaceObservation(_ replace: (inout State) -> Bool) {
     let replaced = state.withLock { state -> State.ActiveObservation? in
       guard replace(&state) else { return nil }
-      state.hasStarted = false
       return state.invalidateObservation()
     }
     guard let replaced else { return }
@@ -397,7 +390,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
   private func subscribe(
     to source: OrbitFetchSource<Value>? = nil,
     signal: OrbitOneShotSignal? = nil
-  ) -> (generation: UInt64, lifetime: OrbitFetchLoadLifetime)? {
+  ) -> OrbitFetchLoadLifetime? {
     let starting = state.withLock {
       state -> (
         source: OrbitFetchSource<Value>,
@@ -408,12 +401,11 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
       if let source {
         state.observation = source.observation
         state.database = source.database
-      } else if state.hasStarted {
+      } else if state.active.lifetime != nil {
         return nil
       }
       guard let source = state.currentSource else { return nil }
       let invalidated = state.invalidateObservation()
-      state.hasStarted = true
       state.isLoading = true
       state.active.firstResult = signal
       let generation = state.generation
@@ -457,7 +449,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
     } catch {
       receive(.failure(error), generation: generation)
     }
-    return (generation, lifetime)
+    return lifetime
   }
 
   /// Takes what the observation delivered: a value, an error that ended it, or `nil` for a
