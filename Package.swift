@@ -68,6 +68,7 @@ let packageTarget1: Target = .target(
   name: "SQLiteOrbit",
   dependencies: [
     "SQLiteOrbitMacros",
+    "_SQLiteOrbitPlatform",
     .target(name: "CSQLiteOrbitVec", condition: .when(traits: ["Vectors"])),
     .product(name: "CSQLiteVec", package: "sqlite-vec-data", condition: .when(traits: ["Vectors"])),
     .product(
@@ -141,6 +142,9 @@ let foundationTarget: Target = .target(
   name: "_SQLiteOrbitFoundation",
   path: "Sources/_SQLiteOrbitFoundation"
 )
+
+// Exports the platform's C library, so a file that calls it needs one import on every platform.
+let platformTarget: Target = .target(name: "_SQLiteOrbitPlatform")
 
 // Keep Vec's platform SQLite headers out of Swift modules importing a custom SQLite build.
 let sqliteVecTarget: Target = .target(
@@ -240,6 +244,7 @@ let packageTargets: [Target] = [
   packageTarget0,
   linuxEventsTarget,
   foundationTarget,
+  platformTarget,
   sqliteVecTarget,
   packageTarget1,
   packageTarget2,

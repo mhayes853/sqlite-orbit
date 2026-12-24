@@ -1,17 +1,7 @@
 // Every platform but Windows declares `nanosleep`, including WASI, where it blocks the only thread
 // on a runtime without threads.
 #if !os(Windows)
-  #if canImport(Darwin)
-    import Darwin
-  #elseif canImport(Glibc)
-    import Glibc
-  #elseif canImport(Musl)
-    import Musl
-  #elseif canImport(Android)
-    import Android
-  #elseif canImport(WASILibc)
-    import WASILibc
-  #endif
+  import _SQLiteOrbitPlatform
 
   /// The thread that is running the caller.
   ///

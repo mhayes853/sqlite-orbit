@@ -1,18 +1,4 @@
-#if os(Windows)
-  import WinSDK
-#elseif _runtime(_multithreaded)
-  #if canImport(Darwin)
-    import Darwin
-  #elseif canImport(Glibc)
-    import Glibc
-  #elseif canImport(Musl)
-    import Musl
-  #elseif canImport(Android)
-    import Android
-  #elseif canImport(WASILibc)
-    import WASILibc
-  #endif
-#endif
+import _SQLiteOrbitPlatform
 
 /// The identity of the thread currently running a blocking database access.
 struct ThreadID: Equatable {

@@ -1,15 +1,7 @@
 // Only the pthread executor waits on a condition, so this is built only where that executor is.
 // Darwin and Windows keep libdispatch, and a runtime without threads has nothing to wait for.
 #if !canImport(Darwin) && !os(Windows) && _runtime(_multithreaded)
-  #if canImport(Glibc)
-    import Glibc
-  #elseif canImport(Musl)
-    import Musl
-  #elseif canImport(Android)
-    import Android
-  #elseif canImport(WASILibc)
-    import WASILibc
-  #endif
+  import _SQLiteOrbitPlatform
 
   /// A value guarded by a pthread mutex, with a condition to wait on until the value is ready.
   ///

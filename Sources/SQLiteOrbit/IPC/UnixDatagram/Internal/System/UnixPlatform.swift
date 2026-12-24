@@ -4,15 +4,7 @@
 // CLinuxEvents for epoll and inotify. Nothing else imports a C library. How a constant is spelled, which flags a call can take and how `errno` is read are
 // settled here, so the rest of the layer needs no guard beyond the one that says it exists at all.
 #if canImport(Darwin) || os(Linux) || os(Android)
-  #if canImport(Darwin)
-    import Darwin
-  #elseif canImport(Glibc)
-    import Glibc
-  #elseif canImport(Musl)
-    import Musl
-  #elseif canImport(Android)
-    import Android
-  #endif
+  import _SQLiteOrbitPlatform
 
   #if canImport(Darwin)
     // `kevent` names both the event struct and the call that takes it. A call spelled with either

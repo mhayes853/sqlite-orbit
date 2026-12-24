@@ -1,16 +1,4 @@
-#if canImport(Darwin)
-  import Darwin
-#elseif canImport(Glibc)
-  import Glibc
-#elseif canImport(Musl)
-  import Musl
-#elseif canImport(Android)
-  import Android
-#elseif canImport(WASILibc)
-  import WASILibc
-#elseif os(Windows)
-  import WinSDK
-#endif
+import _SQLiteOrbitPlatform
 
 /// What the package needs to know of the file system and the process's place in it, asked of the
 /// C library rather than of Foundation's `FileManager`.

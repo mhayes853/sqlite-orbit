@@ -1,17 +1,5 @@
 #if _runtime(_multithreaded)
-  #if os(Windows)
-    import WinSDK
-  #elseif canImport(Darwin)
-    import Darwin
-  #elseif canImport(Glibc)
-    import Glibc
-  #elseif canImport(Musl)
-    import Musl
-  #elseif canImport(Android)
-    import Android
-  #elseif canImport(WASILibc)
-    import WASILibc
-  #endif
+  import _SQLiteOrbitPlatform
 
   /// A slot holding one raw pointer per thread, which a C callback that captures nothing can still
   /// reach.

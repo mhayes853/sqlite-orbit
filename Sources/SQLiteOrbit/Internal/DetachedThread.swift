@@ -2,17 +2,7 @@
 // built wherever either is. Windows keeps libdispatch, and a runtime without threads cannot start
 // one.
 #if !os(Windows) && _runtime(_multithreaded)
-  #if canImport(Darwin)
-    import Darwin
-  #elseif canImport(Glibc)
-    import Glibc
-  #elseif canImport(Musl)
-    import Musl
-  #elseif canImport(Android)
-    import Android
-  #elseif canImport(WASILibc)
-    import WASILibc
-  #endif
+  import _SQLiteOrbitPlatform
 
   /// Starts threads that nothing joins, each running one closure and ending when it returns.
   enum DetachedThread {
