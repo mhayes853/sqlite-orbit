@@ -187,10 +187,7 @@
       Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
-        base: try transaction.rowCursor(SQL(fragment: query), cached: true)
-      )
-      .collect()
+      try fetchCursor(transaction).collect()
     }
 
     /// Fetches the first value this statement selects.
@@ -209,10 +206,7 @@
       Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
-        base: try transaction.rowCursor(SQL(fragment: query), cached: true)
-      )
-      .first()
+      try fetchCursor(transaction).first()
     }
   }
 
@@ -267,10 +261,7 @@
       Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
-        base: try transaction.executeRowCursor(SQL(fragment: query), cached: true)
-      )
-      .collect()
+      try fetchCursor(transaction).collect()
     }
 
     /// Fetches the first value this statement returns, such as from a `RETURNING` clause.
@@ -294,10 +285,7 @@
       Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
-        base: try transaction.executeRowCursor(SQL(fragment: query), cached: true)
-      )
-      .first()
+      try fetchCursor(transaction).first()
     }
   }
 
@@ -344,10 +332,7 @@
       Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
-        base: try transaction.rowCursor(SQL(fragment: query), cached: true)
-      )
-      .collect()
+      try fetchCursor(transaction).collect()
     }
 
     /// Fetches the first value this raw SQL produces in a read transaction.
@@ -367,10 +352,7 @@
       Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
-        base: try transaction.rowCursor(SQL(fragment: query), cached: true)
-      )
-      .first()
+      try fetchCursor(transaction).first()
     }
 
     /// Returns a cursor that lazily decodes each value this raw SQL returns in a write
@@ -414,10 +396,7 @@
       Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
-        base: try transaction.executeRowCursor(SQL(fragment: query), cached: true)
-      )
-      .collect()
+      try fetchCursor(transaction).collect()
     }
 
     /// Fetches the first value this raw SQL returns in a write transaction, where it may write.
@@ -432,10 +411,7 @@
       Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try OrbitDatabaseQueryCursor<Transaction.RowCursor, QueryValue>(
-        base: try transaction.executeRowCursor(SQL(fragment: query), cached: true)
-      )
-      .first()
+      try fetchCursor(transaction).first()
     }
   }
 
