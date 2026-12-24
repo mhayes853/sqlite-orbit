@@ -175,8 +175,6 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
     var active = ActiveObservation()
     var hasStarted = false
     var generation: UInt64 = 0
-    var observers = IdentifiedRegistry<@Sendable () -> Void>()
-    var swiftUIObservation: OrbitSubscription?
 
     /// What the current observation holds. A replaced one is taken out of the state whole, so that
     /// cancelling it and completing the load that was waiting on it happen after the lock is
@@ -200,9 +198,9 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
   // Every observation this storage starts delivers through this, so replacing the scheduler it
   // forwards to takes effect without observing again.
   private let scheduler: OrbitFetchScheduler
-  // One registrar covers the value, the error, and whether a read is in flight, because nothing
-  // changes any one of them without publishing all three.
-  private let registrar = OrbitFetchObservationRegistrar()
+  // One set of observers covers the value, the error, and whether a read is in flight, because
+  // nothing changes any one of them without publishing all three.
+  let observers = OrbitFetchObservers()
 
   init(
     value: Value,
@@ -237,7 +235,7 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
   /// The value, starting the observation and recording the read for Observation.
   var value: Value {
     startIfNeeded()
-    registrar.access()
+    observers.access()
     return state.withLock { $0.value }
   }
 
@@ -248,13 +246,13 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
 
   var isLoading: Bool {
     startIfNeeded()
-    registrar.access()
+    observers.access()
     return state.withLock { $0.isLoading }
   }
 
   var loadError: (any Error)? {
     startIfNeeded()
-    registrar.access()
+    observers.access()
     return state.withLock { $0.loadError }
   }
 
@@ -286,15 +284,6 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
     return writer
   }
 
-  /// Holds the observation that keeps a SwiftUI view without the Observation framework redrawing.
-  func setSwiftUIObservation(_ observation: OrbitSubscription?) {
-    let previous = state.withLock { state -> OrbitSubscription? in
-      defer { state.swiftUIObservation = observation }
-      return state.swiftUIObservation
-    }
-    previous?.cancel()
-  }
-
   /// Registers `handler` to run after each change, for observers the Observation framework cannot
   /// serve.
   ///
@@ -302,10 +291,7 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
   /// - Returns: A subscription that unregisters `handler` when cancelled or released.
   func addObserver(_ handler: @escaping @Sendable () -> Void) -> OrbitSubscription {
     startIfNeeded()
-    let identifier = state.withLock { $0.observers.insert(handler) }
-    return OrbitSubscription { [weak self] in
-      _ = self?.state.withLock { $0.observers.remove(identifier) }
-    }
+    return observers.add(handler)
   }
 
   // MARK: - Loading
@@ -419,18 +405,16 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
   ///
   /// - Parameter replace: Updates the state under the lock, returning whether it replaced anything.
   private func replaceObservation(_ replace: (inout State) -> Bool) {
-    let replaced = state.withLock {
-      state -> (invalidated: State.ActiveObservation, wasObserving: Bool)? in
+    let replaced = state.withLock { state -> State.ActiveObservation? in
       guard replace(&state) else { return nil }
-      let invalidated = state.invalidateObservation()
       state.hasStarted = false
-      return (invalidated, !state.observers.isEmpty)
+      return state.invalidateObservation()
     }
-    guard let (invalidated, wasObserving) = replaced else { return }
-    finish(invalidated)
+    guard let replaced else { return }
+    finish(replaced)
     // Something is already watching this storage, so its observation cannot wait for the next
     // read to restart it.
-    if wasObserving { startIfNeeded() }
+    if !observers.isEmpty { startIfNeeded() }
   }
 
   /// Ends a replaced observation, outside the lock that replaced it.
@@ -441,7 +425,7 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
     publishChange()
   }
 
-  private func startIfNeeded() {
+  func startIfNeeded() {
     attachIfNeeded(database: nil)
     subscribe()
   }
@@ -517,7 +501,7 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
   /// Takes what the observation delivered: a value, an error that ended it, or `nil` for a
   /// successful read whose value its reducer suppressed, which only matters to an initial read.
   private func receive(_ result: Result<Value?, any Error>, generation: UInt64) {
-    let accepted = registrar.withMutation {
+    let accepted = observers.withMutation {
       state.withLock { state -> State.ActiveObservation? in
         guard state.generation == generation else { return nil }
         switch result {
@@ -539,19 +523,13 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
     let outcome = result.map { _ in () }
     accepted.firstResult?.finish(outcome)
     if case .failure = outcome { accepted.lifetime?.finish(outcome) }
-    notifyObservers()
+    observers.notify()
   }
 
   /// Reports a change that was made directly to the storage rather than delivered by a fetch.
   private func publishChange() {
-    registrar.withMutation {}
-    notifyObservers()
-  }
-
-  private func notifyObservers() {
-    for observer in state.withLock({ $0.observers.all }) {
-      observer()
-    }
+    observers.withMutation {}
+    observers.notify()
   }
 }
 

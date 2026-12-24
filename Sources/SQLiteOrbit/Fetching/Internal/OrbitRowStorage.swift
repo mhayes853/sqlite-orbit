@@ -14,25 +14,16 @@
     private struct WriteState {
       var savesInFlight = 0
       var saveError: (any Error)?
-      var observers = IdentifiedRegistry<@Sendable () -> Void>()
-      var swiftUIObservation: OrbitSubscription?
     }
 
     let fetch: OrbitFetchStorage<Value>
 
     private let writes = Lock(WriteState())
-    private let registrar = OrbitFetchObservationRegistrar()
+    // Separate from the observers of the fetch, which a change to the write state does not concern.
+    let writeObservers = OrbitFetchObservers()
 
     init(fetch: OrbitFetchStorage<Value>) {
       self.fetch = fetch
-    }
-
-    deinit {
-      let observation = writes.withLock { state -> OrbitSubscription? in
-        defer { state.swiftUIObservation = nil }
-        return state.swiftUIObservation
-      }
-      observation?.cancel()
     }
 
     var value: Value { fetch.value }
@@ -41,12 +32,12 @@
     var loadError: (any Error)? { fetch.loadError }
 
     var isSaving: Bool {
-      registrar.access()
+      writeObservers.access()
       return writes.withLock { $0.savesInFlight != 0 }
     }
 
     var saveError: (any Error)? {
-      registrar.access()
+      writeObservers.access()
       return writes.withLock { $0.saveError }
     }
 
@@ -94,17 +85,17 @@
     }
 
     private func beginWrite() {
-      registrar.withMutation {
+      writeObservers.withMutation {
         writes.withLock {
           $0.savesInFlight += 1
           $0.saveError = nil
         }
       }
-      notifyObservers()
+      writeObservers.notify()
     }
 
     private func finishWrite(error: (any Error)? = nil) {
-      registrar.withMutation {
+      writeObservers.withMutation {
         writes.withLock {
           $0.savesInFlight -= 1
           if let error {
@@ -112,28 +103,7 @@
           }
         }
       }
-      notifyObservers()
-    }
-
-    func addWriteObserver(_ handler: @escaping @Sendable () -> Void) -> OrbitSubscription {
-      let identifier = writes.withLock { $0.observers.insert(handler) }
-      return OrbitSubscription { [weak self] in
-        _ = self?.writes.withLock { $0.observers.remove(identifier) }
-      }
-    }
-
-    func setSwiftUIObservation(_ observation: OrbitSubscription?) {
-      let previous = writes.withLock { state -> OrbitSubscription? in
-        defer { state.swiftUIObservation = observation }
-        return state.swiftUIObservation
-      }
-      previous?.cancel()
-    }
-
-    private func notifyObservers() {
-      for observer in writes.withLock({ $0.observers.all }) {
-        observer()
-      }
+      writeObservers.notify()
     }
   }
 
@@ -157,20 +127,8 @@
         writeGeneration: SwiftUI.State<Int>
       ) {
         fetch.update(declared: declared.fetch, database: database, generation: fetchGeneration)
-        observeWritesForSwiftUI(generation: writeGeneration)
-      }
-
-      /// Redraws a SwiftUI view whose platform has no Observation framework to do it when the
-      /// saving state changes.
-      private func observeWritesForSwiftUI(generation: SwiftUI.State<Int>) {
         guard #unavailable(iOS 17, macOS 14, tvOS 17, watchOS 10) else { return }
-        _ = generation.wrappedValue
-        nonisolated(unsafe) let generation = generation
-        setSwiftUIObservation(
-          addWriteObserver {
-            Task { @MainActor in generation.wrappedValue &+= 1 }
-          }
-        )
+        writeObservers.redraw(bumping: writeGeneration)
       }
     }
   #endif
