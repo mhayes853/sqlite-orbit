@@ -505,15 +505,17 @@ struct SQLiteStatementLoan {
 struct SQLiteStatementCacheKey: Hashable {
   private enum Source {
     case lookup(SQL)
-    // Keep the original text pieces for repeated queries, but never their bound values.
-    case filed(String, [SQL.Part])
+    case filed(String)
   }
 
   private let source: Source
+  // Keep the original text pieces for repeated queries, but never their bound values.
+  private let pieces: [SQL.Part]?
   private let hash: Int
 
   init(_ query: SQL) {
     source = .lookup(query)
+    pieces = nil
     // Hashing is a byte stream, so a query's pieces hash as their joined text does.
     var hasher = Hasher()
     _ = query.forEachTextChunk { chunk in
@@ -524,13 +526,14 @@ struct SQLiteStatementCacheKey: Hashable {
   }
 
   init(filing query: SQL, joinedInto text: String, lookedUpBy key: Self) {
-    source = .filed(text, query.textPieces)
+    source = .filed(text)
+    pieces = query.textPieces
     hash = key.hash
   }
 
   var text: String {
     switch source {
-    case .filed(let text, _): text
+    case .filed(let text): text
     case .lookup(let query): query.text
     }
   }
@@ -544,12 +547,12 @@ struct SQLiteStatementCacheKey: Hashable {
     switch (lhs.source, rhs.source) {
     case (.lookup(let query), _): return rhs.matches(query)
     case (_, .lookup(let query)): return lhs.matches(query)
-    case (.filed(let a, _), .filed(let b, _)): return a.utf8.elementsEqual(b.utf8)
+    case (.filed(let a), .filed(let b)): return a.utf8.elementsEqual(b.utf8)
     }
   }
 
   func matches(_ query: SQL) -> Bool {
-    if case .filed(_, let pieces) = source, query.hasTextIdentical(to: pieces) { return true }
+    if let pieces, query.hasTextIdentical(to: pieces) { return true }
     return text.withUTF8Bytes { bytes in
       var offset = 0
       let matched = query.forEachTextChunk { chunk in
