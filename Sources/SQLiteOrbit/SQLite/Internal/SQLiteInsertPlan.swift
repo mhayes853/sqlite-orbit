@@ -487,29 +487,27 @@
       _ plan: SQLiteInsertPlan,
       each step: (SQLiteInsertArguments) throws -> SQLiteInsertArguments.Element
     ) throws -> Int {
-      switch try step(
-        SQLiteInsertArguments(plan: plan, library: context.library, statement: beginRun())
-      ) {
-      case .none:
-        return 0
-      case .last:
+      let arguments = SQLiteInsertArguments(
+        plan: plan,
+        library: context.library,
+        statement: beginRun()
+      )
+      var element = try step(arguments)
+      guard element != .none else { return 0 }
+      if element == .last {
         try runToCompletion()
         return changesCount
-      case .more:
-        break
       }
       try context.statements.execute(.beginBulkInsert)
       do {
-        try runToCompletion()
-        var count = changesCount
-        while true {
-          let element = try step(
-            SQLiteInsertArguments(plan: plan, library: context.library, statement: beginRun())
-          )
-          if case .none = element { break }
+        var count = 0
+        while element != .none {
           try runToCompletion()
           count += changesCount
-          if case .last = element { break }
+          if element == .last { break }
+          // Reset the same prepared statement before binding the next row.
+          _ = beginRun()
+          element = try step(arguments)
         }
         try context.statements.execute(.endBulkInsert)
         return count
