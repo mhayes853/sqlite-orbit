@@ -65,13 +65,7 @@ public struct SQLiteReadTransaction: SQLiteTransaction, ~Copyable, ~Escapable {
     queryOnlySettings: UnsafeMutablePointer<SQLiteConnectionSettings>? = nil
   ) {
     self.access = SQLiteConnectionAccess(handle: handle)
-    self.context = SQLiteStatementContext(
-      connection: handle.pointer,
-      library: handle.library,
-      statements: handle.statements,
-      authorizer: handle.authorizer,
-      observations: observations
-    )
+    self.context = SQLiteStatementContext(statements: handle.statements, observations: observations)
     self.queryOnlySettings = queryOnlySettings
   }
 

@@ -10,9 +10,9 @@ public struct SQLiteConnection: ~Copyable {
     var settings: SQLiteConnectionSettings
   }
 
-  let pointer: OpaquePointer
+  var pointer: OpaquePointer { statements.connection }
   let statements: SQLiteStatementCache
-  let authorizer: SQLiteAuthorizerDispatcher
+  var authorizer: SQLiteAuthorizerDispatcher { statements.authorizer }
 
   /// Whether the connection was opened with read-only access.
   public let isReadOnly: Bool
@@ -21,7 +21,7 @@ public struct SQLiteConnection: ~Copyable {
   // configuration, and mutable settings with stable addresses and zero reference counting.
   private let storage: UnsafeMutablePointer<Storage>
 
-  var library: UnsafePointer<SQLiteLibrary> { UnsafePointer(storage.pointer(to: \.library)!) }
+  var library: UnsafePointer<SQLiteLibrary> { statements.library }
 
   /// The configuration used to open this connection.
   public var configuration: SQLiteConfiguration { storage.pointee.configuration }
@@ -35,15 +35,11 @@ public struct SQLiteConnection: ~Copyable {
   }
 
   private init(
-    pointer: OpaquePointer,
     storage: UnsafeMutablePointer<Storage>,
-    authorizer: SQLiteAuthorizerDispatcher,
     statements: SQLiteStatementCache,
     isReadOnly: Bool
   ) {
-    self.pointer = pointer
     self.storage = storage
-    self.authorizer = authorizer
     self.statements = statements
     self.isReadOnly = isReadOnly
   }
@@ -81,17 +77,12 @@ public struct SQLiteConnection: ~Copyable {
     settingsPointer.initialize(
       to: SQLiteConnectionSettings(
         selfAddress: UnsafeMutableRawPointer(settingsPointer),
-        library: UnsafePointer(libraryPointer),
-        connection: pointer,
-        authorizer: authorizer,
         statements: statements,
         configuration: configuration
       )
     )
     let handle = SQLiteConnection(
-      pointer: pointer,
       storage: storage,
-      authorizer: authorizer,
       statements: statements,
       isReadOnly: flags.contains(.readOnly)
     )

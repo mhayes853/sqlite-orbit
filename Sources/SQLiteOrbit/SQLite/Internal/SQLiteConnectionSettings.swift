@@ -18,9 +18,6 @@
 /// borrowed and the settings still have to change.
 struct SQLiteConnectionSettings {
   private let selfAddress: UnsafeMutableRawPointer
-  private let library: UnsafePointer<SQLiteLibrary>
-  private let connection: OpaquePointer
-  private let authorizer: SQLiteAuthorizerDispatcher
   private let statements: SQLiteStatementCache
 
   private static let busyCallback: SQLiteBusyCallback = { userData, attempt in
@@ -56,16 +53,10 @@ struct SQLiteConnectionSettings {
 
   init(
     selfAddress: UnsafeMutableRawPointer,
-    library: UnsafePointer<SQLiteLibrary>,
-    connection: OpaquePointer,
-    authorizer: SQLiteAuthorizerDispatcher,
     statements: SQLiteStatementCache,
     configuration: SQLiteConfiguration
   ) {
     self.selfAddress = selfAddress
-    self.library = library
-    self.connection = connection
-    self.authorizer = authorizer
     self.statements = statements
     self.configuredBusyPolicy = configuration.busyPolicy
     self.configuredForeignKeys = configuration.isForeignKeysEnabled
@@ -74,6 +65,8 @@ struct SQLiteConnectionSettings {
 
   /// Passing nil reinstalls the configured policy. Keep the previous callback on failure.
   mutating func setBusyPolicy(_ override: SQLiteBusyPolicy?) throws {
+    let library = statements.library
+    let connection = statements.connection
     let policy = override ?? configuredBusyPolicy
     let code: Int32
     switch policy {
@@ -88,7 +81,7 @@ struct SQLiteConnectionSettings {
   }
 
   mutating func setForeignKeysEnabled(_ isEnabled: Bool) throws {
-    guard library.pointee.connections.isAutocommit(connection) != 0 else {
+    guard statements.library.pointee.connections.isAutocommit(statements.connection) != 0 else {
       throw SQLiteError(
         code: .misuse,
         message: "Foreign keys cannot be changed inside a transaction"
@@ -100,7 +93,7 @@ struct SQLiteConnectionSettings {
       try executeForeignKeys(isEnabled)
     } catch {
       needsForeignKeysRestore = true
-      authorizer.withoutUserAuthorization { try? executeForeignKeys(previous) }
+      statements.authorizer.withoutUserAuthorization { try? executeForeignKeys(previous) }
       throw error
     }
   }
@@ -108,7 +101,7 @@ struct SQLiteConnectionSettings {
   private mutating func executeForeignKeys(_ isEnabled: Bool) throws {
     // Numeric booleans are accepted by both SQLite and Turso. The statement runs the way one the
     // connection executes does, so cached statements compiled under the old setting are dropped.
-    try authorizer.requiringExecution {
+    try statements.authorizer.requiringExecution {
       try SQLiteConnection.executeScript(
         "PRAGMA foreign_keys = \(isEnabled ? 1 : 0)",
         compiledBy: statements
@@ -123,7 +116,7 @@ struct SQLiteConnectionSettings {
   mutating func ensureQueryOnly(_ isQueryOnly: Bool) throws {
     guard self.isQueryOnly != isQueryOnly else { return }
     self.isQueryOnly = nil
-    try authorizer.requiringExecution {
+    try statements.authorizer.requiringExecution {
       try statements.execute(isQueryOnly ? .queryOnly : .writable)
     }
     self.isQueryOnly = isQueryOnly
@@ -138,7 +131,7 @@ struct SQLiteConnectionSettings {
   /// can throw, and the next change sets it whatever it needs.
   mutating func ensureQueryOnlyForUncheckedAccess() {
     guard isQueryOnly != true else { return }
-    authorizer.withoutUserAuthorization { try? ensureQueryOnly(true) }
+    statements.authorizer.withoutUserAuthorization { try? ensureQueryOnly(true) }
   }
 
   /// Puts every changed setting back to its configured value, except `query_only`, which belongs
