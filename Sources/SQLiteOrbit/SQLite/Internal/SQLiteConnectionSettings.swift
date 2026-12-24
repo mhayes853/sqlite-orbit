@@ -22,12 +22,11 @@ struct SQLiteConnectionSettings {
   private let connection: OpaquePointer
   private let authorizer: SQLiteAuthorizerDispatcher
   private let statements: SQLiteStatementCache
-  private var busyHandler: (@Sendable (_ attempt: Int) -> Bool)?
 
   private static let busyCallback: SQLiteBusyCallback = { userData, attempt in
     guard let userData else { return 0 }
     let settings = userData.assumingMemoryBound(to: SQLiteConnectionSettings.self)
-    guard let handler = settings.pointee.busyHandler else { return 0 }
+    guard case .handler(let handler) = settings.pointee.busyPolicy else { return 0 }
     // SQLite counts from zero, while the handler is documented in terms of attempts made.
     return handler(Int(attempt) + 1) ? 1 : 0
   }
@@ -39,13 +38,10 @@ struct SQLiteConnectionSettings {
   // driver's to set, once its connection is open.
   var stepInterceptor: SQLiteStatementStepInterceptor?
 
-  /// The busy policy in effect on the connection.
-  private(set) var busyPolicy: SQLiteBusyPolicy
-
-  // A policy holds a closure, so whether the one in effect is the configured one is tracked rather
-  // than compared. Reapplying the configured policy when it is already in effect would replace a
-  // busy handler a connection setup installed, so it is only reapplied after a change.
-  private(set) var isBusyPolicyConfigured = true
+  // Only an explicit override needs restoring. Reinstalling the configured policy on every
+  // access would replace any busy handler installed by connection setup.
+  private(set) var busyPolicyOverride: SQLiteBusyPolicy?
+  var busyPolicy: SQLiteBusyPolicy { busyPolicyOverride ?? configuredBusyPolicy }
 
   private(set) var isForeignKeysEnabled: Bool
   // A pragma can change the native flag during preparation even if stepping later fails. If
@@ -73,48 +69,22 @@ struct SQLiteConnectionSettings {
     self.statements = statements
     self.configuredBusyPolicy = configuration.busyPolicy
     self.configuredForeignKeys = configuration.isForeignKeysEnabled
-    self.busyPolicy = configuration.busyPolicy
     self.isForeignKeysEnabled = configuration.isForeignKeysEnabled
   }
 
-  /// Applies the configured busy policy, as a connection does once when it is opened.
-  mutating func applyConfiguredBusyPolicy() throws {
-    try apply(configuredBusyPolicy)
-    isBusyPolicyConfigured = true
-  }
-
-  /// Applies `policy` until the access ends. The policy in effect is unchanged if applying fails.
-  mutating func setBusyPolicy(_ policy: SQLiteBusyPolicy) throws {
-    try apply(policy)
-    isBusyPolicyConfigured = false
-  }
-
-  /// Puts back a policy saved before a scoped change, along with whether it was the configured
-  /// one.
-  mutating func restoreBusyPolicy(_ policy: SQLiteBusyPolicy, isConfigured: Bool) throws {
-    try apply(policy)
-    isBusyPolicyConfigured = isConfigured
-  }
-
-  private mutating func apply(_ policy: SQLiteBusyPolicy) throws {
+  /// Passing nil reinstalls the configured policy. Keep the previous callback on failure.
+  mutating func setBusyPolicy(_ override: SQLiteBusyPolicy?) throws {
+    let policy = override ?? configuredBusyPolicy
+    let code: Int32
     switch policy {
-    case .handler(let handler):
-      let busyHandlerAPI = try library.pointee.require(library.pointee.busyHandler, for: .busyHandler)
-      let previous = busyHandler
-      busyHandler = handler
-      let code = busyHandlerAPI.install(connection, Self.busyCallback, selfAddress)
-      do {
-        try library.pointee.check(code, on: connection)
-      } catch {
-        busyHandler = previous
-        throw error
-      }
+    case .handler:
+      let api = try library.pointee.require(library.pointee.busyHandler, for: .busyHandler)
+      code = api.install(connection, Self.busyCallback, selfAddress)
     case .timeout, .waitIndefinitely:
-      let milliseconds = policy.timeoutMilliseconds ?? 0
-      let code = library.pointee.connections.setBusyTimeout(connection, milliseconds)
-      try library.pointee.check(code, on: connection)
+      code = library.pointee.connections.setBusyTimeout(connection, policy.timeoutMilliseconds ?? 0)
     }
-    busyPolicy = policy
+    try library.pointee.check(code, on: connection)
+    busyPolicyOverride = override
   }
 
   mutating func setForeignKeysEnabled(_ isEnabled: Bool) throws {
@@ -180,9 +150,9 @@ struct SQLiteConnectionSettings {
   /// - Throws: The first failure.
   mutating func restore() throws {
     var failure: (any Error)?
-    if !isBusyPolicyConfigured {
+    if busyPolicyOverride != nil {
       do {
-        try applyConfiguredBusyPolicy()
+        try setBusyPolicy(nil)
       } catch {
         failure = error
       }

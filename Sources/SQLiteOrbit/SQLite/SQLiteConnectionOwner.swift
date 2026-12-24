@@ -116,7 +116,7 @@ public struct SQLiteConnection: ~Copyable {
       // thing the connection does rather than merely before the first statement.
       try unlock(with: configuration.key)
       _ = storage.pointee.library.connections.setExtendedResultCodes(pointer, 1)
-      try settings.pointee.applyConfiguredBusyPolicy()
+      try settings.pointee.setBusyPolicy(nil)
       try execute("PRAGMA foreign_keys = \(configuration.isForeignKeysEnabled ? "ON" : "OFF")")
       let connection = SQLiteConnectionAccess(handle: self)
       if let trustedSchema = storage.pointee.library.trustedSchema {
