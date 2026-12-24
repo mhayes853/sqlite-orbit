@@ -521,65 +521,34 @@ struct SQLiteStatementLoan {
 // as the UTF-8 the statement was compiled from, byte for byte.
 struct SQLiteStatementCacheKey: Hashable {
   private enum Source {
-    case text(String)
-    case query(SQL)
+    case lookup(SQL)
+    // Keep the original text pieces for repeated queries, but never their bound values.
+    case filed(String, [SQL.Part])
   }
 
   private let source: Source
-
-  // Worked out once, when the key is made, so a key carried from check-out to check-in, or moved
-  // out of the hot slot into the dictionary, is never hashed again.
   private let hash: Int
 
-  // The pieces of the query whose statement is filed under this key, kept so that the same query
-  // run again, built from the very same strings, is recognized without reading its text.
-  private let pieces: [SQL.Part]?
-
-  init(_ text: String) {
-    source = .text(text)
-    pieces = nil
-    hash = text.withUTF8Bytes { bytes in
-      var hasher = Hasher()
-      hasher.combine(bytes: bytes)
-      return hasher.finalize()
-    }
-  }
-
   init(_ query: SQL) {
-    source = .query(query)
-    pieces = nil
-    hash = Self.hash(query)
-  }
-
-  // The key a query's statement is filed under, made from the text `query` was joined into and
-  // the key it was looked up by, so the text is not hashed again.
-  init(filing query: SQL, joinedInto text: String, lookedUpBy key: Self) {
-    source = .text(text)
-    pieces = query.textPieces
-    hash = key.hash
-  }
-
-  var text: String {
-    switch source {
-    case .text(let text): text
-    case .query(let query): query.text
-    }
-  }
-
-  // Hashing is a byte stream, so a query's pieces hash as their joined text does.
-  private static func hash(_ query: SQL) -> Int {
+    source = .lookup(query)
+    // Hashing is a byte stream, so a query's pieces hash as their joined text does.
     var hasher = Hasher()
     _ = query.forEachTextChunk { chunk in
       hasher.combine(bytes: chunk)
       return true
     }
-    return hasher.finalize()
+    hash = hasher.finalize()
   }
 
-  private func forEachChunk(_ body: (UnsafeRawBufferPointer) -> Bool) -> Bool {
+  init(filing query: SQL, joinedInto text: String, lookedUpBy key: Self) {
+    source = .filed(text, query.textPieces)
+    hash = key.hash
+  }
+
+  var text: String {
     switch source {
-    case .text(let text): text.withUTF8Bytes(body)
-    case .query(let query): query.forEachTextChunk(body)
+    case .filed(let text, _): text
+    case .lookup(let query): query.text
     }
   }
 
@@ -590,38 +559,24 @@ struct SQLiteStatementCacheKey: Hashable {
   static func == (lhs: Self, rhs: Self) -> Bool {
     guard lhs.hash == rhs.hash else { return false }
     switch (lhs.source, rhs.source) {
-    case (.text(let text), _):
-      return text.withUTF8Bytes { rhs.matches($0) }
-    case (_, .text(let text)):
-      return text.withUTF8Bytes { lhs.matches($0) }
-    case (.query(let query), _):
-      // Only text is ever stored, so two queries are never compared in the cache itself.
-      return query.text.withUTF8Bytes { rhs.matches($0) }
+    case (.lookup(let query), _): return rhs.matches(query)
+    case (_, .lookup(let query)): return lhs.matches(query)
+    case (.filed(let a, _), .filed(let b, _)): return a.utf8.elementsEqual(b.utf8)
     }
   }
 
-  // Whether `query` joins into this key's text, found without hashing either.
   func matches(_ query: SQL) -> Bool {
-    if let pieces, query.hasTextIdentical(to: pieces) { return true }
-    return text.withUTF8Bytes { bytes in Self.chunks({ query.forEachTextChunk($0) }, match: bytes) }
-  }
-
-  private func matches(_ bytes: UnsafeRawBufferPointer) -> Bool {
-    Self.chunks({ forEachChunk($0) }, match: bytes)
-  }
-
-  private static func chunks(
-    _ forEachChunk: ((UnsafeRawBufferPointer) -> Bool) -> Bool,
-    match bytes: UnsafeRawBufferPointer
-  ) -> Bool {
-    var offset = 0
-    let matchedEveryChunk = forEachChunk { chunk in
-      guard chunk.count <= bytes.count - offset else { return false }
-      let slice = UnsafeRawBufferPointer(rebasing: bytes[offset..<offset + chunk.count])
-      offset += chunk.count
-      return slice.hasSameBytes(as: chunk)
+    if case .filed(_, let pieces) = source, query.hasTextIdentical(to: pieces) { return true }
+    return text.withUTF8Bytes { bytes in
+      var offset = 0
+      let matched = query.forEachTextChunk { chunk in
+        guard chunk.count <= bytes.count - offset else { return false }
+        let slice = UnsafeRawBufferPointer(rebasing: bytes[offset..<offset + chunk.count])
+        offset += chunk.count
+        return slice.hasSameBytes(as: chunk)
+      }
+      return matched && offset == bytes.count
     }
-    return matchedEveryChunk && offset == bytes.count
   }
 }
 
