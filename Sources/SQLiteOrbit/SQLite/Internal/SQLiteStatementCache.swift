@@ -18,9 +18,9 @@ final class SQLiteStatementCache {
     case table
   }
 
-  private let library: UnsafePointer<SQLiteLibrary>
-  private let connection: OpaquePointer
-  private let authorizer: SQLiteAuthorizerDispatcher
+  let library: UnsafePointer<SQLiteLibrary>
+  let connection: OpaquePointer
+  let authorizer: SQLiteAuthorizerDispatcher
   private let capacity: Int
 
   // An idle statement, stamped with when it was last given back. A full cache makes room by
@@ -177,11 +177,7 @@ final class SQLiteStatementCache {
       pointer: statement,
       isReadOnly: isReadOnly,
       authorizations: authorizations,
-      cacheGeneration: generation,
-      statements: self,
-      connection: connection,
-      authorizer: authorizer,
-      library: library
+      statements: self
     )
   }
 
@@ -196,9 +192,10 @@ final class SQLiteStatementCache {
   }
 
   func refreshedMetadata(for statement: OpaquePointer, sql: String) -> SQLiteCompiledStatement? {
-    guard let probe = try? prepare(sql, flags: 0, requiresReadOnly: false) else { return nil }
-    defer { _ = library.pointee.statements.execution.finalize(probe.pointer) }
-    return SQLiteCompiledStatement(pointer: statement, metadata: probe)
+    guard var probe = try? prepare(sql, flags: 0, requiresReadOnly: false) else { return nil }
+    _ = library.pointee.statements.execution.finalize(probe.pointer)
+    probe.pointer = statement
+    return probe
   }
 
   func checkIn(_ statement: SQLiteCompiledStatement, loan: SQLiteStatementLoan) {
@@ -657,7 +654,7 @@ struct SQLiteStatementCacheKey: Hashable {
 // reads and changes, and whether it controls transactions or invalidates the cache. Named apart
 // from the public `SQLitePreparedStatement`, which holds one of these for a caller to run again.
 struct SQLiteCompiledStatement {
-  let pointer: OpaquePointer
+  var pointer: OpaquePointer
   let controlsTransactions: Bool
   let readRegion: OrbitDatabaseRegion
   let changedRegion: OrbitDatabaseRegion
@@ -667,46 +664,22 @@ struct SQLiteCompiledStatement {
   // What `sqliteIsReadOnly` reports, which is what a read transaction is refused a statement by.
   let isReadOnly: Bool
 
-  init(pointer: OpaquePointer, metadata: Self) {
-    self.pointer = pointer
-    self.controlsTransactions = metadata.controlsTransactions
-    self.isReadOnly = metadata.isReadOnly
-    self.readRegion = metadata.readRegion
-    self.changedRegion = metadata.changedRegion
-    self.invalidatesStatementCache = metadata.invalidatesStatementCache
-    self.cacheGeneration = metadata.cacheGeneration
-  }
-
   init(
     pointer: OpaquePointer,
     isReadOnly: Bool,
     authorizations: [SQLiteRawAuthorization],
-    cacheGeneration: UInt64 = 0,
-    statements: SQLiteStatementCache?,
-    connection: OpaquePointer,
-    authorizer: SQLiteAuthorizerDispatcher?,
-    library: UnsafePointer<SQLiteLibrary>
+    statements: SQLiteStatementCache
   ) {
     self.pointer = pointer
     self.controlsTransactions = authorizations.contains {
       $0.action == .transaction || $0.action == .savepoint
     }
-    self.cacheGeneration = cacheGeneration
+    self.cacheGeneration = statements.generation
     self.isReadOnly = isReadOnly
     self.readRegion = sqliteDatabaseRegion(readBy: authorizations) { table in
-      guard let authorizer else { return nil }
-      return sqliteResolvedSchema(
-        for: table,
-        on: connection,
-        library: library,
-        authorizer: authorizer
-      )
+      sqliteResolvedSchema(for: table, compiledBy: statements)
     }
-    var changedRegion =
-      statements?.changedRegion(after: authorizations)
-      ?? authorizations.reduce(into: OrbitDatabaseRegion.empty) { region, authorization in
-        region.formUnion(authorization.changedRegion { _, _ in nil })
-      }
+    var changedRegion = statements.changedRegion(after: authorizations)
     if changedRegion.isEmpty && !isReadOnly {
       changedRegion = .fullDatabase
     }

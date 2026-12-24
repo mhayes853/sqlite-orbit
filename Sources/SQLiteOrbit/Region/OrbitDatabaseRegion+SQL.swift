@@ -46,12 +46,7 @@ extension SQLiteReadTransaction {
     }
 
     return sqliteDatabaseRegion(readBy: authorizations) { table in
-      sqliteResolvedSchema(
-        for: table,
-        on: context.connection,
-        library: context.library,
-        authorizer: context.authorizer
-      )
+      sqliteResolvedSchema(for: table, compiledBy: context.statements)
     }
   }
 }
@@ -115,14 +110,13 @@ private func readCount(
 
 func sqliteResolvedSchema(
   for table: String,
-  on connection: OpaquePointer,
-  library: UnsafePointer<SQLiteLibrary>,
-  authorizer: SQLiteAuthorizerDispatcher
+  compiledBy statements: SQLiteStatementCache
 ) -> SQLiteSchemaName? {
+  let library = statements.library
   let query: SQL = "SELECT * FROM \(quote: table) LIMIT 0"
   guard
-    let prepared = try? authorizer.recordingAuthorizations(during: {
-      try library.pointee.prepare(query.text, on: connection)
+    let prepared = try? statements.authorizer.recordingAuthorizations(during: {
+      try library.pointee.prepare(query.text, on: statements.connection)
     }),
     let statement = prepared.result
   else { return nil }

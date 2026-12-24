@@ -389,10 +389,7 @@ public struct SQLiteWriteTransaction: OrbitDatabaseWriteTransaction, SQLiteTrans
   public borrowing func executeScript(_ script: String) throws {
     try SQLiteConnection.executeScript(
       script,
-      on: base.context.connection,
-      library: base.context.library,
-      authorizer: base.context.authorizer,
-      statements: base.statements,
+      compiledBy: base.context.statements,
       observations: base.context.observations
     )
   }

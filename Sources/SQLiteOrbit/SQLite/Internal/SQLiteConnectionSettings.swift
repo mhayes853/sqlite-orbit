@@ -123,10 +123,7 @@ struct SQLiteConnectionSettings: ~Copyable {
     try authorizer.requiringExecution {
       try SQLiteConnection.executeScript(
         "PRAGMA foreign_keys = \(isEnabled ? 1 : 0)",
-        on: connection,
-        library: library,
-        authorizer: authorizer,
-        statements: statements
+        compiledBy: statements
       )
     }
     isForeignKeysEnabled = isEnabled

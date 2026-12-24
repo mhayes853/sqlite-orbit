@@ -180,11 +180,7 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
                 library: context.library
               ),
               authorizations: authorizations,
-              cacheGeneration: context.statements.generation,
-              statements: context.statements,
-              connection: context.connection,
-              authorizer: context.authorizer,
-              library: context.library
+              statements: context.statements
             )
         )
       } else if prepared != nil {

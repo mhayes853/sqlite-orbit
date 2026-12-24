@@ -841,7 +841,7 @@ public struct SQLiteConnectionAccess: ~Copyable, ~Escapable {
   /// - Parameter script: One or more statements, separated by semicolons.
   /// - Throws: A ``SQLiteError`` naming the SQL that failed.
   public borrowing func executeScript(_ script: String) throws {
-    try SQLiteConnection.executeScript(script, on: connection, library: libraryPointer)
+    try SQLiteConnection.executeScript(script, compiledBy: statements)
   }
 }
 

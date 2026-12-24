@@ -178,7 +178,7 @@ public struct SQLiteConnection: ~Copyable {
   borrowing func execute(_ sql: String) throws {
     let binding = SQLiteCurrentLibrary.bind(library)
     defer { SQLiteCurrentLibrary.unbind(restoring: binding) }
-    try Self.executeScript(sql, on: pointer, library: library)
+    try Self.executeScript(sql, compiledBy: statements)
   }
 
   /// Finalizes the statements the connection keeps idle in its cache, and calls
@@ -469,12 +469,10 @@ public struct SQLiteConnection: ~Copyable {
 
   static func executeScript(
     _ sql: String,
-    on connection: OpaquePointer,
-    library: UnsafePointer<SQLiteLibrary>,
-    authorizer: SQLiteAuthorizerDispatcher? = nil,
-    statements: SQLiteStatementCache? = nil,
+    compiledBy statements: SQLiteStatementCache,
     observations: SQLiteConnectionEvents? = nil
   ) throws {
+    let (connection, library) = (statements.connection, statements.library)
     // Each statement's length is passed explicitly rather than left to SQLite to measure again.
     try sql.withCString { start in
       let end = start + sql.utf8.count
@@ -482,7 +480,7 @@ public struct SQLiteConnection: ~Copyable {
       while next < end {
         var statement: OpaquePointer?
         var tail: UnsafePointer<CChar>?
-        let prepare = {
+        let (code, authorizations) = statements.authorizer.recordingAuthorizations {
           library.pointee.statements.preparation.prepare(
             connection,
             next,
@@ -491,14 +489,6 @@ public struct SQLiteConnection: ~Copyable {
             &statement,
             &tail
           )
-        }
-        let code: Int32
-        let authorizations: [SQLiteRawAuthorization]
-        if let authorizer {
-          (code, authorizations) = authorizer.recordingAuthorizations(during: prepare)
-        } else {
-          code = prepare()
-          authorizations = []
         }
         guard code == SQLiteResultCode.ok.rawValue else {
           throw SQLiteError.reported(by: library.pointee, on: connection, code: code, sql: sql)
@@ -514,9 +504,7 @@ public struct SQLiteConnection: ~Copyable {
           library: library
         )
 
-        if let statements,
-          sqliteInvalidatesStatementCache(after: authorizations, isReadOnly: isReadOnly)
-        {
+        if sqliteInvalidatesStatementCache(after: authorizations, isReadOnly: isReadOnly) {
           statements.invalidate()
         }
 
@@ -525,10 +513,7 @@ public struct SQLiteConnection: ~Copyable {
             pointer: statement,
             isReadOnly: isReadOnly,
             authorizations: authorizations,
-            statements: statements,
-            connection: connection,
-            authorizer: authorizer,
-            library: library
+            statements: statements
           )
           observations.didRead(in: compiledStatement.readRegion)
           observations.didChange(in: compiledStatement.changedRegion)
