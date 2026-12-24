@@ -8,16 +8,6 @@
 // comparing the query with that one statement's text, and gives it back, without hashing or
 // touching the dictionary at all.
 final class SQLiteStatementCache {
-  private struct Table: Hashable {
-    let schema: SQLiteSchemaName
-    let name: String
-  }
-
-  private enum TableUpdateScope {
-    case columns(Set<String>)
-    case table
-  }
-
   let library: UnsafePointer<SQLiteLibrary>
   let connection: OpaquePointer
   let authorizer: SQLiteAuthorizerDispatcher
@@ -365,18 +355,15 @@ final class SQLiteStatementCache {
   }
 
   func changedRegion(after authorizations: [SQLiteRawAuthorization]) -> OrbitDatabaseRegion {
-    var scopes: [Table: TableUpdateScope] = [:]
+    var scopes: [OrbitDatabaseRegion.TableIdentifier: OrbitDatabaseRegion.TableRegion] = [:]
     var region = OrbitDatabaseRegion.empty
     for authorization in authorizations {
       region.formUnion(
         authorization.changedRegion { table, schema in
-          let table = Table(schema: schema, name: table.asciiLowercased)
-          let scope =
-            scopes[table] ?? inspectUpdateScope(in: table.name, schema: table.schema)
-            ?? .table
-          scopes[table] = scope
-          guard case .columns(let columns) = scope else { return nil }
-          return columns
+          let key = OrbitDatabaseRegion.TableIdentifier(schema: schema, name: table)
+          let scope = scopes[key] ?? inspectUpdateScope(in: key.name, schema: schema)
+          scopes[key] = scope
+          return scope.includesUnspecifiedColumns ? nil : scope.exceptions
         }
       )
     }
@@ -386,7 +373,7 @@ final class SQLiteStatementCache {
   private func inspectUpdateScope(
     in table: String,
     schema: SQLiteSchemaName
-  ) -> TableUpdateScope? {
+  ) -> OrbitDatabaseRegion.TableRegion {
     let query: SQL = """
       SELECT
         info.name,
@@ -397,32 +384,28 @@ final class SQLiteStatementCache {
         ON tables.type = 'table' AND tables.name = \(table) COLLATE NOCASE
       """
     guard let statement = try? library.pointee.prepare(query.text, on: connection) else {
-      return nil
+      return .full
     }
     defer { _ = library.pointee.statements.execution.finalize(statement) }
-    do {
-      try bind(query, to: statement, library: library)
-    } catch {
-      return nil
-    }
+    guard (try? bind(query, to: statement, library: library)) != nil else { return .full }
     var columns: Set<String> = []
     while true {
       switch library.pointee.statements.execution.step(statement) {
       case SQLiteResultCode.done.rawValue:
         return .columns(columns)
       case SQLiteResultCode.row.rawValue:
-        if library.pointee.columns.int64(statement, 2) != 0 { return .table }
+        if library.pointee.columns.int64(statement, 2) != 0 { return .full }
 
         let hidden = library.pointee.columns.int64(statement, 1)
         guard hidden == 2 || hidden == 3 else { continue }
-        guard let text = library.pointee.columns.text(statement, 0) else { return nil }
+        guard let text = library.pointee.columns.text(statement, 0) else { return .full }
         let count = Int(library.pointee.columns.byteCount(statement, 0))
         columns.insert(
           String(decoding: UnsafeBufferPointer(start: text, count: count), as: UTF8.self)
             .asciiLowercased
         )
       default:
-        return nil
+        return .full
       }
     }
   }
