@@ -79,10 +79,7 @@
     let endpointName: String
     let socketPath: String
     private let endpoint: UnixDatagramEndpoint
-    private let coordinationDirectory: FilePath
-    private let versionDirectory: FilePath
-    private let socketsDirectory: FilePath
-    private let databasesDirectory: FilePath
+    private let directory: OrbitCoordinationDirectory
     private let watchesDirectories: Bool
     private let refreshInterval: Duration
     /// When a send or a receive next touches this endpoint's files.
@@ -112,12 +109,10 @@
       watchesDirectories: Bool = true,
       refreshInterval: Duration = UnixDatagramIPCTransport.Configuration.defaultRefreshInterval
     ) throws {
-      let socketsDirectory = directory.socketsDirectory
-      let databasesDirectory = directory.databasesDirectory
-      for directory in [socketsDirectory, databasesDirectory] {
+      for directory in [directory.socketsDirectory, directory.databasesDirectory] {
         try FileSystem.createDirectory(atPath: directory)
       }
-      let socketPath = socketsDirectory.appending("\(endpointName).sock").string
+      let socketPath = directory.socketsDirectory.appending("\(endpointName).sock").string
       self.endpoint = try UnixDatagramEndpoint(
         socketPath: socketPath,
         maximumDatagramByteCount: maximumDatagramByteCount,
@@ -125,10 +120,7 @@
       )
       self.endpointName = endpointName
       self.socketPath = socketPath
-      self.coordinationDirectory = directory.path
-      self.versionDirectory = directory.versionDirectory
-      self.socketsDirectory = socketsDirectory
-      self.databasesDirectory = databasesDirectory
+      self.directory = directory
       self.watchesDirectories = watchesDirectories
       self.refreshInterval = refreshInterval
       self.own = Lock(OwnFiles())
@@ -354,7 +346,7 @@
     func peer(named endpointName: String) -> UnixDatagramPeer {
       UnixDatagramPeer(
         endpointName: endpointName,
-        socketPath: self.socketsDirectory.appending("\(endpointName).sock").string
+        socketPath: self.directory.socketsDirectory.appending("\(endpointName).sock").string
       )
     }
 
@@ -370,7 +362,7 @@
     func prune(_ peer: UnixDatagramPeer) {
       FileSystem.removeFile(atPath: FilePath(peer.socketPath))
       let coordinationKeys =
-        FileSystem.contentsOfDirectoryIfReadable(atPath: self.databasesDirectory)
+        FileSystem.contentsOfDirectoryIfReadable(atPath: self.directory.databasesDirectory)
       for coordinationKey in coordinationKeys {
         let directory = self.databaseDirectory(coordinationKey)
         let removedMarker = FileSystem.removeFile(
@@ -507,7 +499,7 @@
         let watcher = try? UnixDirectoryWatcher()
         var watched: [FilePath: UnixFileIdentity] = [:]
         let directories =
-          [self.coordinationDirectory, self.versionDirectory, self.socketsDirectory]
+          [self.directory.path, self.directory.versionDirectory, self.directory.socketsDirectory]
           + own.advertised.keys.sorted().map(self.databaseDirectory)
         for directory in directories {
           try? FileSystem.createDirectory(atPath: directory)
@@ -560,7 +552,7 @@
       }
       guard isDue else { return }
       self.own.withLock { own in
-        var paths = [FilePath(self.socketPath), self.socketsDirectory]
+        var paths = [FilePath(self.socketPath), self.directory.socketsDirectory]
         for coordinationKey in own.advertised.keys {
           paths.append(self.marker(coordinationKey))
           paths.append(self.databaseDirectory(coordinationKey))
@@ -582,7 +574,7 @@
     }
 
     private func databaseDirectory(_ coordinationKey: String) -> FilePath {
-      self.databasesDirectory.appending(coordinationKey)
+      self.directory.databasesDirectory.appending(coordinationKey)
     }
   }
 #endif
