@@ -596,11 +596,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
   public consuming func collect<C: RangeReplaceableCollection>(
     as type: C.Type
   ) throws -> C where C.Element == Element {
-    var collection = C()
-    try forEach { value in
-      collection.append(value)
-    }
-    return collection
+    try reduce(into: C()) { $0.append($1) }
   }
 
   /// Eagerly collects the remaining values into a set-algebra collection.
@@ -616,11 +612,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
   public consuming func collect<C: SetAlgebra>(
     as type: C.Type
   ) throws -> C where C.Element == Element {
-    var collection = C()
-    try forEach { value in
-      collection.insert(value)
-    }
-    return collection
+    try reduce(into: C()) { $0.insert($1) }
   }
 
   /// Returns whether the cursor has no remaining values.
@@ -707,13 +699,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
   public consuming func count(
     where predicate: (Element) throws -> Bool
   ) throws -> Int {
-    var result = 0
-    try forEach { value in
-      if try predicate(value) {
-        result += 1
-      }
-    }
-    return result
+    try reduce(into: 0) { if try predicate($1) { $0 += 1 } }
   }
 
   /// Reduces the remaining values into a single result.
@@ -732,11 +718,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     _ initialResult: Result,
     _ nextPartialResult: (Result, Element) throws -> Result
   ) throws -> Result {
-    var result = initialResult
-    try forEach { value in
-      result = try nextPartialResult(result, value)
-    }
-    return result
+    try reduce(into: initialResult) { $0 = try nextPartialResult($0, $1) }
   }
 
   /// Reduces the remaining values into a mutable result.
@@ -848,16 +830,10 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
         result = (min: value, max: value)
         return
       }
-
-      var minimum = current.min
-      var maximum = current.max
-      if try areInIncreasingOrder(value, minimum) {
-        minimum = value
-      }
-      if try areInIncreasingOrder(maximum, value) {
-        maximum = value
-      }
-      result = (min: minimum, max: maximum)
+      result = (
+        min: try areInIncreasingOrder(value, current.min) ? value : current.min,
+        max: try areInIncreasingOrder(current.max, value) ? value : current.max
+      )
     }
     return result
   }
