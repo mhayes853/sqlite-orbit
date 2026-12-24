@@ -489,10 +489,7 @@ enum FileSystem {
     /// - Throws: A ``UnixDatagramIPCTransport/SystemError`` if it cannot be read, with `ENOENT` if
     ///   nothing is there.
     static func contentsOfFile(atPath path: FilePath) throws -> [UInt8] {
-      let descriptor = try UnixDescriptor(
-        UnixPlatform.openExistingFile(atPath: path.string),
-        from: "open"
-      )
+      let descriptor = try UnixDescriptor(open(path.string, O_RDONLY | O_CLOEXEC), from: "open")
       var contents: [UInt8] = []
       var buffer = [UInt8](repeating: 0, count: 4096)
       while true {
@@ -518,10 +515,7 @@ enum FileSystem {
       var written = 0
       while written < bytes.count {
         let count = bytes.withUnsafeBytes {
-          UnixPlatform.writeBytes(
-            UnsafeRawBufferPointer(rebasing: $0[written...]),
-            to: descriptor.rawValue
-          )
+          write(descriptor.rawValue, $0.baseAddress! + written, $0.count - written)
         }
         if count < 0 {
           guard errno == EINTR else { throw UnixDatagramIPCTransport.SystemError.last("write") }

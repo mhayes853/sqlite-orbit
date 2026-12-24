@@ -1,4 +1,5 @@
 #if canImport(Darwin) || os(Linux) || os(Android)
+  import _SQLiteOrbitPlatform
   // `UnixEventQueue` is the platform's readiness queue, which a thread blocks on until a descriptor
   // it watches is ready: epoll, with an eventfd to wake it, on Linux and Android, and kqueue, with a
   // user event to wake it, on Darwin. Each backend file defines the class for its platform.
@@ -22,9 +23,9 @@
     /// A signal that interrupts the wait only ends it early. Any other failure means a descriptor
     /// the queue owns is gone, which nothing here can recover from.
     static func readyCount(_ count: Int32) -> Int {
-      let code = UnixPlatform.lastErrorCode
+      let code = errno
       precondition(
-        count >= 0 || code == UnixPlatform.ErrorCode.interrupted,
+        count >= 0 || code == EINTR,
         "waiting for events failed with errno \(code)"
       )
       return max(0, Int(count))

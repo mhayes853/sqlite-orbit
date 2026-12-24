@@ -1,66 +1,38 @@
 #if canImport(Darwin) || os(Linux) || os(Android)
+  import _SQLiteOrbitPlatform
+
   /// A nonblocking Unix-domain datagram socket, either bound to the path peers send to or
   /// connected to one peer's.
-  ///
-  /// Every judgment of what a failed call means is made here, so what reaches the caller is
-  /// already an outcome: a peer with no room, a peer that is gone, or a real failure.
   struct UnixDatagramSocket: ~Copyable, Sendable {
     /// What became of a datagram offered to a connected socket.
     enum SendOutcome: Equatable {
-      /// The peer's receive queue took it.
       case sent
-
-      /// The peer's receive queue is full. Nothing is wrong, and the datagram can be sent again
-      /// once the peer drains.
       case full
-
-      /// Nothing reads from the peer's socket any more.
       case peerGone
-
-      /// The send failed for some other reason.
       case failed(UnixDatagramIPCTransport.SystemError)
     }
 
     /// Whether an endpoint is still there, as ``probe(_:)`` finds it.
     enum Liveness: Equatable, Sendable {
-      /// A socket is bound at the path, whether or not whoever holds it is running.
       case alive
-
-      /// Nothing is bound at the path, or nothing is there at all.
       case dead
     }
 
     let descriptor: UnixDescriptor
-
-    /// The file a socket made by ``bind(path:receiveBufferByteCount:)`` was bound to, which is
-    /// how its owner tells whether its path still names it, and `nil` for a connected socket.
     let boundFile: UnixFileIdentity?
 
-    /// Creates a socket bound to `path`, the address peers send to.
-    ///
-    /// The socket is bound under a hidden name beside `path`, a dot followed by its last
-    /// component, and then renamed over `path`. Binding creates the socket's file before the
-    /// socket is bound to it, so a peer could otherwise find the file, fail to connect, and take
-    /// the endpoint for dead. Renaming means whatever is at `path` is only ever a socket that is
-    /// already bound, and it replaces whatever was there, such as this endpoint's own socket
-    /// after its file was unlinked, in one step. The hidden name is one byte longer than `path`,
-    /// so it is the one that must fit in the platform's `sun_path`.
-    ///
-    /// - Parameters:
-    ///   - path: Where to bind the socket, replacing whatever is there.
-    ///   - receiveBufferByteCount: The size of the socket's receive buffer.
-    /// - Throws: A ``UnixDatagramIPCTransport/SystemError`` if the socket cannot be created, bound
-    ///   or renamed into place, after which nothing it made is left behind.
+    /// Creates a socket bound to `path`, binding under a hidden name beside `path` and renaming
+    /// into place so peers never observe an unbound socket file.
     static func bind(path: String, receiveBufferByteCount: Int) throws -> Self {
       let temporaryPath = Self.temporaryPath(binding: path)
-      let address = try UnixSocketAddress(path: temporaryPath)
-      let descriptor = try UnixPlatform.makeDatagramSocket()
-      guard UnixPlatform.setReceiveBufferByteCount(receiveBufferByteCount, of: descriptor.rawValue)
-      else { throw UnixDatagramIPCTransport.SystemError.last("setsockopt") }
-      // Left behind if a bind by this endpoint, the only one that binds under this name, died
-      // before renaming its socket into place. Binding fails while anything is at the path.
+      let descriptor = try Self.makeDescriptor()
+      var bufferBytes = Int32(clamping: receiveBufferByteCount)
+      let size = socklen_t(MemoryLayout<Int32>.size)
+      guard setsockopt(descriptor.rawValue, SOL_SOCKET, SO_RCVBUF, &bufferBytes, size) == 0 else {
+        throw UnixDatagramIPCTransport.SystemError.last("setsockopt")
+      }
       FileSystem.removeFile(atPath: FilePath(temporaryPath))
-      guard UnixPlatform.bindSocket(descriptor.rawValue, to: address) else {
+      guard try Self.withAddress(temporaryPath, { _SQLiteOrbitPlatform.bind(descriptor.rawValue, $0, $1) }) == 0 else {
         throw UnixDatagramIPCTransport.SystemError.last("bind")
       }
       do {
@@ -77,48 +49,34 @@
       }
     }
 
-    /// Finds whether a socket is bound at `path` by connecting to it, which sends nothing and
-    /// which the socket's owner never hears about.
-    ///
-    /// Only a connect failing with `ENOENT`, nothing at the path, or `ECONNREFUSED`, a file no
-    /// socket is bound to any more, means the endpoint is dead. Every other outcome, including a
-    /// failure to try at all, means it is alive: taking a live endpoint for dead costs it its
-    /// files, where taking a dead one for alive only puts off removing them.
+    /// Finds whether a socket is bound at `path` by connecting to it. Only `ENOENT` or
+    /// `ECONNREFUSED` counts as dead; every other outcome treats it as alive.
     static func probe(_ path: String) -> Liveness {
-      guard let address = try? UnixSocketAddress(path: path) else { return .alive }
-      guard let descriptor = try? UnixPlatform.makeDatagramSocket() else { return .alive }
-      return withExtendedLifetime(descriptor) {
-        guard !UnixPlatform.connectSocket(descriptor.rawValue, to: address) else { return .alive }
-        let code = UnixPlatform.lastErrorCode
-        let isDead =
-          code == UnixPlatform.ErrorCode.noSuchFile
-          || code == UnixPlatform.ErrorCode.connectionRefused
-        return isDead ? .dead : .alive
+      do {
+        if case nil = try Self.connect(to: path) { return .dead }
+        return .alive
+      } catch {
+        return .alive
       }
     }
 
-    /// The hidden name ``bind(path:receiveBufferByteCount:)`` binds under before renaming the
-    /// socket to `path`: `path` with a dot before its last component.
+    /// The hidden name ``bind(path:receiveBufferByteCount:)`` binds under before renaming to `path`.
     static func temporaryPath(binding path: String) -> String {
       guard let slash = path.lastIndex(of: "/") else { return ".\(path)" }
       let name = path.index(after: slash)
       return "\(path[..<name]).\(path[name...])"
     }
 
-    /// Creates an unbound socket connected to the one bound at `path`.
-    ///
-    /// Sending on it needs no address, and on Linux it reports itself unwritable while the peer's
-    /// receive queue is full, which ``UnixEventQueue/watchWritable(_:)`` rests on.
-    ///
-    /// - Returns: The socket, or `nil` if nothing is bound at `path` any more.
-    /// - Throws: A ``UnixDatagramIPCTransport/SystemError`` if the socket cannot be created or
-    ///   connected for any other reason.
+    /// Creates an unbound socket connected to the one bound at `path`, or `nil` if nothing is
+    /// bound there.
     static func connect(to path: String) throws -> Self? {
-      let address = try UnixSocketAddress(path: path)
-      let descriptor = try UnixPlatform.makeDatagramSocket()
-      guard UnixPlatform.connectSocket(descriptor.rawValue, to: address) else {
-        let code = UnixPlatform.lastErrorCode
-        if Self.peerGoneCodes.contains(code) { return nil }
+      let descriptor = try Self.makeDescriptor()
+      guard
+        try Self.withAddress(path, { _SQLiteOrbitPlatform.connect(descriptor.rawValue, $0, $1) })
+          == 0
+      else {
+        let code = errno
+        if code == ENOENT || code == ECONNREFUSED { return nil }
         throw UnixDatagramIPCTransport.SystemError(operation: "connect", code: code)
       }
       return Self(descriptor: descriptor, boundFile: nil)
@@ -127,43 +85,82 @@
     /// Sends `bytes` as one datagram, on a socket made by ``connect(to:)``.
     func send(_ bytes: [UInt8]) -> SendOutcome {
       let count = bytes.withUnsafeBytes {
-        UnixPlatform.sendDatagram($0, on: self.descriptor.rawValue)
+        _SQLiteOrbitPlatform.send(self.descriptor.rawValue, $0.baseAddress!, $0.count, Self.sendFlags)
       }
       if count == bytes.count { return .sent }
       guard count < 0 else { return .failed(.messageTooLong("send")) }
-      let code = UnixPlatform.lastErrorCode
-      if Self.fullCodes.contains(code) { return .full }
+      let code = errno
+      if code == EWOULDBLOCK || code == ENOBUFS { return .full }
       if Self.peerGoneCodes.contains(code) { return .peerGone }
       return .failed(UnixDatagramIPCTransport.SystemError(operation: "send", code: code))
     }
 
-    /// Receives one datagram into `buffer`, on a socket made by ``bind(path:receiveBufferByteCount:)``.
-    ///
-    /// - Returns: The datagram's length, or `nil` once the queue is empty or the socket fails. A
-    ///   datagram longer than `buffer` is cut short, so a caller that makes `buffer` one byte
-    ///   longer than it accepts can tell one that was too long by its length.
+    /// Receives one datagram into `buffer`, returning its length or `nil` when empty or failed.
     func receive(into buffer: UnsafeMutableBufferPointer<UInt8>) -> Int? {
-      let count = UnixPlatform.receiveDatagram(into: buffer, from: self.descriptor.rawValue)
+      let count = recv(self.descriptor.rawValue, buffer.baseAddress!, buffer.count, 0)
       return count >= 0 ? count : nil
     }
 
-    /// What a full receive queue fails a send with: `EAGAIN` on Linux, and `ENOBUFS` on Darwin.
-    private static let fullCodes: Set<Int32> = [
-      UnixPlatform.ErrorCode.wouldBlock,
-      UnixPlatform.ErrorCode.noBufferSpace
-    ]
+    private static let peerGoneCodes: Set<Int32> = [ENOENT, ECONNREFUSED, ECONNRESET, ENOTCONN]
 
-    /// What a peer that is gone fails a connect or a send with.
-    ///
-    /// A path with nothing behind it fails a connect with `ENOENT`, and one whose socket nobody
-    /// holds any more with `ECONNREFUSED`. A socket connected to a peer that then closes gets
-    /// `ECONNREFUSED` on Linux and `ECONNRESET` on Darwin, and `ENOTCONN` on either once the
-    /// kernel has disconnected it.
-    private static let peerGoneCodes: Set<Int32> = [
-      UnixPlatform.ErrorCode.noSuchFile,
-      UnixPlatform.ErrorCode.connectionRefused,
-      UnixPlatform.ErrorCode.connectionReset,
-      UnixPlatform.ErrorCode.notConnected
-    ]
+    private static func makeDescriptor() throws -> UnixDescriptor {
+      #if canImport(Darwin)
+        let descriptor = try UnixDescriptor(socket(AF_UNIX, SOCK_DGRAM, 0), from: "socket")
+        var enabled: Int32 = 1
+        // Darwin refuses a datagram larger than the sender's send buffer with `EMSGSIZE`, and that
+        // buffer starts at 2 KiB, so it is raised past the longest datagram any endpoint accepts.
+        var sendBufferByteCount: Int32 = 65_536
+        let size = socklen_t(MemoryLayout<Int32>.size)
+        guard
+          fcntl(descriptor.rawValue, F_SETFL, O_NONBLOCK) == 0,
+          fcntl(descriptor.rawValue, F_SETFD, FD_CLOEXEC) == 0,
+          setsockopt(descriptor.rawValue, SOL_SOCKET, SO_NOSIGPIPE, &enabled, size) == 0,
+          setsockopt(descriptor.rawValue, SOL_SOCKET, SO_SNDBUF, &sendBufferByteCount, size) == 0
+        else { throw UnixDatagramIPCTransport.SystemError.last("socket") }
+        return descriptor
+      #else
+        return try UnixDescriptor(socket(AF_UNIX, Self.socketType, 0), from: "socket")
+      #endif
+    }
+
+    private static func withAddress<Result>(
+      _ path: String,
+      _ body: (UnsafePointer<sockaddr>, socklen_t) -> Result
+    ) throws -> Result {
+      var storage = sockaddr_un()
+      let bytes = Array(path.utf8) + [0]
+      guard !path.utf8.contains(0) else {
+        throw UnixDatagramIPCTransport.SystemError.invalidArgument("socket path contains NUL")
+      }
+      guard bytes.count <= MemoryLayout.size(ofValue: storage.sun_path) else {
+        throw UnixDatagramIPCTransport.SystemError(
+          operation: "socket path is too long",
+          code: ENAMETOOLONG
+        )
+      }
+      storage.sun_family = sa_family_t(AF_UNIX)
+      withUnsafeMutableBytes(of: &storage.sun_path) { $0.copyBytes(from: bytes) }
+      let length = socklen_t(MemoryLayout<sockaddr_un>.offset(of: \.sun_path)! + bytes.count)
+      #if canImport(Darwin)
+        storage.sun_len = UInt8(length)
+      #endif
+      return withUnsafePointer(to: storage) { storage in
+        storage.withMemoryRebound(to: sockaddr.self, capacity: 1) { body($0, length) }
+      }
+    }
+
+    #if canImport(Darwin)
+      private static let sendFlags: Int32 = 0
+    #else
+      #if canImport(Glibc)
+        private static let socketType =
+          Int32(SOCK_DGRAM.rawValue) | Int32(SOCK_NONBLOCK.rawValue)
+          | Int32(SOCK_CLOEXEC.rawValue)
+      #else
+        private static let socketType =
+          Int32(SOCK_DGRAM) | Int32(SOCK_NONBLOCK) | Int32(SOCK_CLOEXEC)
+      #endif
+      private static let sendFlags = Int32(MSG_NOSIGNAL)
+    #endif
   }
 #endif
