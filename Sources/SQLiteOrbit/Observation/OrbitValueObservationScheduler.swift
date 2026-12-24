@@ -290,14 +290,9 @@ extension OrbitValueObservationScheduler where Self == OrbitMainActorValueObserv
 }
 
 private final class OrbitValueObservationSchedulerDrain: Sendable {
-  private struct State: Sendable {
-    var actions = [@Sendable () -> Void]()
-    var isDraining = false
-  }
-
   let isolation: (any Actor)?
   let priority: TaskPriority?
-  private let state = Lock(State())
+  private let actions = Lock(DeliveryQueue<@Sendable () -> Void>())
 
   init(isolation: (any Actor)?, priority: TaskPriority?) {
     self.isolation = isolation
@@ -312,34 +307,18 @@ private final class OrbitValueObservationSchedulerDrain: Sendable {
     from isolation: isolated (any Actor)?,
     _ action: @escaping @Sendable () -> Void
   ) {
+    let shouldStart = actions.withLock { $0.enqueue(action) }
     if immediateInitialValue(from: isolation) {
-      // A drain started for an earlier callback is suspended waiting for this isolation, so it
-      // cannot be running concurrently. Queueing first is what keeps an inline callback from
-      // overtaking the ones already waiting.
-      state.withLock { $0.actions.append(action) }
+      // An earlier drain on this actor cannot run concurrently. Drain inline even if it was
+      // already scheduled, keeping this callback behind the ones queued before it.
       drainActions(on: isolation)
-      return
+    } else if shouldStart {
+      Task(priority: priority) { [self] in await drainActions(on: self.isolation) }
     }
-    let shouldStart = state.withLock { state in
-      state.actions.append(action)
-      guard !state.isDraining else { return false }
-      state.isDraining = true
-      return true
-    }
-    guard shouldStart else { return }
-    Task(priority: priority) { [self] in await drainActions(on: self.isolation) }
   }
 
   private func drainActions(on isolation: isolated (any Actor)?) {
-    while let action = state.withLock({ state -> (@Sendable () -> Void)? in
-      guard !state.actions.isEmpty else {
-        state.isDraining = false
-        return nil
-      }
-      return state.actions.removeFirst()
-    }) {
-      action()
-    }
+    while let action = actions.withLock({ $0.next() }) { action() }
   }
 }
 

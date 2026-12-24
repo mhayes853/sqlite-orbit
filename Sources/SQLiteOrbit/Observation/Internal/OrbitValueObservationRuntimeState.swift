@@ -188,23 +188,28 @@ struct OrbitValueObservationSubscriberRegistry<Value: Sendable>: Sendable {
   }
 }
 
-struct OrbitValueObservationDeliveryQueue<Value: Sendable>: Sendable {
-  private var publications = [OrbitValueObservationPublication<Value>]()
+typealias OrbitValueObservationDeliveryQueue<Value: Sendable> =
+  DeliveryQueue<OrbitValueObservationPublication<Value>>
+
+/// The first caller to enqueue starts delivery. It keeps that responsibility until the queue
+/// is empty, including items enqueued by a callback during delivery.
+struct DeliveryQueue<Element: Sendable>: Sendable {
+  private var pending: [Element] = []
   private var isDelivering = false
 
-  mutating func enqueue(_ publication: OrbitValueObservationPublication<Value>) -> Bool {
-    self.publications.append(publication)
-    guard !self.isDelivering else { return false }
-    self.isDelivering = true
+  mutating func enqueue(_ element: Element) -> Bool {
+    pending.append(element)
+    guard !isDelivering else { return false }
+    isDelivering = true
     return true
   }
 
-  mutating func next() -> OrbitValueObservationPublication<Value>? {
-    guard !self.publications.isEmpty else {
-      self.isDelivering = false
+  mutating func next() -> Element? {
+    guard !pending.isEmpty else {
+      isDelivering = false
       return nil
     }
-    return self.publications.removeFirst()
+    return pending.removeFirst()
   }
 }
 
