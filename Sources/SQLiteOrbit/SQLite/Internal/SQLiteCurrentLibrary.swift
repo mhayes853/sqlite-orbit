@@ -6,25 +6,6 @@
 // The binding is taken once per transaction rather than per step, so it costs nothing on the paths
 // that matter.
 enum SQLiteCurrentLibrary {
-  #if !_runtime(_multithreaded)
-    // With one runtime thread, the callback binding can live in process storage.
-    nonisolated(unsafe) private static var binding: UnsafeMutableRawPointer?
-
-    static var current: UnsafePointer<SQLiteLibrary> {
-      guard let binding else { fatalError("A SQLite callback ran outside a statement.") }
-      return UnsafeRawPointer(binding).assumingMemoryBound(to: SQLiteLibrary.self)
-    }
-
-    static func bind(_ library: UnsafePointer<SQLiteLibrary>) -> UnsafeMutableRawPointer? {
-      let previous = binding
-      binding = UnsafeMutableRawPointer(mutating: library)
-      return previous
-    }
-
-    static func unbind(restoring previous: UnsafeMutableRawPointer?) {
-      binding = previous
-    }
-  #else
   private static let key = ThreadLocalKey(
     failureMessage: "Could not create the thread key a SQLite callback finds its build by."
   )
@@ -53,5 +34,4 @@ enum SQLiteCurrentLibrary {
   static func unbind(restoring previous: UnsafeMutableRawPointer?) {
     key.value = previous
   }
-  #endif
 }
