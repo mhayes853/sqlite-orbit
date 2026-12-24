@@ -132,11 +132,7 @@
 
     @inlinable
     mutating func decode(_ columnType: UInt64.Type) throws(QueryDecodingError) -> UInt64? {
-      guard let value = try decode(Int64.self) else { return nil }
-      guard value >= 0 else {
-        throw QueryDecodingError.other(OrbitDatabaseIntegerOverflowError(value: value))
-      }
-      return UInt64(value)
+      try exactInteger(decode(Int64.self))
     }
 
     @inlinable
@@ -152,13 +148,7 @@
 
     @inlinable
     mutating func decode(_ columnType: Int.Type) throws(QueryDecodingError) -> Int? {
-      guard let value = try decode(Int64.self) else { return nil }
-      // `Int` is 32 bits wide on arm64_32, which is every Apple Watch this package supports, so a
-      // rowid past two billion would trap rather than be reported.
-      guard let value = Int(exactly: value) else {
-        throw QueryDecodingError.other(OrbitDatabaseIntegerOverflowError(value: value))
-      }
-      return value
+      try exactInteger(decode(Int64.self))
     }
 
     @inlinable
@@ -193,6 +183,20 @@
       }
       return uuid
     }
+  }
+
+  // Converts the 64-bit integer SQLite stores to the type a column is decoded as. `Int` is 32 bits
+  // wide on arm64_32, which is every Apple Watch this package supports, so a rowid past two billion
+  // is reported rather than trapped, as a negative value is for an unsigned type.
+  @inlinable
+  func exactInteger<Integer: FixedWidthInteger>(
+    _ value: Int64?
+  ) throws(QueryDecodingError) -> Integer? {
+    guard let value else { return nil }
+    guard let integer = Integer(exactly: value) else {
+      throw QueryDecodingError.other(OrbitDatabaseIntegerOverflowError(value: value))
+    }
+    return integer
   }
 
   extension SQLiteRowDecoder {
