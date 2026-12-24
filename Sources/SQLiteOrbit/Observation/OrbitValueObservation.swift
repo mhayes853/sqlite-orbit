@@ -949,7 +949,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
     isolation: isolated (any Actor)? = #isolation,
     onChange: @escaping @Sendable (OrbitValueObservationChange<Value>) -> Void
   ) async throws {
-    let completion = OrbitOneShotSignal()
+    let completion = OneShot<Void>()
     let subscription = try subscribe(
       to: database,
       scheduling: scheduler,
@@ -1082,42 +1082,6 @@ extension OrbitValueObservation where Value: Equatable {
   /// - Returns: An observation that emits a value only when it differs from the last one emitted.
   public func removeDuplicates() -> Self {
     removeDuplicates(by: ==)
-  }
-}
-
-/// A one-shot signal that something waited on has finished, and how.
-///
-/// A task-scoped observation ends with the error that ended it or with the cancellation that
-/// ended its task, and a fetch property's explicit load ends with its first result or with the
-/// cancellation of the task awaiting it. Either can race the other, so the first to finish the
-/// signal is the one the waiter sees and the other is dropped. Waiting does not watch for
-/// cancellation itself, because what a cancellation means is up to the waiter.
-final class OrbitOneShotSignal: Sendable {
-  private enum State {
-    case waiting(CheckedContinuation<Void, any Error>?)
-    case finished(Result<Void, any Error>)
-  }
-
-  private let state = Lock(State.waiting(nil))
-
-  func wait() async throws {
-    try await withCheckedThrowingContinuation { continuation in
-      let result = state.withLock { state -> Result<Void, any Error>? in
-        if case .finished(let result) = state { return result }
-        state = .waiting(continuation)
-        return nil
-      }
-      if let result { continuation.resume(with: result) }
-    }
-  }
-
-  func finish(_ result: Result<Void, any Error>) {
-    let continuation = state.withLock { state -> CheckedContinuation<Void, any Error>? in
-      guard case .waiting(let continuation) = state else { return nil }
-      state = .finished(result)
-      return continuation
-    }
-    continuation?.resume(with: result)
   }
 }
 

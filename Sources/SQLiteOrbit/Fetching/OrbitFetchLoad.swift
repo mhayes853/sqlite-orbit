@@ -49,7 +49,7 @@ final class OrbitFetchLoadLifetime: Sendable {
   private struct State {
     var onCancel: (@Sendable () -> Void)?
     var result: Result<Void, any Error>?
-    var waiters: [OrbitOneShotSignal] = []
+    var waiters: [OneShot<Void>] = []
   }
 
   private let state: Lock<State>
@@ -59,7 +59,7 @@ final class OrbitFetchLoadLifetime: Sendable {
   }
 
   func finish(_ result: Result<Void, any Error>) {
-    let waiters = state.withLock { state -> [OrbitOneShotSignal] in
+    let waiters = state.withLock { state -> [OneShot<Void>] in
       guard state.result == nil else { return [] }
       state.result = result
       state.onCancel = nil
@@ -76,7 +76,7 @@ final class OrbitFetchLoadLifetime: Sendable {
   }
 
   func waitUntilFinished() async throws {
-    let signal = OrbitOneShotSignal()
+    let signal = OneShot<Void>()
     let result = state.withLock { state -> Result<Void, any Error>? in
       if let result = state.result { return result }
       state.waiters.append(signal)

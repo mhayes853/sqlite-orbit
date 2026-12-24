@@ -95,42 +95,21 @@ final class SQLitePoolScheduler: Sendable {
     let blockingHolder: ThreadID?
   }
 
-  private final class Waiter: @unchecked Sendable {
+  private struct Waiter: Sendable {
     let kind: Kind
     let blockingHolder: ThreadID?
     let semaphore: PoolSemaphore?
-    var continuation: CheckedContinuation<Lease, any Error>?
-    var outcome: Result<Lease, any Error>?
-
-    init(kind: Kind, blockingHolder: ThreadID?) {
-      self.kind = kind
-      self.blockingHolder = blockingHolder
-      self.semaphore = blockingHolder == nil ? nil : PoolSemaphore(value: 0)
-    }
-
-    func settle(_ result: Result<Lease, any Error>) -> Wakeup? {
-      if let semaphore {
-        outcome = result
-        return .blocking(semaphore)
-      }
-      if let continuation {
-        self.continuation = nil
-        return .asynchronous(continuation, result)
-      }
-      outcome = result
-      return nil
-    }
+    let signal = OneShot<Lease>()
   }
 
-  private enum Wakeup {
-    case blocking(PoolSemaphore)
-    case asynchronous(CheckedContinuation<Lease, any Error>, Result<Lease, any Error>)
+  // Removing a waiter decides the outcome under the pool lock. Deliver it outside that lock.
+  private struct Grant {
+    let waiter: Waiter
+    let lease: Lease
 
     func deliver() {
-      switch self {
-      case .blocking(let semaphore): semaphore.signal()
-      case .asynchronous(let continuation, let outcome): continuation.resume(with: outcome)
-      }
+      waiter.signal.finish(.success(lease))
+      waiter.semaphore?.signal()
     }
   }
 
@@ -217,7 +196,11 @@ final class SQLitePoolScheduler: Sendable {
       {
         return .granted(Self.grantLease(kind: kind, blockingHolder: holder, in: &state))
       }
-      let waiter = Waiter(kind: kind, blockingHolder: holder)
+      let waiter = Waiter(
+        kind: kind,
+        blockingHolder: holder,
+        semaphore: holder == nil ? nil : PoolSemaphore(value: 0)
+      )
       state.waiting.append(waiter)
       return .waiting(waiter)
     }
@@ -231,14 +214,7 @@ final class SQLitePoolScheduler: Sendable {
       lease = granted
     case .waiting(let waiter):
       lease = try await withTaskCancellationHandler {
-        try await withCheckedThrowingContinuation { continuation in
-          let settled = state.withLock { _ -> Result<Lease, any Error>? in
-            if let outcome = waiter.outcome { return outcome }
-            waiter.continuation = continuation
-            return nil
-          }
-          if let settled { continuation.resume(with: settled) }
-        }
+        try await waiter.signal.wait()
       } onCancel: {
         cancel(waiter)
       }
@@ -265,7 +241,7 @@ final class SQLitePoolScheduler: Sendable {
       lease = granted
     case .waiting(let waiter):
       waiter.semaphore!.wait()
-      guard case .success(let granted) = waiter.outcome else {
+      guard case .success(let granted) = waiter.signal.result else {
         preconditionFailure("A blocking pool request was not settled by a grant.")
       }
       lease = granted
@@ -286,7 +262,7 @@ final class SQLitePoolScheduler: Sendable {
   // after this returns, outside the lock. A read that never opened its reader gives back the slot.
   func release(_ lease: Lease) {
     let released = state.withLock {
-      state -> (wakeups: [Wakeup], barriers: [SQLitePoolWriterBarrier]) in
+      state -> (grants: [Grant], barriers: [SQLitePoolWriterBarrier]) in
       var barriers: [SQLitePoolWriterBarrier] = []
       switch lease.kind {
       case .read:
@@ -308,7 +284,7 @@ final class SQLitePoolScheduler: Sendable {
     }
     // The borrowing closure has completed, including any commit publication it performs.
     for barrier in released.barriers { barrier.writerDidFinish() }
-    for wakeup in released.wakeups { wakeup.deliver() }
+    for grant in released.grants { grant.deliver() }
   }
 
   // MARK: - Releasing memory
@@ -364,14 +340,14 @@ final class SQLitePoolScheduler: Sendable {
     )
   }
 
-  private static func grant(_ state: inout State) -> [Wakeup] {
-    var wakeups: [Wakeup] = []
+  private static func grant(_ state: inout State) -> [Grant] {
+    var grants: [Grant] = []
     while !state.isBarrierWriteActive, let index = nextGrant(in: state) {
       let waiter = state.waiting.remove(at: index)
       let lease = grantLease(kind: waiter.kind, blockingHolder: waiter.blockingHolder, in: &state)
-      if let wakeup = waiter.settle(.success(lease)) { wakeups.append(wakeup) }
+      grants.append(Grant(waiter: waiter, lease: lease))
     }
-    return wakeups
+    return grants
   }
 
   private static func nextGrant(in state: State) -> Int? {
@@ -386,11 +362,15 @@ final class SQLitePoolScheduler: Sendable {
   }
 
   private func cancel(_ waiter: Waiter) {
-    let wakeups = state.withLock { state -> [Wakeup] in
-      guard let index = state.waiting.firstIndex(where: { $0 === waiter }) else { return [] }
+    let grants = state.withLock { state -> [Grant]? in
+      guard let index = state.waiting.firstIndex(where: { $0.signal === waiter.signal }) else {
+        return nil
+      }
       state.waiting.remove(at: index)
-      return (waiter.settle(.failure(CancellationError())).map { [$0] } ?? []) + Self.grant(&state)
+      return Self.grant(&state)
     }
-    for wakeup in wakeups { wakeup.deliver() }
+    guard let grants else { return }
+    waiter.signal.finish(.failure(CancellationError()))
+    for grant in grants { grant.deliver() }
   }
 }

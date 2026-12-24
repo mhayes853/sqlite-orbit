@@ -145,7 +145,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
     /// released.
     struct ActiveObservation {
       var subscription: OrbitSubscription?
-      var firstResult: OrbitOneShotSignal?
+      var firstResult: OneShot<Void>?
       // Set before subscribing, since an immediate delivery can reenter startIfNeeded().
       var lifetime: OrbitFetchLoadLifetime?
     }
@@ -277,7 +277,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
   /// - Throws: Whatever the first read throws, which also becomes ``loadError``.
   @discardableResult
   func load(_ source: OrbitFetchSource<Value>) async throws -> OrbitFetchLoad {
-    let signal = OrbitOneShotSignal()
+    let signal = OneShot<Void>()
     guard let lifetime = subscribe(to: source, signal: signal) else {
       throw CancellationError()
     }
@@ -389,7 +389,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
   @discardableResult
   private func subscribe(
     to source: OrbitFetchSource<Value>? = nil,
-    signal: OrbitOneShotSignal? = nil
+    signal: OneShot<Void>? = nil
   ) -> OrbitFetchLoadLifetime? {
     let starting = state.withLock {
       state -> (
