@@ -46,7 +46,6 @@ final class SQLiteStatementCache {
   // The schema version the cached statements were compiled under, or `nil` when that is unknown,
   // as it is before the first transaction and after this connection changes the schema itself.
   private var schemaVersion: Int64?
-  private var schemaVersionStatement: OpaquePointer?
   private var isSchemaVersionUnavailable = false
 
   // The statements that control the connection, compiled on first use and kept until the
@@ -252,10 +251,6 @@ final class SQLiteStatementCache {
 
   func invalidateAuthorization() {
     invalidate()
-    if let schemaVersionStatement {
-      _ = library.pointee.statements.execution.finalize(schemaVersionStatement)
-      self.schemaVersionStatement = nil
-    }
     isSchemaVersionUnavailable = false
     // A control statement was authorized when it was compiled, so it is compiled again under the
     // new policy rather than run under the old one's decision.
@@ -270,21 +265,7 @@ final class SQLiteStatementCache {
   ///
   /// - Throws: A ``SQLiteError`` naming the statement's SQL when it cannot be compiled or fails.
   func execute(_ control: SQLiteControlStatement) throws {
-    let statement: OpaquePointer
-    if let compiled = controlStatements[control.rawValue] {
-      statement = compiled
-    } else {
-      // Fixed SQL holding one statement, so it never compiles to nothing.
-      guard
-        let compiled = try library.pointee.prepare(
-          control.sql,
-          on: connection,
-          flags: SQLitePrepareFlags.persistent.rawValue
-        )
-      else { return }
-      controlStatements[control.rawValue] = compiled
-      statement = compiled
-    }
+    guard let statement = try controlStatement(control) else { return }
     do {
       try library.stepToCompletion(statement, on: connection, sql: control.sql)
     } catch {
@@ -300,6 +281,19 @@ final class SQLiteStatementCache {
       throw error
     }
     _ = library.pointee.statements.execution.reset(statement)
+  }
+
+  private func controlStatement(_ control: SQLiteControlStatement) throws -> OpaquePointer? {
+    if let compiled = controlStatements[control.rawValue] { return compiled }
+    guard
+      let compiled = try library.pointee.prepare(
+        control.sql,
+        on: connection,
+        flags: SQLitePrepareFlags.persistent.rawValue
+      )
+    else { return nil }
+    controlStatements[control.rawValue] = compiled
+    return compiled
   }
 
   private func finalizeControlStatements() {
@@ -336,21 +330,12 @@ final class SQLiteStatementCache {
     // The pragma is compiled once per connection, so an unchanged schema costs a single step. It
     // is compiled and stepped outside of any authorization recording, so it is never reported to
     // observers as a read.
-    if schemaVersionStatement == nil {
-      let statement = try? library.pointee.prepare(
-        "PRAGMA schema_version",
-        on: connection,
-        flags: SQLitePrepareFlags.persistent.rawValue
-      )
-      guard let statement else {
-        // A build without the pragma keeps relying on SQLite recompiling a stale statement, which
-        // the cursor notices on its first step.
-        isSchemaVersionUnavailable = true
-        return nil
-      }
-      schemaVersionStatement = statement
+    guard let statement = try? controlStatement(.schemaVersion) else {
+      // A build without the pragma keeps relying on SQLite recompiling a stale statement, which
+      // the cursor notices on its first step.
+      isSchemaVersionUnavailable = true
+      return nil
     }
-    guard let statement = schemaVersionStatement else { return nil }
     defer { _ = library.pointee.statements.execution.reset(statement) }
     switch library.pointee.statements.execution.step(statement) {
     case SQLiteResultCode.row.rawValue:
@@ -455,10 +440,6 @@ final class SQLiteStatementCache {
 
   func finalizeAll() {
     finalizeIdle()
-    if let schemaVersionStatement {
-      _ = library.pointee.statements.execution.finalize(schemaVersionStatement)
-      self.schemaVersionStatement = nil
-    }
     finalizeControlStatements()
   }
 
@@ -490,6 +471,7 @@ enum SQLiteControlStatement: Int, CaseIterable {
   case beginBulkInsert
   case endBulkInsert
   case undoBulkInsert
+  case schemaVersion
 
   var sql: String {
     switch self {
@@ -510,6 +492,7 @@ enum SQLiteControlStatement: Int, CaseIterable {
     case .beginBulkInsert: "SAVEPOINT sqlite_orbit_bulk_insert"
     case .endBulkInsert: "RELEASE sqlite_orbit_bulk_insert"
     case .undoBulkInsert: "ROLLBACK TO sqlite_orbit_bulk_insert"
+    case .schemaVersion: "PRAGMA schema_version"
     }
   }
 
