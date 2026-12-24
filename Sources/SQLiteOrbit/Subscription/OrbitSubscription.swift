@@ -92,6 +92,10 @@ struct KeyedHandlerRegistry<Key: Hashable & Sendable, Handler: Sendable>: Sendab
     self.groups[key].map { Array($0.values) } ?? []
   }
 
+  func identifiers(for key: Key) -> [UInt64] { self.groups[key].map { Array($0.keys) } ?? [] }
+
+  func handler(_ identifier: UInt64, for key: Key) -> Handler? { self.groups[key]?[identifier] }
+
   func contains(_ key: Key) -> Bool { self.groups[key] != nil }
 
   /// Changes a handler in place.

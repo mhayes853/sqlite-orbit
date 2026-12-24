@@ -33,54 +33,65 @@ public final class InMemoryIPCTransport: OrbitIPCTransport, Sendable {
   /// let receiver = InMemoryIPCTransport(network: network)
   /// ```
   public final class Network: Sendable {
-    private let endpoints = Lock([OrbitDatabaseIdentifier: [ObjectIdentifier: Advertisement]]())
-
-    /// An endpoint discoverable for a database, and the union of its handlers' regions there.
-    private struct Advertisement {
-      let endpoint: Endpoint
-      let region: OrbitDatabaseRegion
+    private struct Registration: Sendable {
+      weak var owner: (any AnyObject & Sendable)?
+      var handler: OrbitIPCHandler
     }
+
+    private let registrations = Lock(KeyedHandlerRegistry<OrbitDatabaseIdentifier, Registration>())
 
     /// Creates an empty network.
     public init() {}
 
-    /// Makes `endpoint` discoverable for a database with `region`, replacing the region it
-    /// advertised before, or undiscoverable if `region` is `nil`.
-    fileprivate func advertise(
-      _ endpoint: Endpoint,
-      region: OrbitDatabaseRegion?,
-      for databaseIdentifier: OrbitDatabaseIdentifier
-    ) {
-      self.endpoints.withLock {
-        $0[databaseIdentifier, default: [:]][ObjectIdentifier(endpoint)] =
-          region.map { Advertisement(endpoint: endpoint, region: $0) }
-        if $0[databaseIdentifier]?.isEmpty == true {
-          $0[databaseIdentifier] = nil
+    /// Registers a handler on behalf of `owner`, which never receives what it sends itself.
+    func subscribe(
+      _ owner: any AnyObject & Sendable,
+      to databaseIdentifier: OrbitDatabaseIdentifier,
+      region: OrbitDatabaseRegion,
+      onMessage: @escaping @Sendable (OrbitIPCMessage) -> Void
+    ) -> OrbitRegionSubscription {
+      let handler = OrbitIPCHandler(region: region, onMessage: onMessage)
+      let identifier = self.registrations.withLock {
+        $0.insert(Registration(owner: owner, handler: handler), for: databaseIdentifier).identifier
+      }
+      return OrbitRegionSubscription(region: region) { region in
+        _ = self.registrations.withLock {
+          $0.update(identifier, for: databaseIdentifier) { $0.handler.region = region }
         }
+      } onCancel: {
+        _ = self.registrations.withLock { $0.remove(identifier, for: databaseIdentifier) }
       }
     }
 
-    fileprivate func advertisedRegion(
-      of endpoint: Endpoint,
+    /// Calls every handler concerned with `message` but those of `sender`, on this thread.
+    func send(_ message: OrbitIPCMessage, from sender: AnyObject) {
+      let database = message.databaseIdentifier
+      for identifier in self.registrations.withLock({ $0.identifiers(for: database) }) {
+        // Looked up again just before its call, so that a handler an earlier one cancelled is not
+        // called, and called without the lock, since it may subscribe, cancel, or send.
+        guard
+          let recipient = self.registrations.withLock({ $0.handler(identifier, for: database) }),
+          recipient.owner !== sender, message.concerns(recipient.handler.region)
+        else { continue }
+        recipient.handler.onMessage(message)
+      }
+    }
+
+    /// The union of the regions of `owner`'s handlers for a database, or `nil` if it has none.
+    fileprivate func region(
+      of owner: AnyObject,
       for databaseIdentifier: OrbitDatabaseIdentifier
     ) -> OrbitDatabaseRegion? {
-      self.endpoints.withLock { $0[databaseIdentifier]?[ObjectIdentifier(endpoint)]?.region }
-    }
-
-    fileprivate func peers(
-      concernedWith message: OrbitIPCMessage,
-      excluding endpoint: Endpoint
-    ) -> [Endpoint] {
-      self.endpoints.withLock {
-        ($0[message.databaseIdentifier] ?? [:]).values
-          .filter { $0.endpoint !== endpoint && message.concerns($0.region) }
-          .map(\.endpoint)
+      let owned = self.registrations.withLock {
+        $0.handlers(for: databaseIdentifier).filter { $0.owner === owner }
       }
+      return owned.isEmpty ? nil : owned.reduce(into: .empty) { $0.formUnion($1.handler.region) }
     }
   }
 
   private let network: Network
-  private let endpoint: Endpoint
+  // Serializes this transport's handlers the way a dedicated receive queue would.
+  private let deliveryLock = Lock(())
 
   /// Creates a transport on `network`, or on a private network of its own if none is given.
   ///
@@ -90,11 +101,6 @@ public final class InMemoryIPCTransport: OrbitIPCTransport, Sendable {
   /// - Parameter network: The medium this transport discovers peers through.
   public init(network: Network = Network()) {
     self.network = network
-    self.endpoint = Endpoint(network: network)
-  }
-
-  deinit {
-    self.endpoint.shutdown()
   }
 
   /// Subscribes to messages concerning `databaseIdentifier` and `region`.
@@ -122,26 +128,15 @@ public final class InMemoryIPCTransport: OrbitIPCTransport, Sendable {
     region: OrbitDatabaseRegion,
     onMessage: @escaping @Sendable (OrbitIPCMessage) -> Void
   ) throws -> OrbitRegionSubscription {
-    let endpoint = self.endpoint
-    let identifier = endpoint.withHandlers(for: databaseIdentifier) {
-      $0.insert(OrbitIPCHandler(region: region, onMessage: onMessage), for: databaseIdentifier)
-        .identifier
-    }
-    return OrbitRegionSubscription(region: region) { region in
-      endpoint.withHandlers(for: databaseIdentifier) {
-        _ = $0.update(identifier, for: databaseIdentifier) { $0.region = region }
-      }
-    } onCancel: {
-      endpoint.withHandlers(for: databaseIdentifier) {
-        _ = $0.remove(identifier, for: databaseIdentifier)
-      }
+    self.network.subscribe(self, to: databaseIdentifier, region: region) { [weak self] message in
+      self?.deliveryLock.withLock { _ in onMessage(message) }
     }
   }
 
   /// The region this transport advertises to its peers for a database, or `nil` if it is not
   /// discoverable for that database.
   func advertisedRegion(for databaseIdentifier: OrbitDatabaseIdentifier) -> OrbitDatabaseRegion? {
-    self.network.advertisedRegion(of: self.endpoint, for: databaseIdentifier)
+    self.network.region(of: self, for: databaseIdentifier)
   }
 
   /// Delivers `message` to every peer on this transport's network concerned with it, but not to
@@ -158,59 +153,6 @@ public final class InMemoryIPCTransport: OrbitIPCTransport, Sendable {
   ///
   /// - Parameter message: The message to broadcast.
   public func send(_ message: OrbitIPCMessage) async throws {
-    let peers = self.network.peers(concernedWith: message, excluding: self.endpoint)
-    for peer in peers {
-      peer.deliver(message)
-    }
-  }
-}
-
-private final class Endpoint: Sendable {
-  private let network: InMemoryIPCTransport.Network
-  private let handlers = Lock(KeyedHandlerRegistry<OrbitDatabaseIdentifier, OrbitIPCHandler>())
-  // Serializes handler invocation for this endpoint the way a dedicated receive queue would,
-  // without holding the handler lock (and risking deadlock) while a handler runs.
-  private let deliveryLock = Lock(())
-
-  init(network: InMemoryIPCTransport.Network) {
-    self.network = network
-  }
-
-  /// Changes a database's handlers, then tells the network the union of their regions, or that
-  /// there are none.
-  ///
-  /// The network is told while the handlers are still locked, so that a subscription added
-  /// concurrently with the removal of the last one cannot have its registration undone by the
-  /// removal that raced it, and so that concurrent region updates cannot leave a stale union.
-  func withHandlers<Result>(
-    for databaseIdentifier: OrbitDatabaseIdentifier,
-    _ body: (inout KeyedHandlerRegistry<OrbitDatabaseIdentifier, OrbitIPCHandler>) -> Result
-  ) -> Result {
-    self.handlers.withLock { handlers in
-      let result = body(&handlers)
-      self.network.advertise(
-        self,
-        region: handlers.contains(databaseIdentifier)
-          ? handlers.region(for: databaseIdentifier) : nil,
-        for: databaseIdentifier
-      )
-      return result
-    }
-  }
-
-  func deliver(_ message: OrbitIPCMessage) {
-    let callbacks = self.handlers.withLock { $0.callbacks(for: message) }
-    guard !callbacks.isEmpty else { return }
-    self.deliveryLock.withLock { _ in
-      for callback in callbacks { callback(message) }
-    }
-  }
-
-  func shutdown() {
-    self.handlers.withLock { handlers in
-      for databaseIdentifier in handlers.removeAll() {
-        self.network.advertise(self, region: nil, for: databaseIdentifier)
-      }
-    }
+    self.network.send(message, from: self)
   }
 }
