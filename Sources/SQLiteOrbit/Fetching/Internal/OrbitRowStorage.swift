@@ -56,15 +56,11 @@
 
     /// Runs one write against the same database the fetch side resolved.
     func write<Result: Sendable>(
-      _ operation:
-        sending @escaping @Sendable (
-          any OrbitObservableDatabaseWriter
-        ) async throws -> sending Result
+      _ operation: @escaping @Sendable (borrowing SQLiteWriteTransaction) throws -> Result
     ) async throws -> Result {
       beginWrite()
       do {
-        let database = fetch.databaseForWriting()
-        let result = try await operation(database)
+        let result = try await fetch.databaseForWriting().write(operation)
         finishWrite()
         return result
       } catch {
@@ -78,18 +74,23 @@
     /// This exists for synchronous interfaces such as a SwiftUI `Binding` setter. Callers must obey
     /// ``OrbitDatabaseWriter/writeBlocking(_:)``'s requirement not to invoke it from a task.
     func writeBlocking<Result: Sendable>(
-      _ operation: (any OrbitObservableDatabaseWriter) throws -> Result
+      _ operation: sending (borrowing SQLiteWriteTransaction) throws -> Result
     ) throws -> Result {
       beginWrite()
       do {
-        let database = fetch.databaseForWriting()
-        let result = try operation(database)
+        let result = try fetch.databaseForWriting().writeBlocking(operation)
         finishWrite()
         return result
       } catch {
         finishWrite(error: error)
         throw error
       }
+    }
+
+    /// Reports a write that failed before it reached the database.
+    func rejectWrite(_ error: any Error) {
+      beginWrite()
+      finishWrite(error: error)
     }
 
     private func beginWrite() {

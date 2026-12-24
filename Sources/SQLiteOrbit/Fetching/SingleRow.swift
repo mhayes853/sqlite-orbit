@@ -84,10 +84,8 @@
     /// - Throws: ``OrbitRowIdentityMismatchError`` when `value` does not have the default row's
     ///   primary key, or whatever opening or executing the transaction throws.
     public func save(_ value: Value) async throws {
-      try await storage.write { database in
-        try await database.write { transaction in
-          try value.save(in: transaction)
-        }
+      try await storage.write { transaction in
+        try value.save(in: transaction)
       }
     }
 
@@ -100,10 +98,8 @@
     public func update<Result: Sendable>(
       _ mutation: @escaping @Sendable (inout Value) throws -> Result
     ) async throws -> Result {
-      try await storage.write { database in
-        try await database.write { transaction in
-          try Value.update(in: transaction, mutation)
-        }
+      try await storage.write { transaction in
+        try Value.update(in: transaction, mutation)
       }
     }
 
@@ -114,10 +110,8 @@
     /// a binding setter; use ``save(_:)`` from asynchronous code.
     @MainActor
     public func saveBlocking(_ value: Value) throws {
-      try storage.writeBlocking { database in
-        try database.writeBlocking { transaction in
-          try value.save(in: transaction)
-        }
+      try storage.writeBlocking { transaction in
+        try value.save(in: transaction)
       }
     }
 
@@ -131,10 +125,8 @@
     public func updateBlocking<Result: Sendable>(
       _ mutation: @escaping @Sendable (inout Value) throws -> Result
     ) throws -> Result {
-      try storage.writeBlocking { database in
-        try database.writeBlocking { transaction in
-          try Value.update(in: transaction, mutation)
-        }
+      try storage.writeBlocking { transaction in
+        try Value.update(in: transaction, mutation)
       }
     }
   }

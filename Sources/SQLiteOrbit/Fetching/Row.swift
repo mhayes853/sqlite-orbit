@@ -97,12 +97,12 @@
     public func save(_ value: Value) async throws {
       let primaryKey = self.primaryKey
       guard value.primaryKey == primaryKey else {
-        return try await storage.write { _ in throw OrbitRowIdentityMismatchError() }
+        let error = OrbitRowIdentityMismatchError()
+        storage.rejectWrite(error)
+        throw error
       }
-      try await storage.write { database in
-        try await database.write { transaction in
-          try Value.update(value).executeOnExistingRow(transaction)
-        }
+      try await storage.write { transaction in
+        try Value.update(value).executeOnExistingRow(transaction)
       }
     }
 
@@ -115,10 +115,8 @@
       _ mutation: @escaping @Sendable (inout Value) throws -> Result
     ) async throws -> Result {
       let primaryKey = self.primaryKey
-      return try await storage.write { database in
-        try await database.write { transaction in
-          try Value.update(id: primaryKey, in: transaction, mutation)
-        }
+      return try await storage.write { transaction in
+        try Value.update(id: primaryKey, in: transaction, mutation)
       }
     }
 
@@ -128,11 +126,9 @@
     ///   executing the transaction throws.
     public func delete() async throws {
       let primaryKey = self.primaryKey
-      try await storage.write { database in
-        try await database.write { transaction in
-          try Value.find(Value.PrimaryKey(queryOutput: primaryKey)).delete()
-            .executeOnExistingRow(transaction)
-        }
+      try await storage.write { transaction in
+        try Value.find(Value.PrimaryKey(queryOutput: primaryKey)).delete()
+          .executeOnExistingRow(transaction)
       }
     }
 
@@ -147,10 +143,8 @@
       _ mutation: @escaping @Sendable (inout Value) throws -> Result
     ) throws -> Result {
       let primaryKey = self.primaryKey
-      return try storage.writeBlocking { database in
-        try database.writeBlocking { transaction in
-          try Value.update(id: primaryKey, in: transaction, mutation)
-        }
+      return try storage.writeBlocking { transaction in
+        try Value.update(id: primaryKey, in: transaction, mutation)
       }
     }
 
