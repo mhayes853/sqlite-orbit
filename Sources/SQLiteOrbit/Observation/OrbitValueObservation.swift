@@ -97,30 +97,21 @@ private typealias OrbitValueObservationFetch =
 
 private struct OrbitValueObservationPipeline<Value: Sendable>: Sendable {
   let reduce: @Sendable (any Sendable) throws -> Value?
-  let transactionNeedsFetch: @Sendable (OrbitDatabaseCommit) -> Bool
-  var events = OrbitValueObservationEvents()
-}
+  var transactionNeedsFetch: @Sendable (OrbitDatabaseCommit) -> Bool
+  var events: [OrbitValueObservationEventHandler] = []
 
-private struct OrbitValueObservationClosureReducer<Input: Sendable, Output: Sendable>:
-  OrbitValueObservationReducer
-{
-  let transform: @Sendable (Input) throws -> Output?
-
-  func reduce(_ value: Input) throws -> Output? { try transform(value) }
-}
-
-private struct OrbitValueObservationDistinctReducer<Value: Sendable>: OrbitValueObservationReducer {
-  let predicate: @Sendable (Value, Value) -> Bool
-  private var previous: Value?
-
-  init(predicate: @escaping @Sendable (Value, Value) -> Bool) {
-    self.predicate = predicate
-  }
-
-  mutating func reduce(_ value: Value) -> Value? {
-    if let previous, predicate(previous, value) { return nil }
-    previous = .some(value)
-    return .some(value)
+  /// This pipeline with `next` run on each value it emits, keeping its filter and its events.
+  func reducing<Output: Sendable>(
+    _ next: @escaping @Sendable (Value) throws -> Output?
+  ) -> OrbitValueObservationPipeline<Output> {
+    OrbitValueObservationPipeline<Output>(
+      reduce: { payload in
+        guard let value = try reduce(payload) else { return nil }
+        return try next(value)
+      },
+      transactionNeedsFetch: transactionNeedsFetch,
+      events: events
+    )
   }
 }
 
@@ -132,20 +123,12 @@ private struct OrbitValueObservationEventHandler: Sendable {
   let didCancel: (@Sendable () -> Void)?
 }
 
-private struct OrbitValueObservationEvents: Sendable {
-  private var handlers = [OrbitValueObservationEventHandler]()
-
-  func appending(_ handler: OrbitValueObservationEventHandler) -> Self {
-    var events = self
-    events.handlers.append(handler)
-    return events
-  }
-
-  func willStart() { for handler in handlers { handler.willStart?() } }
-  func willFetch() { for handler in handlers { handler.willFetch?() } }
-  func databaseDidChange() { for handler in handlers { handler.databaseDidChange?() } }
-  func didCancel() { for handler in handlers { handler.didCancel?() } }
-  func didFail(_ error: any Error) { for handler in handlers { handler.didFail?(error) } }
+extension [OrbitValueObservationEventHandler] {
+  fileprivate func willStart() { for handler in self { handler.willStart?() } }
+  fileprivate func willFetch() { for handler in self { handler.willFetch?() } }
+  fileprivate func databaseDidChange() { for handler in self { handler.databaseDidChange?() } }
+  fileprivate func didCancel() { for handler in self { handler.didCancel?() } }
+  fileprivate func didFail(_ error: any Error) { for handler in self { handler.didFail?(error) } }
 }
 
 /// A value fetched initially and again whenever a recorded database or observable dependency may
@@ -528,14 +511,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
   ) -> OrbitValueObservation<Reducer.Output> where Reducer.Input == Value {
     mapPipeline { upstream in
       let reducer = Lock(makeReducer())
-      return OrbitValueObservationPipeline<Reducer.Output>(
-        reduce: { payload in
-          guard let value = try upstream.reduce(payload) else { return nil }
-          return try reducer.withLock { try $0.reduce(value) }
-        },
-        transactionNeedsFetch: upstream.transactionNeedsFetch,
-        events: upstream.events
-      )
+      return upstream.reducing { value in try reducer.withLock { try $0.reduce(value) } }
     }
   }
 
@@ -593,7 +569,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
   public func compactMap<Output: Sendable>(
     _ transform: @escaping @Sendable (Value) throws -> Output?
   ) -> OrbitValueObservation<Output> {
-    applying(OrbitValueObservationClosureReducer(transform: transform))
+    mapPipeline { $0.reducing(transform) }
   }
 
   /// Suppresses a value when `predicate` considers it equal to the preceding emitted value.
@@ -611,7 +587,16 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
   public func removeDuplicates(
     by predicate: @escaping @Sendable (Value, Value) -> Bool
   ) -> Self {
-    applying(OrbitValueObservationDistinctReducer(predicate: predicate))
+    mapPipeline { upstream in
+      let previous = Lock<Value?>(nil)
+      return upstream.reducing { value in
+        previous.withLock { previous in
+          if let previous, predicate(previous, value) { return nil }
+          previous = .some(value)
+          return .some(value)
+        }
+      }
+    }
   }
 
   /// Skips fetching after committed transactions for which `predicate` returns `false`.
@@ -686,18 +671,14 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
   ) -> Self {
     mapPipeline { upstream in
       let previous = Lock<Value?>(nil)
-      return OrbitValueObservationPipeline(
-        reduce: { payload in
-          let reduction = try upstream.reduce(payload)
-          if let value = reduction { previous.withLock { $0 = .some(value) } }
-          return reduction
-        },
-        transactionNeedsFetch: { commit in
-          guard upstream.transactionNeedsFetch(commit) else { return false }
-          return predicate(commit, previous.withLock { $0 })
-        },
-        events: upstream.events
-      )
+      var pipeline = upstream.reducing { value in
+        previous.withLock { $0 = .some(value) }
+        return .some(value)
+      }
+      pipeline.transactionNeedsFetch = { commit in
+        upstream.transactionNeedsFetch(commit) && predicate(commit, previous.withLock { $0 })
+      }
+      return pipeline
     }
   }
 
@@ -746,23 +727,20 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
     didCancel: (@Sendable () -> Void)? = nil
   ) -> Self {
     mapPipeline { upstream in
-      OrbitValueObservationPipeline(
-        reduce: { payload in
-          let reduction = try upstream.reduce(payload)
-          if let value = reduction { didReceiveValue?(value) }
-          return reduction
-        },
-        transactionNeedsFetch: upstream.transactionNeedsFetch,
-        events: upstream.events.appending(
-          OrbitValueObservationEventHandler(
-            willStart: willStart,
-            willFetch: willFetch,
-            databaseDidChange: databaseDidChange,
-            didFail: didFail,
-            didCancel: didCancel
-          )
+      var pipeline = upstream.reducing { value in
+        didReceiveValue?(value)
+        return .some(value)
+      }
+      pipeline.events.append(
+        OrbitValueObservationEventHandler(
+          willStart: willStart,
+          willFetch: willFetch,
+          databaseDidChange: databaseDidChange,
+          didFail: didFail,
+          didCancel: didCancel
         )
       )
+      return pipeline
     }
   }
 
@@ -1268,7 +1246,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
   private let fetchPayload: OrbitValueObservationFetch
   private let refetchController: any OrbitValueObservationRefetchController
   private let pipeline: OrbitValueObservationPipeline<Value>
-  private var events: OrbitValueObservationEvents { pipeline.events }
+  private var events: [OrbitValueObservationEventHandler] { pipeline.events }
   private let state: Lock<State>
   private let transactionSubscription = Lock<OrbitRegionSubscription?>(nil)
   // Held across a region update so that updates reach the database in the order they are decided
