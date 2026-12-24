@@ -154,7 +154,7 @@ final class SQLiteStatementCache {
     requiresReadOnly: Bool
   ) throws -> SQLiteCompiledStatement? {
     let (statement, authorizations) = try authorizer.recordingAuthorizations {
-      try library.pointee.prepareStatement(sql, on: connection, flags: flags)
+      try library.pointee.prepare(sql, on: connection, flags: flags)
     }
     guard let statement else { return nil }
     let isReadOnly = sqliteIsReadOnly(statement, authorizations: authorizations, library: library)

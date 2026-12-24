@@ -403,7 +403,7 @@ public struct SQLiteConnection: ~Copyable {
   ) throws {
     // SQL that holds no statement, such as an empty query, has nothing to run.
     let text = query.text
-    guard let statement = try library.pointee.prepareStatement(text, on: connection) else {
+    guard let statement = try library.pointee.prepare(text, on: connection) else {
       return
     }
     defer { _ = library.pointee.statements.execution.finalize(statement) }
@@ -422,23 +422,12 @@ public struct SQLiteConnection: ~Copyable {
       let end = start + sql.utf8.count
       var next = start
       while next < end {
-        var statement: OpaquePointer?
         var tail: UnsafePointer<CChar>?
-        let (code, authorizations) = statements.authorizer.recordingAuthorizations {
-          library.pointee.statements.preparation.prepare(
-            connection,
-            next,
-            Int32(end - next),
-            0,
-            &statement,
-            &tail
-          )
+        let (statement, authorizations) = try statements.authorizer.recordingAuthorizations {
+          try library.pointee.prepare(sql, at: next, count: end - next, on: connection, tail: &tail)
         }
-        try library.pointee.check(code, on: connection, sql: sql)
-        defer { _ = library.pointee.statements.execution.finalize(statement) }
-
-        // A trailing comment or whitespace prepares nothing; stop rather than spin on it.
         guard let statement else { return }
+        defer { _ = library.pointee.statements.execution.finalize(statement) }
         next = tail ?? end
         let isReadOnly = sqliteIsReadOnly(
           statement,
@@ -486,56 +475,44 @@ extension UnsafePointer<SQLiteLibrary> {
 }
 
 extension SQLiteLibrary {
-  // Compiles the first statement in fixed SQL the package wrote itself, or returns `nil` when it
-  // holds none, as a comment or whitespace does.
+  // Compiles a single statement. A cursor steps only the first, so reject extra SQL that would
+  // otherwise be silently skipped. Whitespace, empty statements and comments are allowed.
   func prepare(
     _ sql: String,
     on connection: OpaquePointer,
     flags: UInt32 = 0
   ) throws -> OpaquePointer? {
-    try prepare(sql, on: connection, flags: flags, isSingleStatement: false)
+    try sql.withCString { start in
+      var tail: UnsafePointer<CChar>?
+      let statement =
+        try prepare(sql, at: start, count: -1, on: connection, flags: flags, tail: &tail)
+      if let tail, hasStatement(in: tail, on: connection) {
+        if let statement { _ = statements.execution.finalize(statement) }
+        throw SQLiteError(
+          code: .error,
+          message: "SQL holds more than one statement; run a script with executeScript(_:)",
+          sql: sql
+        )
+      }
+      return statement
+    }
   }
 
-  // Compiles the one statement a caller's SQL holds, or returns `nil` when it holds none, as an
-  // empty query, whitespace, or a comment does. SQL holding a second statement is refused, since
-  // a cursor steps only the first and the rest would otherwise be silently skipped.
-  func prepareStatement(
-    _ sql: String,
+  // The caller owns the statement on success. A driver may also return one on failure.
+  func prepare(
+    _ sql: some StringProtocol,
+    at start: UnsafePointer<CChar>,
+    count: Int,
     on connection: OpaquePointer,
-    flags: UInt32 = 0
-  ) throws -> OpaquePointer? {
-    try prepare(sql, on: connection, flags: flags, isSingleStatement: true)
-  }
-
-  // SQLite can hand back a statement even when it reports a failure, so one is finalized here
-  // rather than left for the caller to leak.
-  private func prepare(
-    _ sql: String,
-    on connection: OpaquePointer,
-    flags: UInt32,
-    isSingleStatement: Bool
+    flags: UInt32 = 0,
+    tail: inout UnsafePointer<CChar>?
   ) throws -> OpaquePointer? {
     var statement: OpaquePointer?
-    var hasTrailingStatement = false
-    let code = sql.withCString { start in
-      var tail: UnsafePointer<CChar>?
-      let code = statements.preparation.prepare(connection, start, -1, flags, &statement, &tail)
-      if isSingleStatement, code == SQLiteResultCode.ok.rawValue, let tail {
-        hasTrailingStatement = self.hasStatement(in: tail, on: connection)
-      }
-      return code
-    }
+    let code =
+      statements.preparation.prepare(connection, start, Int32(count), flags, &statement, &tail)
     guard code == SQLiteResultCode.ok.rawValue else {
       if let statement { _ = statements.execution.finalize(statement) }
-      throw SQLiteError.reported(by: self, on: connection, code: code, sql: sql)
-    }
-    guard !hasTrailingStatement else {
-      if let statement { _ = statements.execution.finalize(statement) }
-      throw SQLiteError(
-        code: .error,
-        message: "SQL holds more than one statement; run a script with executeScript(_:)",
-        sql: sql
-      )
+      throw SQLiteError.reported(by: self, on: connection, code: code, sql: String(sql))
     }
     return statement
   }

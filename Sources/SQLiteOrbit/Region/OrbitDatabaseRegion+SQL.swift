@@ -36,7 +36,7 @@ extension SQLiteReadTransaction {
     -> OrbitDatabaseRegion
   {
     let (statement, authorizations) = try context.authorizer.recordingAuthorizations {
-      try context.library.pointee.prepareStatement(query.text, on: context.connection)
+      try context.library.pointee.prepare(query.text, on: context.connection)
     }
     guard let statement else { return .empty }
     defer { _ = context.library.pointee.statements.execution.finalize(statement) }
