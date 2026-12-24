@@ -3,45 +3,6 @@ typealias SQLiteScalarFunctionBody =
 
 typealias SQLiteAggregateAccumulatorFactory = @Sendable () -> any SQLiteAggregateAccumulator
 
-func orbitInstallFunction(
-  _ name: String,
-  argumentCount: Int?,
-  flags: SQLiteFunctionFlags,
-  body: @escaping SQLiteScalarFunctionBody,
-  on connection: OpaquePointer?,
-  library: SQLiteLibrary
-) -> Int32 {
-  name.withCString { name in
-    library.scalarFunctions!
-      .register(
-        connection,
-        name,
-        Int32(argumentCount ?? -1),
-        (flags.rawValue & ~0x0f) | SQLiteFunctionFlags.utf8.rawValue,
-        Box.retain(body),
-        { context, argumentCount, arguments in
-          let library = SQLiteCurrentLibrary.current
-          let functions = library.pointee.scalarFunctions!
-          let body = Box<SQLiteScalarFunctionBody>
-            .value(in: functions.callbacks.context.userData(context))
-          let arguments = SQLiteFunctionArguments(
-            count: argumentCount,
-            values: arguments,
-            api: functions.callbacks.argument
-          )
-          do {
-            try body(arguments).result(context, using: functions.callbacks.result)
-          } catch {
-            orbitResultError(error, context, using: functions.callbacks.result)
-          }
-        },
-        nil,
-        nil,
-        { Box<SQLiteScalarFunctionBody>.release($0) }
-      )
-  }
-}
-
 func orbitInstallAggregateFunction(
   _ name: String,
   argumentCount: Int?,
@@ -90,7 +51,7 @@ func orbitInstallAggregateFunction(
   }
 }
 
-private func orbitResultError(
+func orbitResultError(
   _ error: any Error,
   _ context: OpaquePointer?,
   using result: SQLiteLibrary.FunctionCallbacks.Result

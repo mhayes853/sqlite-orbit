@@ -166,14 +166,35 @@ extension SQLiteConnectionAccess {
   ) throws {
     try validateFunction(name, argumentCount: argumentCount)
     try install(.scalarFunctions, providedBy: sqlite.scalarFunctions) {
-      orbitInstallFunction(
-        name,
-        argumentCount: argumentCount,
-        flags: flags,
-        body: body,
-        on: sqliteConnection,
-        library: sqlite
-      )
+      name.withCString { name in
+        sqlite.scalarFunctions!
+          .register(
+            sqliteConnection,
+            name,
+            Int32(argumentCount ?? -1),
+            (flags.rawValue & ~0x0f) | SQLiteFunctionFlags.utf8.rawValue,
+            Box<SQLiteScalarFunctionBody>.retain(body),
+            { context, argumentCount, arguments in
+              let library = SQLiteCurrentLibrary.current
+              let functions = library.pointee.scalarFunctions!
+              let body = Box<SQLiteScalarFunctionBody>
+                .value(in: functions.callbacks.context.userData(context))
+              let arguments = SQLiteFunctionArguments(
+                count: argumentCount,
+                values: arguments,
+                api: functions.callbacks.argument
+              )
+              do {
+                try body(arguments).result(context, using: functions.callbacks.result)
+              } catch {
+                orbitResultError(error, context, using: functions.callbacks.result)
+              }
+            },
+            nil,
+            nil,
+            { Box<SQLiteScalarFunctionBody>.release($0) }
+          )
+      }
     }
   }
 
