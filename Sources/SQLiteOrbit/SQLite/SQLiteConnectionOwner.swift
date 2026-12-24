@@ -4,65 +4,48 @@
 /// executor and transaction boundaries; each lending call is synchronous and exclusive.
 /// Borrowed connections and their cursors cannot outlive the call that lent them.
 public struct SQLiteConnection: ~Copyable {
+  private struct Storage {
+    var library: SQLiteLibrary
+    var configuration: SQLiteConfiguration
+    var settings: SQLiteConnectionSettings
+  }
+
   let pointer: OpaquePointer
   let statements: SQLiteStatementCache
   let authorizer: SQLiteAuthorizerDispatcher
 
-  // Every access borrows the handle, yet an access changes settings, so they live in storage of
-  // their own that a borrowed handle can still mutate through.
-  let settings: UnsafeMutablePointer<SQLiteConnectionSettings>
-
   /// Whether the connection was opened with read-only access.
   public let isReadOnly: Bool
 
-  private let libraryStorage: UnsafeMutablePointer<SQLiteLibrary>
+  // Kept in one heap block so borrowed handles, transactions, and rows can point at the library,
+  // configuration, and mutable settings with stable addresses and zero reference counting.
+  private let storage: UnsafeMutablePointer<Storage>
 
-  // Kept where a transaction can point at it rather than copy it, since it holds arrays of
-  // closures that every copy would retain.
-  private let configurationStorage: UnsafeMutablePointer<SQLiteConfiguration>
-
-  var library: UnsafePointer<SQLiteLibrary> {
-    UnsafePointer(libraryStorage)
-  }
+  var library: UnsafePointer<SQLiteLibrary> { UnsafePointer(storage.pointer(to: \.library)!) }
 
   /// The configuration used to open this connection.
-  public var configuration: SQLiteConfiguration { configurationStorage.pointee }
+  public var configuration: SQLiteConfiguration { storage.pointee.configuration }
 
   var configurationPointer: UnsafePointer<SQLiteConfiguration> {
-    UnsafePointer(configurationStorage)
+    UnsafePointer(storage.pointer(to: \.configuration)!)
+  }
+
+  var settings: UnsafeMutablePointer<SQLiteConnectionSettings> {
+    storage.pointer(to: \.settings)!
   }
 
   private init(
     pointer: OpaquePointer,
-    libraryStorage: UnsafeMutablePointer<SQLiteLibrary>,
-    configurationStorage: UnsafeMutablePointer<SQLiteConfiguration>,
+    storage: UnsafeMutablePointer<Storage>,
+    authorizer: SQLiteAuthorizerDispatcher,
+    statements: SQLiteStatementCache,
     isReadOnly: Bool
   ) {
-    let authorizer = SQLiteAuthorizerDispatcher()
-    let statements = SQLiteStatementCache(
-      library: UnsafePointer(libraryStorage),
-      connection: pointer,
-      authorizer: authorizer,
-      capacity: configurationStorage.pointee.maximumCachedStatements
-    )
     self.pointer = pointer
-    self.isReadOnly = isReadOnly
-    self.libraryStorage = libraryStorage
-    self.configurationStorage = configurationStorage
+    self.storage = storage
     self.authorizer = authorizer
     self.statements = statements
-    // Freed by `deinit`, which also runs when configuring the handle this returns fails.
-    let settings = UnsafeMutablePointer<SQLiteConnectionSettings>.allocate(capacity: 1)
-    settings.initialize(
-      to: SQLiteConnectionSettings(
-        library: UnsafePointer(libraryStorage),
-        connection: pointer,
-        authorizer: authorizer,
-        statements: statements,
-        configuration: configurationStorage.pointee
-      )
-    )
-    self.settings = settings
+    self.isReadOnly = isReadOnly
   }
 
   /// Opens and configures a connection. Closing is automatic when the owner is destroyed.
@@ -83,14 +66,33 @@ public struct SQLiteConnection: ~Copyable {
       throw error
     }
 
-    let libraryStorage = UnsafeMutablePointer<SQLiteLibrary>.allocate(capacity: 1)
-    libraryStorage.initialize(to: library)
-    let configurationStorage = UnsafeMutablePointer<SQLiteConfiguration>.allocate(capacity: 1)
-    configurationStorage.initialize(to: configuration)
+    let storage = UnsafeMutablePointer<Storage>.allocate(capacity: 1)
+    let libraryPointer = storage.pointer(to: \.library)!
+    libraryPointer.initialize(to: library)
+    storage.pointer(to: \.configuration)!.initialize(to: configuration)
+    let authorizer = SQLiteAuthorizerDispatcher()
+    let statements = SQLiteStatementCache(
+      library: UnsafePointer(libraryPointer),
+      connection: pointer,
+      authorizer: authorizer,
+      capacity: configuration.maximumCachedStatements
+    )
+    let settingsPointer = storage.pointer(to: \.settings)!
+    settingsPointer.initialize(
+      to: SQLiteConnectionSettings(
+        selfAddress: UnsafeMutableRawPointer(settingsPointer),
+        library: UnsafePointer(libraryPointer),
+        connection: pointer,
+        authorizer: authorizer,
+        statements: statements,
+        configuration: configuration
+      )
+    )
     let handle = SQLiteConnection(
       pointer: pointer,
-      libraryStorage: libraryStorage,
-      configurationStorage: configurationStorage,
+      storage: storage,
+      authorizer: authorizer,
+      statements: statements,
       isReadOnly: flags.contains(.readOnly)
     )
     try handle.authorizer.install(on: pointer, using: handle.library)
@@ -99,52 +101,46 @@ public struct SQLiteConnection: ~Copyable {
   }
 
   deinit {
-    // Statements are finalized before the table allocation goes away, because finalizing needs it.
+    // Statements are finalized before closing and freeing the library table.
     statements.finalizeAll()
-    _ = libraryStorage.pointee.connections.close(pointer)
-    // The settings only point at the connection and the table, and never touch either on their
-    // way out, so they go once the connection has closed and before the table does.
-    settings.deinitialize(count: 1)
-    settings.deallocate()
-    configurationStorage.deinitialize(count: 1)
-    configurationStorage.deallocate()
-    libraryStorage.deinitialize(count: 1)
-    libraryStorage.deallocate()
+    _ = storage.pointee.library.connections.close(pointer)
+    storage.deinitialize(count: 1)
+    storage.deallocate()
   }
 
   private borrowing func configure(
     _ configuration: SQLiteConfiguration
   ) throws {
-    let binding = SQLiteCurrentLibrary.bind(library)
-    defer { SQLiteCurrentLibrary.unbind(restoring: binding) }
-    // An encrypted database is unreadable until it is keyed, so this comes before every other
-    // thing the connection does rather than merely before the first statement.
-    try unlock(with: configuration.key)
-    _ = libraryStorage.pointee.connections.setExtendedResultCodes(pointer, 1)
-    try settings.pointee.applyConfiguredBusyPolicy()
-    try execute("PRAGMA foreign_keys = \(configuration.isForeignKeysEnabled ? "ON" : "OFF")")
-    let connection = SQLiteConnectionAccess(handle: self)
-    if let trustedSchema = libraryStorage.pointee.trustedSchema {
-      try trustedSchema(connection, configuration.isTrustedSchemaEnabled)
-    } else if !configuration.isTrustedSchemaEnabled {
-      throw libraryStorage.pointee.unavailable(.trustedSchema)
-    }
-    // The journal mode is the driver's to choose, so it is set with the driver's own privilege
-    // before the application's policy is installed, and before any setup can run against a mode
-    // other than the one it asked for. A connection opened read-only cannot change it, and reads
-    // whatever mode the writers chose.
-    if let journalMode = configuration.journalMode, !isReadOnly {
-      try authorizer.requiringExecution {
-        try execute("PRAGMA journal_mode = \(try journalMode.pragmaValue())")
+    try SQLiteCurrentLibrary.withLibrary(library) {
+      // An encrypted database is unreadable until it is keyed, so this comes before every other
+      // thing the connection does rather than merely before the first statement.
+      try unlock(with: configuration.key)
+      _ = storage.pointee.library.connections.setExtendedResultCodes(pointer, 1)
+      try settings.pointee.applyConfiguredBusyPolicy()
+      try execute("PRAGMA foreign_keys = \(configuration.isForeignKeysEnabled ? "ON" : "OFF")")
+      let connection = SQLiteConnectionAccess(handle: self)
+      if let trustedSchema = storage.pointee.library.trustedSchema {
+        try trustedSchema(connection, configuration.isTrustedSchemaEnabled)
+      } else if !configuration.isTrustedSchemaEnabled {
+        throw storage.pointee.library.unavailable(.trustedSchema)
       }
-    }
-    // A setup is handed the library this connection was opened through, so whether it can run
-    // against that build is its own question to answer rather than one asked on its behalf here.
-    if let authorization = configuration.authorization {
-      try connection.setAuthorization(authorization)
-    }
-    for setup in configuration.setups {
-      try setup(connection)
+      // The journal mode is the driver's to choose, so it is set with the driver's own privilege
+      // before the application's policy is installed, and before any setup can run against a mode
+      // other than the one it asked for. A connection opened read-only cannot change it, and reads
+      // whatever mode the writers chose.
+      if let journalMode = configuration.journalMode, !isReadOnly {
+        try authorizer.requiringExecution {
+          try execute("PRAGMA journal_mode = \(try journalMode.pragmaValue())")
+        }
+      }
+      // A setup is handed the library this connection was opened through, so whether it can run
+      // against that build is its own question to answer rather than one asked on its behalf here.
+      if let authorization = configuration.authorization {
+        try connection.setAuthorization(authorization)
+      }
+      for setup in configuration.setups {
+        try setup(connection)
+      }
     }
   }
 
@@ -166,9 +162,9 @@ public struct SQLiteConnection: ~Copyable {
   }
 
   borrowing func execute(_ sql: String) throws {
-    let binding = SQLiteCurrentLibrary.bind(library)
-    defer { SQLiteCurrentLibrary.unbind(restoring: binding) }
-    try Self.executeScript(sql, compiledBy: statements)
+    try SQLiteCurrentLibrary.withLibrary(library) {
+      try Self.executeScript(sql, compiledBy: statements)
+    }
   }
 
   /// Finalizes the statements the connection keeps idle in its cache, and calls
@@ -246,17 +242,7 @@ public struct SQLiteConnection: ~Copyable {
     // Whatever an earlier access could not restore is retried first. A setting that still cannot
     // be restored fails this access, rather than letting it run under what the earlier one left.
     try restoreSettings()
-    let value: Result
-    do {
-      value = try body()
-    } catch {
-      // The body's failure is the one worth reporting. A setting that still cannot be restored
-      // remains changed, so the next access retries it before running.
-      try? restoreSettings()
-      throw error
-    }
-    try restoreSettings()
-    return value
+    return try withRestoredSQLiteSetting(restore: { try restoreSettings() }, perform: body)
   }
 
   private borrowing func restoreSettings() throws {
@@ -315,25 +301,25 @@ public struct SQLiteConnection: ~Copyable {
     commitsPendingChanges: Bool = false,
     _ body: (SQLiteConnectionEvents) throws -> Result
   ) throws -> Result {
-    let binding = SQLiteCurrentLibrary.bind(library)
-    defer { SQLiteCurrentLibrary.unbind(restoring: binding) }
-    let observations = SQLiteConnectionEvents()
-    defer {
-      if commitsPendingChanges {
-        // Every statement has finished by now, so any remaining change has committed.
-        observations.didCommitPendingChanges()
+    try SQLiteCurrentLibrary.withLibrary(library) {
+      let observations = SQLiteConnectionEvents()
+      defer {
+        if commitsPendingChanges {
+          // Every statement has finished by now, so any remaining change has committed.
+          observations.didCommitPendingChanges()
+        }
       }
-    }
-    guard let cancellation else {
-      return try withRestoredSettings { try body(observations) }
-    }
-    let address = UInt(bitPattern: pointer)
-    let interrupt = libraryStorage.pointee.connections.interrupt
-    let interruptConnection: @Sendable () -> Void = {
-      interrupt(OpaquePointer(bitPattern: address))
-    }
-    return try cancellation.withInterruption(interrupt: interruptConnection) {
-      try withRestoredSettings { try body(observations) }
+      guard let cancellation else {
+        return try withRestoredSettings { try body(observations) }
+      }
+      let address = UInt(bitPattern: pointer)
+      let interrupt = storage.pointee.library.connections.interrupt
+      let interruptConnection: @Sendable () -> Void = {
+        interrupt(OpaquePointer(bitPattern: address))
+      }
+      return try cancellation.withInterruption(interrupt: interruptConnection) {
+        try withRestoredSettings { try body(observations) }
+      }
     }
   }
 
@@ -343,12 +329,12 @@ public struct SQLiteConnection: ~Copyable {
   ) rethrows -> Result {
     // Each interceptor wraps whatever step was in effect when it was installed, so nested ones
     // compose, the innermost running first, and each is taken off again in reverse order.
-    let previous = libraryStorage.pointee.statements.execution.step
-    libraryStorage.pointee.statements.execution.step = SQLiteStepInterception.push { statement in
+    let previous = storage.pointee.library.statements.execution.step
+    storage.pointee.library.statements.execution.step = SQLiteStepInterception.push { statement in
       intercept(statement, previous)
     }
     defer {
-      libraryStorage.pointee.statements.execution.step = previous
+      storage.pointee.library.statements.execution.step = previous
       SQLiteStepInterception.pop()
     }
     return try operation()
@@ -364,7 +350,7 @@ public struct SQLiteConnection: ~Copyable {
     defer {
       // Raw native access can still leave a transaction open. Roll it back so its locks and
       // uncommitted changes cannot survive into the next access.
-      if libraryStorage.pointee.connections.isAutocommit(pointer) == 0 {
+      if storage.pointee.library.connections.isAutocommit(pointer) == 0 {
         rollbackIgnoringFailure()
       }
     }
@@ -408,7 +394,7 @@ public struct SQLiteConnection: ~Copyable {
     do {
       try authorizer.requiringExecution { try statements.execute(control) }
     } catch {
-      if libraryStorage.pointee.connections.isAutocommit(pointer) == 0 {
+      if storage.pointee.library.connections.isAutocommit(pointer) == 0 {
         authorizer.withoutUserAuthorization { try? statements.execute(.rollback) }
       }
       throw error

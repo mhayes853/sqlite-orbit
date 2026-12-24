@@ -16,12 +16,21 @@
 ///
 /// The handle keeps this in storage of its own rather than inline, since the handle is only ever
 /// borrowed and the settings still have to change.
-struct SQLiteConnectionSettings: ~Copyable {
+struct SQLiteConnectionSettings {
+  private let selfAddress: UnsafeMutableRawPointer
   private let library: UnsafePointer<SQLiteLibrary>
   private let connection: OpaquePointer
   private let authorizer: SQLiteAuthorizerDispatcher
   private let statements: SQLiteStatementCache
-  private let busyHandler = SQLiteBusyHandlerInstallation()
+  private var busyHandler: (@Sendable (_ attempt: Int) -> Bool)?
+
+  private static let busyCallback: SQLiteBusyCallback = { userData, attempt in
+    guard let userData else { return 0 }
+    let settings = userData.assumingMemoryBound(to: SQLiteConnectionSettings.self)
+    guard let handler = settings.pointee.busyHandler else { return 0 }
+    // SQLite counts from zero, while the handler is documented in terms of attempts made.
+    return handler(Int(attempt) + 1) ? 1 : 0
+  }
 
   private let configuredBusyPolicy: SQLiteBusyPolicy
   private let configuredForeignKeys: Bool
@@ -50,12 +59,14 @@ struct SQLiteConnectionSettings: ~Copyable {
   private var isQueryOnly: Bool? = false
 
   init(
+    selfAddress: UnsafeMutableRawPointer,
     library: UnsafePointer<SQLiteLibrary>,
     connection: OpaquePointer,
     authorizer: SQLiteAuthorizerDispatcher,
     statements: SQLiteStatementCache,
     configuration: SQLiteConfiguration
   ) {
+    self.selfAddress = selfAddress
     self.library = library
     self.connection = connection
     self.authorizer = authorizer
@@ -88,7 +99,16 @@ struct SQLiteConnectionSettings: ~Copyable {
   private mutating func apply(_ policy: SQLiteBusyPolicy) throws {
     switch policy {
     case .handler(let handler):
-      try busyHandler.install(handler, on: connection, library: library)
+      let busyHandlerAPI = try library.pointee.require(library.pointee.busyHandler, for: .busyHandler)
+      let previous = busyHandler
+      busyHandler = handler
+      let code = busyHandlerAPI.install(connection, Self.busyCallback, selfAddress)
+      do {
+        try library.pointee.check(code, on: connection)
+      } catch {
+        busyHandler = previous
+        throw error
+      }
     case .timeout, .waitIndefinitely:
       let milliseconds = policy.timeoutMilliseconds ?? 0
       let code = library.pointee.connections.setBusyTimeout(connection, milliseconds)

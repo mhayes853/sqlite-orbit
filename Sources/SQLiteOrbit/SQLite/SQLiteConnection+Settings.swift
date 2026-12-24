@@ -91,7 +91,7 @@ extension SQLiteConnection {
   }
 }
 
-private func withRestoredSQLiteSetting<Result: ~Copyable>(
+func withRestoredSQLiteSetting<Result: ~Copyable>(
   restore: () throws -> Void,
   perform body: () throws -> Result
 ) throws -> Result {
