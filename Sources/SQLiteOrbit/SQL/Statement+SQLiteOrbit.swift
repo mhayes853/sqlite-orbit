@@ -17,7 +17,7 @@
   //
   // Swift 6.3 tears down the uninitialized result of a throwing call when a caller binds a
   // nonescapable value a generic function returned to a local, so every cursor here is handed
-  // straight to the cursor that decodes it, or to `withOrbitCursor`, and never bound itself.
+  // straight to the cursor that decodes it, or to the method that reads it, and never bound itself.
 
   // MARK: - Execution
 
@@ -423,8 +423,7 @@
   @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
   extension OrbitDatabaseRowCursor
   where Self: ~Copyable & ~Escapable, Row: OrbitDatabaseStructuredRow {
-    @_lifetime(self: copy self)
-    mutating func collectTuples<each Value: QueryRepresentable>(
+    consuming func collectTuples<each Value: QueryRepresentable>(
       _ type: (repeat each Value).Type
     ) throws -> [(repeat (each Value).QueryOutput)] {
       var values: [(repeat (each Value).QueryOutput)] = []
@@ -432,8 +431,7 @@
       return values
     }
 
-    @_lifetime(self: copy self)
-    mutating func firstTuple<each Value: QueryRepresentable>(
+    consuming func firstTuple<each Value: QueryRepresentable>(
       _ type: (repeat each Value).Type
     ) throws -> (repeat (each Value).QueryOutput)? {
       guard var row = try next() else { return nil }
@@ -486,10 +484,8 @@
       Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try withOrbitCursor(try transaction.rowCursor(SQL(fragment: query), cached: true)) {
-        cursor in
-        try cursor.collectTuples((repeat each Value).self)
-      }
+      try transaction.rowCursor(SQL(fragment: query), cached: true)
+        .collectTuples((repeat each Value).self)
     }
 
     /// Fetches the first tuple this statement selects.
@@ -510,10 +506,8 @@
       Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try withOrbitCursor(try transaction.rowCursor(SQL(fragment: query), cached: true)) {
-        cursor in
-        try cursor.firstTuple((repeat each Value).self)
-      }
+      try transaction.rowCursor(SQL(fragment: query), cached: true)
+        .firstTuple((repeat each Value).self)
     }
   }
 
@@ -566,10 +560,8 @@
       Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try withOrbitCursor(try transaction.executeRowCursor(SQL(fragment: query), cached: true)) {
-        cursor in
-        try cursor.collectTuples((repeat each Value).self)
-      }
+      try transaction.executeRowCursor(SQL(fragment: query), cached: true)
+        .collectTuples((repeat each Value).self)
     }
 
     /// Fetches the first tuple this statement returns, such as from a `RETURNING` clause.
@@ -586,10 +578,8 @@
       Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try withOrbitCursor(try transaction.executeRowCursor(SQL(fragment: query), cached: true)) {
-        cursor in
-        try cursor.firstTuple((repeat each Value).self)
-      }
+      try transaction.executeRowCursor(SQL(fragment: query), cached: true)
+        .firstTuple((repeat each Value).self)
     }
   }
 
@@ -641,10 +631,8 @@
       Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try withOrbitCursor(try transaction.rowCursor(SQL(fragment: query), cached: true)) {
-        cursor in
-        try cursor.collectTuples((repeat each Value).self)
-      }
+      try transaction.rowCursor(SQL(fragment: query), cached: true)
+        .collectTuples((repeat each Value).self)
     }
 
     /// Fetches the first tuple this raw SQL produces in a read transaction.
@@ -662,10 +650,8 @@
       Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try withOrbitCursor(try transaction.rowCursor(SQL(fragment: query), cached: true)) {
-        cursor in
-        try cursor.firstTuple((repeat each Value).self)
-      }
+      try transaction.rowCursor(SQL(fragment: query), cached: true)
+        .firstTuple((repeat each Value).self)
     }
 
     /// Returns a cursor that lazily decodes each tuple this raw SQL returns in a write
@@ -708,10 +694,8 @@
       Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try withOrbitCursor(try transaction.executeRowCursor(SQL(fragment: query), cached: true)) {
-        cursor in
-        try cursor.collectTuples((repeat each Value).self)
-      }
+      try transaction.executeRowCursor(SQL(fragment: query), cached: true)
+        .collectTuples((repeat each Value).self)
     }
 
     /// Fetches the first tuple this raw SQL returns in a write transaction, where it may write.
@@ -728,10 +712,8 @@
       Transaction: OrbitDatabaseWriteTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try withOrbitCursor(try transaction.executeRowCursor(SQL(fragment: query), cached: true)) {
-        cursor in
-        try cursor.firstTuple((repeat each Value).self)
-      }
+      try transaction.executeRowCursor(SQL(fragment: query), cached: true)
+        .firstTuple((repeat each Value).self)
     }
   }
 
@@ -781,10 +763,7 @@
       Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      try OrbitDatabaseQueryCursor<Transaction.RowCursor, From>(
-        base: try transaction.rowCursor(SQL(fragment: query), cached: true)
-      )
-      .collect()
+      try fetchCursor(transaction).collect()
     }
 
     /// Fetches the first table value this statement selects.
@@ -805,11 +784,7 @@
       Transaction: OrbitDatabaseReadTransaction & ~Copyable & ~Escapable,
       Transaction.Row: OrbitDatabaseStructuredRow
     {
-      let statement = asSelect().limit(1)
-      return try OrbitDatabaseQueryCursor<Transaction.RowCursor, From>(
-        base: try transaction.rowCursor(SQL(fragment: statement.query), cached: true)
-      )
-      .first()
+      try asSelect().limit(1).fetchCursor(transaction).first()
     }
 
     /// Returns the number of rows this statement selects.
