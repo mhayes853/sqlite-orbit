@@ -203,13 +203,6 @@ protocol OrbitValueObservationRefetchDriver: AnyObject, Sendable {
 }
 
 struct WeakRefetchDriver: Sendable {
-  private let resolve: @Sendable () -> (any OrbitValueObservationRefetchDriver)?
+  weak var value: (any OrbitValueObservationRefetchDriver)?
   let isInitial: Bool
-
-  init(_ driver: any OrbitValueObservationRefetchDriver, isInitial: Bool) {
-    self.resolve = { [weak driver] in driver }
-    self.isInitial = isInitial
-  }
-
-  var value: (any OrbitValueObservationRefetchDriver)? { resolve() }
 }

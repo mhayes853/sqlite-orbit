@@ -1128,11 +1128,7 @@ private final class OrbitValueObservationDefinition<Value: Sendable>: Sendable {
   let refetchController: any OrbitValueObservationRefetchController
   let makePipeline: @Sendable () -> OrbitValueObservationPipeline<Value>
 
-  private struct WeakRuntime: Sendable {
-    weak var value: OrbitValueObservationRuntime<Value>?
-  }
-
-  private let runtimes = Lock<[ObjectIdentifier: WeakRuntime]>([:])
+  private let runtimes = Lock<[ObjectIdentifier: WeakRuntime<Value>]>([:])
 
   init(
     regionSource: OrbitValueObservationRegionSource,
@@ -1278,7 +1274,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>:
   }
 
   func install() throws {
-    let observer = WeakValueObservationObserver(runtime: self)
+    let observer = WeakRuntime(value: self)
     let region = state.withLock { $0.advertisement.region }
     let subscription = try database.subscribe(transactionObserver: observer, region: region)
     transactionSubscription.withLock { $0 = subscription }
@@ -1513,7 +1509,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>:
   }
 
   private func startRefetching(startedAt invalidationRevision: UInt64, isInitial: Bool) {
-    let driver = WeakRefetchDriver(self, isInitial: isInitial)
+    let driver = WeakRefetchDriver(value: self, isInitial: isInitial)
     let controller: any OrbitValueObservationRefetchController =
       isInitial ? OrbitImmediateValueObservationRefetchController.immediate : refetchController
     Task { [weak self] in
@@ -1812,29 +1808,24 @@ private final class OrbitValueObservationRuntime<Value: Sendable>:
   }
 }
 
-private final class WeakValueObservationObserver<Value: Sendable>: OrbitDatabaseTransactionObserver
-{
-  private let runtime: @Sendable () -> OrbitValueObservationRuntime<Value>?
-
-  init(runtime: OrbitValueObservationRuntime<Value>) {
-    self.runtime = { [weak runtime] in runtime }
-  }
+private struct WeakRuntime<Value: Sendable>: OrbitDatabaseTransactionObserver {
+  weak var value: OrbitValueObservationRuntime<Value>?
 
   func databaseDidChange(in region: OrbitDatabaseRegion) {
-    runtime()?.databaseDidChange(in: region)
+    value?.databaseDidChange(in: region)
   }
 
   func databaseWillCommit(
     _ transaction: borrowing SQLiteReadTransaction
   ) throws {
-    try runtime()?.databaseWillCommit(transaction)
+    try value?.databaseWillCommit(transaction)
   }
 
   func databaseDidCommit(_ commit: OrbitDatabaseCommit) {
-    runtime()?.databaseDidCommit(commit)
+    value?.databaseDidCommit(commit)
   }
 
   func databaseDidRollback() {
-    runtime()?.databaseDidRollback()
+    value?.databaseDidRollback()
   }
 }
