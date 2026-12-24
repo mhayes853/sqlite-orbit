@@ -61,7 +61,9 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
   var columnCount: Int32 = -1
 
   // A cursor over a statement compiled, or lent by the cache, for `query`, whose parameters `bind`
-  // binds from the values `query` carries or from the caller's own.
+  // binds from the values `query` carries or from the caller's own. Inlined for the same reason as
+  // the end of a cursor below.
+  @inline(__always)
   @_lifetime(borrow context)
   init(
     _ query: SQL,
