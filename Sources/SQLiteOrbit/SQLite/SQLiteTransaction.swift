@@ -7,8 +7,9 @@
 /// available as well, since this refines it.
 ///
 /// ```swift
-/// func isEncrypted(_ transaction: borrowing some SQLiteTransaction & ~Copyable & ~Escapable) -> Bool
-///{
+/// func isEncrypted(
+///   _ transaction: borrowing some SQLiteTransaction & ~Copyable & ~Escapable
+/// ) -> Bool {
 ///   transaction.configuration.key != nil
 /// }
 ///
