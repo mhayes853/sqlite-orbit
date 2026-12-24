@@ -121,28 +121,24 @@ extension OrbitValueObservationScheduler where Self == OrbitImmediateValueObserv
 /// Two schedulers compare equal when they target the same actor instance with the same task
 /// priority. Their internal callback queues do not affect identity.
 public struct OrbitAsyncValueObservationScheduler: OrbitValueObservationScheduler, Hashable {
-  private let isolation: (any Actor)?
-  private let priority: TaskPriority?
   private let drain: OrbitValueObservationSchedulerDrain
 
   fileprivate init(
     isolation: (any Actor)?,
     priority: TaskPriority?
   ) {
-    self.isolation = isolation
-    self.priority = priority
     self.drain = OrbitValueObservationSchedulerDrain(isolation: isolation, priority: priority)
   }
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
     // A drain is mutable delivery machinery. Scheduler identity is only its destination and
     // priority, so two schedulers built the same way compare equal.
-    lhs.isolation === rhs.isolation && lhs.priority == rhs.priority
+    lhs.drain.isolation === rhs.drain.isolation && lhs.drain.priority == rhs.drain.priority
   }
 
   public func hash(into hasher: inout Hasher) {
-    hasher.combine(isolation.map { ObjectIdentifier($0) })
-    hasher.combine(priority?.rawValue)
+    hasher.combine(drain.isolation.map { ObjectIdentifier($0) })
+    hasher.combine(drain.priority?.rawValue)
   }
 
   /// Reports that the initial value is immediate only when the caller is already isolated to this
@@ -153,7 +149,7 @@ public struct OrbitAsyncValueObservationScheduler: OrbitValueObservationSchedule
   public func immediateInitialValue(
     from isolation: isolated (any Actor)?
   ) -> Bool {
-    self.isolation != nil && self.isolation === isolation
+    drain.immediateInitialValue(from: isolation)
   }
 
   /// Runs `action` inline when already on this scheduler's actor, and otherwise queues it.
@@ -263,7 +259,7 @@ public struct OrbitMainActorValueObservationScheduler:
   public func immediateInitialValue(
     from isolation: isolated (any Actor)?
   ) -> Bool {
-    isolation === MainActor.shared
+    drain.immediateInitialValue(from: isolation)
   }
 
   /// Runs `action` inline when already on the main actor, and otherwise queues it for one.
@@ -299,8 +295,8 @@ private final class OrbitValueObservationSchedulerDrain: Sendable {
     var isDraining = false
   }
 
-  private let isolation: (any Actor)?
-  private let priority: TaskPriority?
+  let isolation: (any Actor)?
+  let priority: TaskPriority?
   private let state = Lock(State())
 
   init(isolation: (any Actor)?, priority: TaskPriority?) {
@@ -308,22 +304,22 @@ private final class OrbitValueObservationSchedulerDrain: Sendable {
     self.priority = priority
   }
 
+  func immediateInitialValue(from isolation: isolated (any Actor)?) -> Bool {
+    self.isolation != nil && self.isolation === isolation
+  }
+
   func schedule(
     from isolation: isolated (any Actor)?,
     _ action: @escaping @Sendable () -> Void
   ) {
-    if self.isolation != nil && self.isolation === isolation {
+    if immediateInitialValue(from: isolation) {
       // A drain started for an earlier callback is suspended waiting for this isolation, so it
       // cannot be running concurrently. Queueing first is what keeps an inline callback from
       // overtaking the ones already waiting.
       state.withLock { $0.actions.append(action) }
       drainActions(on: isolation)
-    } else {
-      enqueue(action)
+      return
     }
-  }
-
-  private func enqueue(_ action: @escaping @Sendable () -> Void) {
     let shouldStart = state.withLock { state in
       state.actions.append(action)
       guard !state.isDraining else { return false }
@@ -331,7 +327,7 @@ private final class OrbitValueObservationSchedulerDrain: Sendable {
       return true
     }
     guard shouldStart else { return }
-    Task(priority: priority) { [self] in await drainActions(on: isolation) }
+    Task(priority: priority) { [self] in await drainActions(on: self.isolation) }
   }
 
   private func drainActions(on isolation: isolated (any Actor)?) {
