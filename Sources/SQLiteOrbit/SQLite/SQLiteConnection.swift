@@ -700,3 +700,23 @@ final class SQLiteConnectionState {
     return try body()
   }
 }
+
+extension SQLiteReadConnection {
+  /// Lends this connection to `body` while `observer` watches it.
+  borrowing func observed<Result: ~Copyable>(
+    by observer: any OrbitDatabaseTransactionObserver,
+    _ body: (borrowing Self) throws -> Result
+  ) rethrows -> Result {
+    try withObservation(observer) { try body(self) }
+  }
+}
+
+extension SQLiteWriteConnection {
+  /// Lends this connection to `body` while `observer` watches it.
+  borrowing func observed<Result: ~Copyable>(
+    by observer: any OrbitDatabaseTransactionObserver,
+    _ body: (borrowing Self) throws -> Result
+  ) rethrows -> Result {
+    try withObservation(observer) { try body(self) }
+  }
+}

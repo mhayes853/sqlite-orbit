@@ -121,9 +121,7 @@ public final class SQLitePool: OrbitMultiprocessDatabaseWriter, OrbitObservableD
   public func readWithoutTransaction<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) async throws -> Result {
-    try await pool.withReadConnection { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try await pool.withReadConnection { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Runs `body` with one of the pool's readers, reading outside a transaction and blocking the
@@ -146,9 +144,7 @@ public final class SQLitePool: OrbitMultiprocessDatabaseWriter, OrbitObservableD
   public func readWithoutTransactionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) throws -> Result {
-    try pool.withReadConnectionBlocking { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try pool.withReadConnectionBlocking { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Runs `body` with the pool's single writer, writing outside a transaction.
@@ -173,9 +169,7 @@ public final class SQLitePool: OrbitMultiprocessDatabaseWriter, OrbitObservableD
   public func writeWithoutTransaction<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) async throws -> Result {
-    try await pool.withWriteConnection { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try await pool.withWriteConnection { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Runs `body` with the pool's single writer, writing outside a transaction and blocking the
@@ -199,9 +193,7 @@ public final class SQLitePool: OrbitMultiprocessDatabaseWriter, OrbitObservableD
   public func writeWithoutTransactionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) throws -> Result {
-    try pool.withWriteConnectionBlocking { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try pool.withWriteConnectionBlocking { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Whether this pool currently refuses statements that could retain its writer's lock.

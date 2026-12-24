@@ -67,9 +67,7 @@ public final class SQLiteQueue: OrbitDatabaseWriter, OrbitObservableDatabase {
   public func readWithoutTransaction<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) async throws -> Result {
-    try await connection.withReadConnection { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try await connection.withReadConnection { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Runs `body` with the driver's one connection, writing outside a transaction.
@@ -89,9 +87,7 @@ public final class SQLiteQueue: OrbitDatabaseWriter, OrbitObservableDatabase {
   public func writeWithoutTransaction<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) async throws -> Result {
-    try await connection.withWriteConnection { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try await connection.withWriteConnection { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Runs `body` with the driver's one connection, reading outside a transaction and blocking the
@@ -114,9 +110,7 @@ public final class SQLiteQueue: OrbitDatabaseWriter, OrbitObservableDatabase {
   public func readWithoutTransactionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) throws -> Result {
-    try connection.withReadConnectionBlocking { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try connection.withReadConnectionBlocking { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Runs `body` with the driver's one connection, writing outside a transaction and blocking the
@@ -140,9 +134,7 @@ public final class SQLiteQueue: OrbitDatabaseWriter, OrbitObservableDatabase {
   public func writeWithoutTransactionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) throws -> Result {
-    try connection.withWriteConnectionBlocking { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try connection.withWriteConnectionBlocking { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Registers an observer of the transactions this driver commits.

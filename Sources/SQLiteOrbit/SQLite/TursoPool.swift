@@ -79,9 +79,7 @@
     public func readWithoutTransaction<Result: Sendable>(
       _ body: sending (borrowing SQLiteReadConnection) throws -> Result
     ) async throws -> Result {
-      try await pool.withReadConnection { connection in
-        try connection.withObservation(transactionObservers) { try body(connection) }
-      }
+      try await pool.withReadConnection { try $0.observed(by: transactionObservers, body) }
     }
 
     /// Runs `body` in a concurrent Turso write transaction.
@@ -101,18 +99,14 @@
     public func writeWithoutTransaction<Result: Sendable>(
       _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
     ) async throws -> Result {
-      try await pool.withWriteConnection { connection in
-        try connection.withObservation(transactionObservers) { try body(connection) }
-      }
+      try await pool.withWriteConnection { try $0.observed(by: transactionObservers, body) }
     }
 
     /// Runs `body` with one reader connection outside a transaction, blocking the calling thread.
     public func readWithoutTransactionBlocking<Result: Sendable>(
       _ body: sending (borrowing SQLiteReadConnection) throws -> Result
     ) throws -> Result {
-      try pool.withReadConnectionBlocking { connection in
-        try connection.withObservation(transactionObservers) { try body(connection) }
-      }
+      try pool.withReadConnectionBlocking { try $0.observed(by: transactionObservers, body) }
     }
 
     /// Runs `body` in a concurrent write transaction, blocking the calling thread.
@@ -144,9 +138,7 @@
     public func writeWithoutTransactionBlocking<Result: Sendable>(
       _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
     ) throws -> Result {
-      try pool.withWriteConnectionBlocking { connection in
-        try connection.withObservation(transactionObservers) { try body(connection) }
-      }
+      try pool.withWriteConnectionBlocking { try $0.observed(by: transactionObservers, body) }
     }
 
     /// Registers an observer of reads and successfully committed writes.
