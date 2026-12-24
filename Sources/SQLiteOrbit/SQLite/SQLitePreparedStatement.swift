@@ -515,9 +515,7 @@ extension SQLitePreparedStatement {
     bindings: [OrbitDatabaseValue],
     as type: Value.Type
   ) throws -> OrbitDatabaseRowDecodingCursor<SQLiteRowCursor, Value> {
-    try checkReadOnly()
-    try bindArguments(bindings)
-    return OrbitDatabaseRowDecodingCursor(base: runCursor())
+    OrbitDatabaseRowDecodingCursor(base: try rowCursor(bindings: bindings))
   }
 
   /// Runs the statement with the given arguments and returns a value made from each row.
@@ -561,9 +559,7 @@ extension SQLitePreparedStatement {
     bindings: [OrbitDatabaseValue],
     _ transform: (inout SQLiteRow) throws -> Element
   ) throws -> [Element] {
-    try checkReadOnly()
-    try bindArguments(bindings)
-    return try withOrbitCursor(runCursor()) { try $0.collect(transform) }
+    try withOrbitCursor(try rowCursor(bindings: bindings)) { try $0.collect(transform) }
   }
 
   /// Runs the statement with the given arguments and returns a value made from the first row, or
@@ -610,9 +606,7 @@ extension SQLitePreparedStatement {
     bindings: [OrbitDatabaseValue],
     _ transform: (inout SQLiteRow) throws -> Element
   ) throws -> Element? {
-    try checkReadOnly()
-    try bindArguments(bindings)
-    return try withOrbitCursor(runCursor()) { try $0.first(transform) }
+    try withOrbitCursor(try rowCursor(bindings: bindings)) { try $0.first(transform) }
   }
 }
 
