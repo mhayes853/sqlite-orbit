@@ -32,7 +32,8 @@
         throw UnixDatagramIPCTransport.SystemError.last("setsockopt")
       }
       FileSystem.removeFile(atPath: FilePath(temporaryPath))
-      guard try Self.withAddress(temporaryPath, { _SQLiteOrbitPlatform.bind(descriptor.rawValue, $0, $1) }) == 0 else {
+      guard try Self.withAddress(temporaryPath, { systemBind(descriptor.rawValue, $0, $1) }) == 0
+      else {
         throw UnixDatagramIPCTransport.SystemError.last("bind")
       }
       do {
@@ -72,8 +73,7 @@
     static func connect(to path: String) throws -> Self? {
       let descriptor = try Self.makeDescriptor()
       guard
-        try Self.withAddress(path, { _SQLiteOrbitPlatform.connect(descriptor.rawValue, $0, $1) })
-          == 0
+        try Self.withAddress(path, { systemConnect(descriptor.rawValue, $0, $1) }) == 0
       else {
         let code = errno
         if code == ENOENT || code == ECONNREFUSED { return nil }
@@ -85,7 +85,7 @@
     /// Sends `bytes` as one datagram, on a socket made by ``connect(to:)``.
     func send(_ bytes: [UInt8]) -> SendOutcome {
       let count = bytes.withUnsafeBytes {
-        _SQLiteOrbitPlatform.send(self.descriptor.rawValue, $0.baseAddress!, $0.count, Self.sendFlags)
+        systemSend(self.descriptor.rawValue, $0.baseAddress!, $0.count, Self.sendFlags)
       }
       if count == bytes.count { return .sent }
       guard count < 0 else { return .failed(.messageTooLong("send")) }
@@ -163,4 +163,12 @@
       private static let sendFlags = Int32(MSG_NOSIGNAL)
     #endif
   }
+
+  private func systemBind(
+    _ fd: Int32,
+    _ addr: UnsafePointer<sockaddr>,
+    _ len: socklen_t
+  ) -> Int32 { bind(fd, addr, len) }
+  private let systemConnect = connect
+  private let systemSend = send
 #endif

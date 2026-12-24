@@ -48,7 +48,7 @@
           identifier: UInt(directory),
           filter: EVFILT_VNODE,
           flags: EV_ADD | EV_CLEAR,
-          filterFlags: NOTE_WRITE | NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE
+          filterFlags: UInt32(NOTE_WRITE | NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE)
         )
       } catch {
         _ = close(directory)
@@ -62,21 +62,21 @@
     /// - Returns: Whether anything changed since the last call. A queue that cannot be read counts
     ///   as a change, because it could be hiding one.
     func drainChanges() -> Bool {
-      var changed = false
-      var events = [kevent](repeating: kevent(), count: 16)
-      var timeout = timespec()
-      while true {
-        let count = systemKevent(
-          self.queue.rawValue,
-          nil,
-          0,
-          &events,
-          Int32(events.count),
-          &timeout
-        )
-
-        guard count > 0 else { return changed || count < 0 }
-        changed = true
+      withUnsafeTemporaryAllocation(of: kevent.self, capacity: 16) { events in
+        var changed = false
+        var timeout = timespec()
+        while true {
+          let count = systemKevent(
+            self.queue.rawValue,
+            nil,
+            0,
+            events.baseAddress,
+            Int32(events.count),
+            &timeout
+          )
+          guard count > 0 else { return changed || count < 0 }
+          changed = true
+        }
       }
     }
   }

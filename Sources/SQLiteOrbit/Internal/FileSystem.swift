@@ -25,8 +25,8 @@ enum FileSystem {
       let length = confstr(_CS_DARWIN_USER_TEMP_DIR, nil, 0)
       if length > 0 {
         var buffer = [CChar](repeating: 0, count: length)
-        if confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count) > 0 {
-          return FilePath(String(cString: buffer))
+        if confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, length) > 0 {
+          return buffer.withUnsafeBufferPointer { FilePath(String(cString: $0.baseAddress!)) }
         }
       }
     #endif

@@ -16,13 +16,13 @@
         identifier: UInt,
         filter: Int32,
         flags: Int32,
-        filterFlags: Int32 = 0
+        filterFlags: UInt32 = 0
       ) throws {
         var change = kevent(
           ident: identifier,
           filter: Int16(filter),
           flags: UInt16(flags),
-          fflags: UInt32(filterFlags),
+          fflags: filterFlags,
           data: 0,
           udata: nil
         )

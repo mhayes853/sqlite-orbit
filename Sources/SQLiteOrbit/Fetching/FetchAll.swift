@@ -193,7 +193,12 @@
       scheduler: some OrbitValueObservationScheduler = .immediate
     )
     where Element: Table, Element.QueryOutput == Element {
-      self.init(wrappedValue: wrappedValue, Element.all, database: database, scheduler: scheduler)
+      self.init(
+        wrappedValue: wrappedValue,
+        request: OrbitFetchAllStatementRequest(Element.all.allRowsRequest()),
+        database: database,
+        scheduler: scheduler
+      )
     }
 
     /// Creates a property observing every row a select statement produces.

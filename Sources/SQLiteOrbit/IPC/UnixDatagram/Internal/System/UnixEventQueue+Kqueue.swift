@@ -53,7 +53,7 @@
         identifier: Self.wakeIdentifier,
         filter: EVFILT_USER,
         flags: 0,
-        filterFlags: NOTE_TRIGGER
+        filterFlags: UInt32(NOTE_TRIGGER)
       )
     }
 
