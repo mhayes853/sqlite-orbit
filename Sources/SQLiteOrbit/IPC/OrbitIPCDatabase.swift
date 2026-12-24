@@ -286,7 +286,7 @@ public final class OrbitIPCDatabase:
     do {
       outcome = .success(
         try await writer.writeWithoutTransaction { connection in
-          try connection.recordingDatabaseRegion(into: recorder, body)
+          try connection.withObservation(recorder) { try body(connection) }
         }
       )
     } catch {
@@ -321,7 +321,7 @@ public final class OrbitIPCDatabase:
       if recorder.hasCommitted { announceWithoutWaiting(recorder.committedRegion) }
     }
     return try writer.writeWithoutTransactionBlocking { connection in
-      try connection.recordingDatabaseRegion(into: recorder, body)
+      try connection.withObservation(recorder) { try body(connection) }
     }
   }
 
@@ -475,16 +475,5 @@ extension SQLiteWriteTransaction {
       try body(self)
     }
     return (result, recorder.changedRegion)
-  }
-}
-
-extension SQLiteWriteConnection {
-  fileprivate borrowing func recordingDatabaseRegion<Result: Sendable>(
-    into recorder: OrbitDatabaseRegionRecorder,
-    _ body: (borrowing SQLiteWriteConnection) throws -> Result
-  ) rethrows -> Result {
-    try withObservation(recorder) {
-      try body(self)
-    }
   }
 }
