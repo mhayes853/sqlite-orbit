@@ -72,6 +72,10 @@ struct IdentifiedRegistry<Value: Sendable>: Sendable {
     self.values.removeValue(forKey: identifier)
   }
 
+  mutating func updateAll(_ update: (inout Value) -> Void) {
+    for index in values.indices { update(&values.values[index]) }
+  }
+
   mutating func removeAll() -> [Value] {
     defer { self.values.removeAll() }
     return self.all

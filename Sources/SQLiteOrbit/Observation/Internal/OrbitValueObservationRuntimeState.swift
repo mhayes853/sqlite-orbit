@@ -222,8 +222,7 @@ struct DeliveryQueue<Element: Sendable>: Sendable {
 /// moment, and one that widens it counts only once the database has applied it.
 struct OrbitValueObservationAdvertisement: Sendable {
   private(set) var region: OrbitDatabaseRegion
-  private var floors = [UInt64: OrbitDatabaseRegion]()
-  private var nextFetch: UInt64 = 0
+  private var floors = IdentifiedRegistry<OrbitDatabaseRegion>()
 
   init(region: OrbitDatabaseRegion) {
     self.region = region
@@ -231,23 +230,19 @@ struct OrbitValueObservationAdvertisement: Sendable {
 
   /// Starts tracking a fetch, which must happen before its snapshot.
   mutating func beginFetch() -> UInt64 {
-    defer { nextFetch &+= 1 }
-    floors[nextFetch] = region
-    return nextFetch
+    floors.insert(region)
   }
 
   /// Stops tracking a fetch, returning the region honored for all of its duration.
   mutating func endFetch(_ fetch: UInt64) -> OrbitDatabaseRegion {
-    floors.removeValue(forKey: fetch) ?? .empty
+    floors.removeValue(fetch) ?? .empty
   }
 
   /// Decides to register `target`, returning it, or `nil` if it is registered already.
   mutating func beginUpdate(to target: OrbitDatabaseRegion) -> OrbitDatabaseRegion? {
     guard target != region else { return nil }
     region.formIntersection(target)
-    for fetch in floors.keys {
-      floors[fetch]?.formIntersection(target)
-    }
+    floors.updateAll { $0.formIntersection(target) }
     return target
   }
 
