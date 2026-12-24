@@ -115,16 +115,7 @@
     public func concurrentWrite<Result: Sendable>(
       _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
     ) async throws -> Result {
-      return try await pool.withConcurrentWriteConnection { connection in
-        let recorder = OrbitDatabaseRegionRecorder()
-        let result = try connection.transaction(mode: .concurrent, observer: recorder, body)
-        // Publish while this writer loan remains active, before captured cohorts can finish.
-        transactionObservers.databaseDidChange(in: recorder.committedRegion)
-        transactionObservers.databaseDidCommit(
-          .init(origin: .local, region: recorder.committedRegion)
-        )
-        return result
-      }
+      try await pool.withConcurrentWriteConnection { try runConcurrentWrite(on: $0, body) }
     }
 
     /// Runs `body` with one writer connection outside a transaction.
@@ -176,16 +167,21 @@
     public func concurrentWriteBlocking<Result: Sendable>(
       _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
     ) throws -> Result {
-      return try pool.withConcurrentWriteConnectionBlocking { connection in
-        let recorder = OrbitDatabaseRegionRecorder()
-        let result = try connection.transaction(mode: .concurrent, observer: recorder, body)
-        // Publish while this writer loan remains active, before captured cohorts can finish.
-        transactionObservers.databaseDidChange(in: recorder.committedRegion)
-        transactionObservers.databaseDidCommit(
-          .init(origin: .local, region: recorder.committedRegion)
-        )
-        return result
-      }
+      try pool.withConcurrentWriteConnectionBlocking { try runConcurrentWrite(on: $0, body) }
+    }
+
+    private func runConcurrentWrite<Result: Sendable>(
+      on connection: borrowing SQLiteWriteConnection,
+      _ body: (borrowing SQLiteWriteTransaction) throws -> Result
+    ) throws -> Result {
+      let recorder = OrbitDatabaseRegionRecorder()
+      let result = try connection.transaction(mode: .concurrent, observer: recorder, body)
+      // Publish while this writer loan remains active, before captured cohorts can finish.
+      transactionObservers.databaseDidChange(in: recorder.committedRegion)
+      transactionObservers.databaseDidCommit(
+        .init(origin: .local, region: recorder.committedRegion)
+      )
+      return result
     }
 
     /// Runs `body` as a barrier with one writer connection outside a transaction, blocking the
