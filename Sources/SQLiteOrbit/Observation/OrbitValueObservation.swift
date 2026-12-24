@@ -1213,9 +1213,6 @@ private final class OrbitValueObservationRuntime<Value: Sendable>:
     self.refetchController = definition.refetchController
     self.pipeline = definition.makePipeline()
     self.state = Lock(State(observedRegion: definition.regionSource.region))
-    externalTracking.onDependencyChange { [weak self] in
-      self?.requestRefetch(source: .observable, reason: .observableChange)
-    }
   }
 
   private func fetch(
@@ -1234,6 +1231,8 @@ private final class OrbitValueObservationRuntime<Value: Sendable>:
         self.constantRegion.withLock { $0 = $0 ?? recorder.readRegion }
       }
       return (payload, recorder.readRegion)
+    } onChange: { [weak self] in
+      self?.requestRefetch(source: .observable, reason: .observableChange)
     }
   }
 
