@@ -158,7 +158,7 @@ struct OrbitAnyHashableSendable: Hashable, Sendable {
 /// The observation does not start until something reads the storage. A property that is never read
 /// never queries, which is what makes it safe for SwiftUI to build and discard properties as
 /// freely as it does.
-final class OrbitFetchStorage<Value: Sendable>: Sendable {
+final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
   private struct State {
     var value: Value
     var isLoading = false

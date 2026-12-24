@@ -10,7 +10,7 @@
   /// Fetching remains in `OrbitFetchStorage`, so mutable rows have exactly the same lazy observation,
   /// request identity, database resolution, and SwiftUI reconciliation as the read-only properties.
   /// This layer adds only state belonging to writes.
-  final class OrbitRowStorage<Value: Sendable>: Sendable {
+  final class OrbitRowStorage<Value: Sendable>: OrbitFetchStateStorage {
     private struct WriteState {
       var savesInFlight = 0
       var saveError: (any Error)?
@@ -109,26 +109,14 @@
 
   #if canImport(SwiftUI)
     extension OrbitRowStorage {
-      /// Reconciles the storage a SwiftUI view kept with the row property it was rebuilt with.
-      ///
-      /// This is the whole of `Row` and `SingleRow`'s `DynamicProperty.update()`, because the two
-      /// differ only in the row they read and write, never in how SwiftUI keeps them alive.
-      ///
-      /// - Parameters:
-      ///   - declared: The storage of the property SwiftUI built for this render.
-      ///   - database: The database the environment offers this render, if it offers one.
-      ///   - fetchGeneration: A counter stored in the view, bumped once per change to the row.
-      ///   - writeGeneration: A counter stored in the view, bumped once per change to the saving
-      ///     state.
       func update(
         declared: OrbitRowStorage<Value>,
         database: (any OrbitObservableDatabaseWriter)?,
-        fetchGeneration: SwiftUI.State<Int>,
-        writeGeneration: SwiftUI.State<Int>
+        generation: SwiftUI.State<Int>
       ) {
-        fetch.update(declared: declared.fetch, database: database, generation: fetchGeneration)
+        fetch.update(declared: declared.fetch, database: database, generation: generation)
         guard #unavailable(iOS 17, macOS 14, tvOS 17, watchOS 10) else { return }
-        writeObservers.redraw(bumping: writeGeneration)
+        writeObservers.redraw(bumping: generation)
       }
     }
   #endif

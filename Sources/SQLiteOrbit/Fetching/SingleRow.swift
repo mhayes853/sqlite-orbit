@@ -27,7 +27,7 @@
     Value: SingleRowTable & Sendable,
     Value.PrimaryKey.QueryOutput: Equatable & Sendable
   {
-    @OrbitRowState private var storage: OrbitRowStorage<Value>
+    @OrbitFetchState private var storage: OrbitRowStorage<Value>
 
     /// Creates a property observing this table's singleton row.
     ///
@@ -50,7 +50,7 @@
           scheduler: scheduler
         )
       )
-      _storage = OrbitRowState(wrappedValue: storage)
+      _storage = OrbitFetchState(wrappedValue: storage)
     }
 
     /// The persisted singleton, or its default when no row has been persisted.

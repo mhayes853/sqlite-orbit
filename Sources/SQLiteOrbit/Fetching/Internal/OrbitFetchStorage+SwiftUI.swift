@@ -2,15 +2,6 @@
   import SwiftUI
 
   extension OrbitFetchStorage {
-    /// Reconciles the storage a SwiftUI view kept with the property it was rebuilt with.
-    ///
-    /// Every fetch property's `DynamicProperty.update()` is this, because a property wrapper only
-    /// differs from its neighbours in what it projects, never in how SwiftUI keeps it alive.
-    ///
-    /// - Parameters:
-    ///   - declared: The storage of the property SwiftUI built for this render.
-    ///   - database: The database the environment offers this render, if it offers one.
-    ///   - generation: A counter stored in the view, bumped once per change.
     func update(
       declared: OrbitFetchStorage<Value>,
       database: (any OrbitObservableDatabaseWriter)?,

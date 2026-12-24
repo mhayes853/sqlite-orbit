@@ -30,7 +30,7 @@
   {
     private let primaryKey: Value.PrimaryKey.QueryOutput
 
-    @OrbitRowState private var storage: OrbitRowStorage<Value?>
+    @OrbitFetchState private var storage: OrbitRowStorage<Value?>
 
     /// Creates a property observing the row with `primaryKey`.
     ///
@@ -57,7 +57,7 @@
           scheduler: scheduler
         )
       )
-      _storage = OrbitRowState(wrappedValue: storage)
+      _storage = OrbitFetchState(wrappedValue: storage)
     }
 
     /// The observed row, or `nil` when it does not exist.
