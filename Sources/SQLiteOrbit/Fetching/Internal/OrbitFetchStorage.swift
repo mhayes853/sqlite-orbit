@@ -40,65 +40,51 @@ struct OrbitFetchSource<Value: Sendable>: Sendable {
   let database: OrbitFetchDatabase
   let observation: OrbitValueObservation<Value>
 
-  init(
-    request: some OrbitFetchKeyRequest<Value>,
-    database: OrbitFetchDatabase
-  ) {
-    self.id = OrbitFetchSourceID(request: request, database: database.observable)
+  init(input: OrbitFetchInput<Value>, database: OrbitFetchDatabase) {
+    self.id = OrbitFetchSourceID(input: input.id, database: database.observable)
     self.database = database
-    self.observation = request.observation()
+    self.observation = input.makeObservation()
   }
 
-  init(
-    observation: OrbitValueObservation<Value>,
-    identity: OrbitFetchObservationIdentity,
-    database: OrbitFetchDatabase
-  ) {
-    self.id = OrbitFetchSourceID(observation: identity, database: database.observable)
-    self.database = database
-    self.observation = observation
+  init(request: some OrbitFetchKeyRequest<Value>, database: OrbitFetchDatabase) {
+    self.init(input: .request(request), database: database)
   }
+}
+
+/// What a fetch property reads: a request, or an observation it was handed.
+///
+/// Holding how the observation is made as a closure is what lets the storage forget its concrete
+/// request while retaining everything needed to observe whichever database it ends up reading from.
+struct OrbitFetchInput<Value: Sendable>: Sendable {
+  let id: OrbitFetchInputID
+  let makeObservation: @Sendable () -> OrbitValueObservation<Value>
+
+  static func request(_ request: some OrbitFetchKeyRequest<Value>) -> Self {
+    Self(id: .request(OrbitFetchRequestID(request)), makeObservation: { request.observation() })
+  }
+
+  static func observation(
+    _ observation: OrbitValueObservation<Value>,
+    identity: OrbitFetchObservationIdentity
+  ) -> Self {
+    Self(id: .observation(identity), makeObservation: { observation })
+  }
+}
+
+enum OrbitFetchInputID: Hashable, Sendable {
+  case request(OrbitFetchRequestID)
+  case observation(OrbitFetchObservationIdentity)
 }
 
 /// What a storage needs to build its source again against a different database.
 ///
 /// A property that was not handed a database at its declaration resolves one later — from the
 /// SwiftUI environment, or from ``OrbitDefaultDatabase/current`` once the process has set one —
-/// and needs its request or observation back to do it. Holding source construction as a closure is
-/// what lets the storage forget its concrete input while retaining everything needed to observe
-/// whichever database it ends up reading from.
+/// and needs its request or observation back to do it.
 struct OrbitFetchSourceBinding<Value: Sendable>: Sendable {
+  let input: OrbitFetchInput<Value>
   /// Whether the property named its database itself, in which case nothing may replace it.
   let isDatabaseExplicit: Bool
-  let makeSource: @Sendable (OrbitFetchDatabase) -> OrbitFetchSource<Value>
-  let makeID: @Sendable ((any OrbitObservableDatabase)?) -> OrbitFetchSourceID
-
-  init(
-    request: some OrbitFetchKeyRequest<Value>,
-    isDatabaseExplicit: Bool
-  ) {
-    self.isDatabaseExplicit = isDatabaseExplicit
-    self.makeSource = { database in
-      OrbitFetchSource(request: request, database: database)
-    }
-    self.makeID = { database in
-      OrbitFetchSourceID(request: request, database: database)
-    }
-  }
-
-  init(
-    observation: OrbitValueObservation<Value>,
-    identity: OrbitFetchObservationIdentity,
-    isDatabaseExplicit: Bool
-  ) {
-    self.isDatabaseExplicit = isDatabaseExplicit
-    self.makeSource = { database in
-      OrbitFetchSource(observation: observation, identity: identity, database: database)
-    }
-    self.makeID = { database in
-      OrbitFetchSourceID(observation: identity, database: database)
-    }
-  }
 }
 
 /// The identity of an observation declaration, either the observation's definition or an explicit
@@ -123,33 +109,21 @@ enum OrbitFetchObservationIdentity: Hashable, Sendable {
 /// describes the same read delivered differently, which the storage handles by swapping the
 /// scheduler in rather than by observing again.
 struct OrbitFetchSourceID: Hashable, Sendable {
-  private enum Input: Hashable, Sendable {
-    case request(OrbitFetchRequestID)
-    case observation(OrbitFetchObservationIdentity)
-  }
-
   private let database: ObjectIdentifier?
-  private let input: Input
+  private let input: OrbitFetchInputID
 
   var requestID: OrbitFetchRequestID? {
     guard case .request(let id) = input else { return nil }
     return id
   }
 
-  init(
-    request: some OrbitFetchKeyRequest,
-    database: (any OrbitObservableDatabase)?
-  ) {
+  init(input: OrbitFetchInputID, database: (any OrbitObservableDatabase)?) {
     self.database = database.map { ObjectIdentifier($0) }
-    self.input = .request(OrbitFetchRequestID(request))
+    self.input = input
   }
 
-  init(
-    observation: OrbitFetchObservationIdentity,
-    database: (any OrbitObservableDatabase)?
-  ) {
-    self.database = database.map { ObjectIdentifier($0) }
-    self.input = .observation(observation)
+  init(request: some OrbitFetchKeyRequest, database: (any OrbitObservableDatabase)?) {
+    self.init(input: .request(OrbitFetchRequestID(request)), database: database)
   }
 }
 
@@ -619,10 +593,9 @@ extension OrbitFetchStorage {
     database: (any OrbitObservableDatabase)?,
     scheduler: any OrbitValueObservationScheduler = OrbitImmediateValueObservationScheduler()
   ) -> OrbitFetchStorage<Value> {
-    let binding = OrbitFetchSourceBinding(request: request, isDatabaseExplicit: database != nil)
-    return make(
+    make(
       value: value,
-      binding: binding,
+      input: .request(request),
       database: database.map { .reader($0) },
       scheduler: scheduler
     )
@@ -638,10 +611,9 @@ extension OrbitFetchStorage {
     writableDatabase database: (any OrbitObservableDatabaseWriter)?,
     scheduler: any OrbitValueObservationScheduler = OrbitImmediateValueObservationScheduler()
   ) -> OrbitFetchStorage<Value> {
-    let binding = OrbitFetchSourceBinding(request: request, isDatabaseExplicit: database != nil)
-    return make(
+    make(
       value: value,
-      binding: binding,
+      input: .request(request),
       database: database.map { .writer($0) },
       scheduler: scheduler
     )
@@ -655,14 +627,9 @@ extension OrbitFetchStorage {
     database: (any OrbitObservableDatabase)?,
     scheduler: any OrbitValueObservationScheduler = OrbitImmediateValueObservationScheduler()
   ) -> OrbitFetchStorage<Value> {
-    let binding = OrbitFetchSourceBinding(
-      observation: observation,
-      identity: identity,
-      isDatabaseExplicit: database != nil
-    )
-    return make(
+    make(
       value: value,
-      binding: binding,
+      input: .observation(observation, identity: identity),
       database: database.map { .reader($0) },
       scheduler: scheduler
     )
@@ -670,19 +637,19 @@ extension OrbitFetchStorage {
 
   private static func make(
     value: Value,
-    binding: OrbitFetchSourceBinding<Value>,
+    input: OrbitFetchInput<Value>,
     database: OrbitFetchDatabase?,
     scheduler: any OrbitValueObservationScheduler
   ) -> OrbitFetchStorage<Value> {
     let defaultDatabase = OrbitDefaultDatabaseSource()
     let source = (database ?? defaultDatabase.currentIfConfigured.map { .writer($0) })
-      .map(binding.makeSource)
+      .map { OrbitFetchSource(input: input, database: $0) }
     return OrbitFetchStorage(
       value: value,
       source: source,
-      binding: binding,
+      binding: OrbitFetchSourceBinding(input: input, isDatabaseExplicit: database != nil),
       defaultDatabase: defaultDatabase,
-      sourceID: source?.id ?? binding.makeID(nil),
+      sourceID: source?.id ?? OrbitFetchSourceID(input: input.id, database: nil),
       scheduler: scheduler
     )
   }
@@ -700,9 +667,7 @@ extension OrbitFetchStorage {
     database: (any OrbitObservableDatabase)?,
     scheduler: any OrbitValueObservationScheduler = OrbitImmediateValueObservationScheduler()
   ) async throws -> OrbitFetchLoad {
-    let (database, isDatabaseExplicit) = databaseForReplacement(database)
-    let binding = OrbitFetchSourceBinding(request: request, isDatabaseExplicit: isDatabaseExplicit)
-    return try await load(binding: binding, database: database, scheduler: scheduler)
+    try await load(input: .request(request), database: database, scheduler: scheduler)
   }
 
   /// Subscribes to `observation` from now on, resolving the database it observes.
@@ -712,34 +677,34 @@ extension OrbitFetchStorage {
     database: (any OrbitObservableDatabase)?,
     scheduler: any OrbitValueObservationScheduler = OrbitImmediateValueObservationScheduler()
   ) async throws -> OrbitFetchLoad {
-    let (database, isDatabaseExplicit) = databaseForReplacement(database)
-    let binding = OrbitFetchSourceBinding(
-      observation: observation,
-      identity: identity,
-      isDatabaseExplicit: isDatabaseExplicit
+    try await load(
+      input: .observation(observation, identity: identity),
+      database: database,
+      scheduler: scheduler
     )
-    return try await load(binding: binding, database: database, scheduler: scheduler)
-  }
-
-  /// Keeps the current database and its resolution policy together when replacing a query.
-  private func databaseForReplacement(
-    _ database: (any OrbitObservableDatabase)?
-  ) -> (OrbitFetchDatabase, isExplicit: Bool) {
-    if let database { return (.reader(database), true) }
-    let current = state.withLock { ($0.source?.database, $0.binding?.isDatabaseExplicit == true) }
-    return (current.0 ?? .writer(defaultDatabase.current), current.1)
   }
 
   private func load(
-    binding: OrbitFetchSourceBinding<Value>,
-    database: OrbitFetchDatabase,
+    input: OrbitFetchInput<Value>,
+    database: (any OrbitObservableDatabase)?,
     scheduler: any OrbitValueObservationScheduler
   ) async throws -> OrbitFetchLoad {
+    // Replacing a query keeps the current database and its resolution policy together.
+    let current = state.withLock { ($0.source?.database, $0.binding?.isDatabaseExplicit == true) }
+    let resolved =
+      database.map { .reader($0) } ?? current.0
+      ?? OrbitFetchDatabase.writer(defaultDatabase.current)
     state.withLock { state in
       state.schedulerFollowsDeclaration = false
       self.scheduler.replace(with: scheduler)
     }
-    return try await load(binding.makeSource(database), binding: binding)
+    return try await load(
+      OrbitFetchSource(input: input, database: resolved),
+      binding: OrbitFetchSourceBinding(
+        input: input,
+        isDatabaseExplicit: database != nil || current.1
+      )
+    )
   }
 
   /// Reads from `database` from now on, unless the property named a database of its own.
@@ -771,7 +736,10 @@ extension OrbitFetchStorage {
     guard let attachment else { return }
     // Building a request-backed source may render its statement, which is work the lock has no
     // reason to hold. The value, the declaration, and the scheduler all stay as they are.
-    let source = attachment.binding.makeSource(.writer(attachment.database))
+    let source = OrbitFetchSource(
+      input: attachment.binding.input,
+      database: .writer(attachment.database)
+    )
     replaceObservation { state in
       state.source = source
       state.binding = attachment.binding
