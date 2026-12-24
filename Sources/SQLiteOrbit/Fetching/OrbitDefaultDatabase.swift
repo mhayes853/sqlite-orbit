@@ -73,7 +73,7 @@ public enum OrbitDefaultDatabase {
   ///
   /// - Parameter database: The database to use, or `nil` to leave the process without a default.
   public static func set(_ database: (any OrbitObservableDatabaseWriter)?) {
-    storage.database = database
+    configured.withLock { $0 = database }
   }
 
   /// Runs `operation` with `database` as the default.
@@ -111,12 +111,12 @@ public enum OrbitDefaultDatabase {
 
   @TaskLocal private static var scoped: (any OrbitObservableDatabaseWriter)?
 
-  private static let storage = Storage()
+  private static let configured = Lock<(any OrbitObservableDatabaseWriter)?>(nil)
 
   fileprivate static func resolve(
     dependency: (any OrbitObservableDatabaseWriter)?
   ) -> (any OrbitObservableDatabaseWriter)? {
-    scoped ?? dependency ?? storage.database
+    scoped ?? dependency ?? configured.withLock { $0 }
   }
 
   fileprivate static func require(
@@ -150,15 +150,6 @@ public enum OrbitDefaultDatabase {
       ContentView()
         .orbitDatabase(try! previewDatabase())
     """
-
-  private final class Storage: Sendable {
-    private let value = Lock<(any OrbitObservableDatabaseWriter)?>(nil)
-
-    var database: (any OrbitObservableDatabaseWriter)? {
-      get { value.withLock { $0 } }
-      set { value.withLock { $0 = newValue } }
-    }
-  }
 }
 
 /// A default-database lookup that retains the dependency values present when it is created.
