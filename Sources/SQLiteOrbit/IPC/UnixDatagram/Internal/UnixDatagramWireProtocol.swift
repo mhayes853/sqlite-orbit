@@ -32,7 +32,7 @@ enum UnixDatagramWireError: Error, Equatable {
 ///
 /// A marker, which advertises the region an endpoint subscribes to, is a string table followed by
 /// one region.
-enum UnixDatagramWireProtocol {
+enum UnixDatagramWireProtocol: OrbitRegionBinaryFormat {
   /// Encodes `message` as a batch of one.
   ///
   /// - Parameters:
@@ -150,30 +150,6 @@ enum UnixDatagramWireProtocol {
     }
   }
 
-  /// Reads a string table, validating each string's UTF-8 once.
-  private static func readStringTable(
-    from bytes: Span<UInt8>,
-    at offset: inout Int
-  ) throws -> [String] {
-    var strings: [String] = []
-    for _ in 0..<(try readCount(from: bytes, at: &offset)) {
-      let length = try readCount(from: bytes, at: &offset)
-      guard length <= bytes.count - offset else { throw UnixDatagramWireError.truncated }
-      let string = bytes.extracting(offset..<(offset + length))
-        .withUnsafeBufferPointer { buffer -> String? in
-          // `String(decoding:as:)` repairs malformed sequences rather than rejecting them, so the
-          // round trip is what rejects them. `String(validating:as:)` says this in one call, but
-          // only on platforms newer than the ones this package supports.
-          let decoded = String(decoding: buffer, as: UTF8.self)
-          return decoded.utf8.elementsEqual(buffer) ? decoded : nil
-        }
-      guard let string else { throw UnixDatagramWireError.invalidUTF8 }
-      strings.append(string)
-      offset += length
-    }
-    return strings
-  }
-
   // MARK: - Regions
 
   /// The length of `region`'s encoding, which does not depend on the strings it refers to.
@@ -222,34 +198,9 @@ enum UnixDatagramWireProtocol {
     at offset: inout Int,
     strings: [String]
   ) throws -> OrbitDatabaseRegion {
-    let includesUnspecifiedTables = try readFlag(from: bytes, at: &offset)
-    var tables: [OrbitDatabaseRegion.TableIdentifier: OrbitDatabaseRegion.TableRegion] = [:]
-    for _ in 0..<(try readCount(from: bytes, at: &offset)) {
-      let schema = try readString(from: bytes, at: &offset, in: strings)
-      let name = try readString(from: bytes, at: &offset, in: strings)
-      let table = OrbitDatabaseRegion.TableIdentifier(
-        schema: SQLiteSchemaName(schema),
-        name: name
-      )
-      guard tables[table] == nil else {
-        throw UnixDatagramWireError.duplicateRegionEntry
-      }
-      let includesUnspecifiedColumns = try readFlag(from: bytes, at: &offset)
-      var columns: Set<String> = []
-      for _ in 0..<(try readCount(from: bytes, at: &offset)) {
-        let column = try readString(from: bytes, at: &offset, in: strings).asciiLowercased
-        guard columns.insert(column).inserted else {
-          throw UnixDatagramWireError.duplicateRegionEntry
-        }
-      }
-      tables[table] = OrbitDatabaseRegion.TableRegion(
-        includesUnspecifiedColumns: includesUnspecifiedColumns,
-        exceptions: columns
-      )
-    }
-    return OrbitDatabaseRegion(
-      includesUnspecifiedTables: includesUnspecifiedTables,
-      tableRegions: tables
+    OrbitDatabaseRegion(
+      includesUnspecifiedTables: try readFlag(from: bytes, at: &offset),
+      tableRegions: try readTables(from: bytes, at: &offset, in: strings)
     )
   }
 
@@ -269,34 +220,20 @@ enum UnixDatagramWireProtocol {
     bytes.append(UInt8(truncatingIfNeeded: count))
   }
 
-  private static func readByte(from bytes: Span<UInt8>, at offset: inout Int) throws -> UInt8 {
-    guard offset < bytes.count else { throw UnixDatagramWireError.truncated }
-    defer { offset += 1 }
-    return bytes[offset]
-  }
-
-  private static func readFlag(from bytes: Span<UInt8>, at offset: inout Int) throws -> Bool {
-    switch try readByte(from: bytes, at: &offset) {
-    case 0: false
-    case 1: true
-    default: throw UnixDatagramWireError.invalidFlags
-    }
-  }
-
-  private static func readCount(from bytes: Span<UInt8>, at offset: inout Int) throws -> Int {
+  static func readCount(from bytes: Span<UInt8>, at offset: inout Int) throws -> Int {
     guard offset <= bytes.count - 2 else { throw UnixDatagramWireError.truncated }
     defer { offset += 2 }
     return Int(UInt16(bytes[offset]) << 8 | UInt16(bytes[offset + 1]))
   }
 
-  private static func readString(
-    from bytes: Span<UInt8>,
-    at offset: inout Int,
-    in strings: [String]
-  ) throws -> String {
-    let index = try readCount(from: bytes, at: &offset)
-    guard index < strings.count else { throw UnixDatagramWireError.stringIndexOutOfRange }
-    return strings[index]
+  static func error(_ failure: OrbitRegionReadFailure) -> UnixDatagramWireError {
+    switch failure {
+    case .truncated: .truncated
+    case .reservedFlags: .invalidFlags
+    case .invalidUTF8: .invalidUTF8
+    case .stringIndexOutOfRange: .stringIndexOutOfRange
+    case .duplicateTable, .duplicateColumn: .duplicateRegionEntry
+    }
   }
 }
 
