@@ -31,9 +31,7 @@
     }
 
     public init(orbitDatabaseValue value: OrbitDatabaseValue) throws {
-      guard case .integer(let seconds) = value else {
-        throw OrbitDatabaseValueConversionError(value: value, type: Self.self)
-      }
+      let seconds = try value.requiring(value.integerValue, for: Self.self)
       self.init(Date(timeIntervalSince1970: Double(seconds)))
     }
   }

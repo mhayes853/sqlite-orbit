@@ -32,9 +32,7 @@
     }
 
     public init(orbitDatabaseValue value: OrbitDatabaseValue) throws {
-      guard case .blob(let bytes) = value else {
-        throw OrbitDatabaseValueConversionError(value: value, type: Self.self)
-      }
+      let bytes = try value.requiring(value.blobValue, for: Self.self)
       guard bytes.count == MemoryLayout<UUIDBytes>.size else {
         throw OrbitDatabaseValueConversionError(
           value: value,
@@ -43,14 +41,9 @@
         )
       }
       let uuid = bytes.withUnsafeBytes { UUIDV7(uuid: $0.loadUnaligned(as: UUIDBytes.self)) }
-      guard let uuid else {
-        throw OrbitDatabaseValueConversionError(
-          value: value,
-          type: Self.self,
-          reason: "the bytes are not a version 7 UUID"
-        )
-      }
-      self.init(uuid)
+      self.init(
+        try value.requiring(uuid, for: Self.self, "the bytes are not a version 7 UUID")
+      )
     }
   }
 #endif

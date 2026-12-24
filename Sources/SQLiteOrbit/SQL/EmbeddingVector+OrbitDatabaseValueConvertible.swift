@@ -16,9 +16,7 @@
     /// Reads a blob with this vector's scalar format and number of elements.
     /// - Throws: ``OrbitDatabaseValueConversionError`` for another storage class, format, or dimension.
     public init(orbitDatabaseValue value: OrbitDatabaseValue) throws {
-      guard case .blob(let bytes) = value else {
-        throw OrbitDatabaseValueConversionError(value: value, type: Self.self)
-      }
+      let bytes = try value.requiring(value.blobValue, for: Self.self)
       do {
         try self.init(vectorBytes: bytes)
       } catch {

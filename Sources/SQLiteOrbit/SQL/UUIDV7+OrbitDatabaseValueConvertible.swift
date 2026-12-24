@@ -25,16 +25,12 @@
     /// - Throws: ``OrbitDatabaseValueConversionError`` for any other storage class, or for text
     ///   that does not spell a version 7 UUID.
     public init(orbitDatabaseValue value: OrbitDatabaseValue) throws {
-      guard case .text(let text) = value else {
-        throw OrbitDatabaseValueConversionError(value: value, type: UUIDV7.self)
-      }
-      guard let uuid = UUIDV7(uuidString: text) else {
-        throw OrbitDatabaseValueConversionError(
-          value: value,
-          type: UUIDV7.self,
-          reason: "the text is not a version 7 UUID"
-        )
-      }
+      let text = try value.requiring(value.textValue, for: UUIDV7.self)
+      let uuid = try value.requiring(
+        UUIDV7(uuidString: text),
+        for: UUIDV7.self,
+        "the text is not a version 7 UUID"
+      )
       self = uuid
     }
   }

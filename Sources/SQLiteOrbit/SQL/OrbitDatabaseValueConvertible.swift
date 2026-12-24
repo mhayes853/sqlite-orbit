@@ -187,6 +187,19 @@ extension OrbitDatabaseValue {
     case .blob: "BLOB"
     }
   }
+
+  // Unwraps what reading this value as `type` produced, or throws the error for a value that
+  // cannot produce one.
+  func requiring<Converted>(
+    _ converted: Converted?,
+    for type: Any.Type,
+    _ reason: String? = nil
+  ) throws -> Converted {
+    guard let converted else {
+      throw OrbitDatabaseValueConversionError(value: self, type: type, reason: reason)
+    }
+    return converted
+  }
 }
 
 // Reading is as strict about storage classes as decoding a Structured Queries value, so a column
@@ -452,17 +465,12 @@ where Wrapped: ConvertibleFromOrbitDatabaseValue {}
     /// - Throws: ``OrbitDatabaseValueConversionError`` for any other storage class, or for text
     ///   that does not spell a timestamp.
     public init(orbitDatabaseValue value: OrbitDatabaseValue) throws {
-      guard case .text(let text) = value else {
-        throw OrbitDatabaseValueConversionError(value: value, type: Date.self)
-      }
-      guard let date = try? Date(orbitISO8601String: text) else {
-        throw OrbitDatabaseValueConversionError(
-          value: value,
-          type: Date.self,
-          reason: "the text is not an ISO 8601 timestamp"
-        )
-      }
-      self = date
+      let text = try value.requiring(value.textValue, for: Date.self)
+      self = try value.requiring(
+        try? Date(orbitISO8601String: text),
+        for: Date.self,
+        "the text is not an ISO 8601 timestamp"
+      )
     }
   }
 
@@ -485,17 +493,8 @@ where Wrapped: ConvertibleFromOrbitDatabaseValue {}
     /// - Throws: ``OrbitDatabaseValueConversionError`` for any other storage class, or for text
     ///   that does not spell a UUID.
     public init(orbitDatabaseValue value: OrbitDatabaseValue) throws {
-      guard case .text(let text) = value else {
-        throw OrbitDatabaseValueConversionError(value: value, type: UUID.self)
-      }
-      guard let uuid = UUID(uuidString: text) else {
-        throw OrbitDatabaseValueConversionError(
-          value: value,
-          type: UUID.self,
-          reason: "the text is not a UUID"
-        )
-      }
-      self = uuid
+      let text = try value.requiring(value.textValue, for: UUID.self)
+      self = try value.requiring(UUID(uuidString: text), for: UUID.self, "the text is not a UUID")
     }
   }
 
@@ -505,10 +504,7 @@ where Wrapped: ConvertibleFromOrbitDatabaseValue {}
     }
 
     public init(orbitDatabaseValue value: OrbitDatabaseValue) throws {
-      guard case .blob(let bytes) = value else {
-        throw OrbitDatabaseValueConversionError(value: value, type: Data.self)
-      }
-      self = Data(bytes)
+      self = Data(try value.requiring(value.blobValue, for: Data.self))
     }
   }
 #endif

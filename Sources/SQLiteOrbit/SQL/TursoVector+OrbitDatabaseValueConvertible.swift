@@ -11,9 +11,7 @@
   extension ConvertibleFromOrbitDatabaseValue where Self: VectorBytesRepresentable {
     /// Reads a vector blob, validating its encoding and any fixed dimensions.
     public init(orbitDatabaseValue value: OrbitDatabaseValue) throws {
-      guard case .blob(let bytes) = value else {
-        throw OrbitDatabaseValueConversionError(value: value, type: Self.self)
-      }
+      let bytes = try value.requiring(value.blobValue, for: Self.self)
       do {
         try self.init(vectorBytes: bytes)
       } catch {
