@@ -35,22 +35,22 @@ extension SQLiteReadTransaction {
   fileprivate borrowing func databaseRegion(readBy query: SQL) throws
     -> OrbitDatabaseRegion
   {
-    let (statement, authorizations) = try authorizer.recordingAuthorizations {
-      try library.pointee.prepareStatement(query.text, on: connection)
+    let (statement, authorizations) = try context.authorizer.recordingAuthorizations {
+      try context.library.pointee.prepareStatement(query.text, on: context.connection)
     }
     guard let statement else { return .empty }
-    defer { _ = library.pointee.statements.execution.finalize(statement) }
+    defer { _ = context.library.pointee.statements.execution.finalize(statement) }
 
-    guard library.pointee.statements.inspection.isReadOnly(statement) != 0 else {
+    guard context.library.pointee.statements.inspection.isReadOnly(statement) != 0 else {
       throw OrbitDatabaseRegionError.writableStatement
     }
 
     return sqliteDatabaseRegion(readBy: authorizations) { table in
       sqliteResolvedSchema(
         for: table,
-        on: connection,
-        library: library,
-        authorizer: authorizer
+        on: context.connection,
+        library: context.library,
+        authorizer: context.authorizer
       )
     }
   }

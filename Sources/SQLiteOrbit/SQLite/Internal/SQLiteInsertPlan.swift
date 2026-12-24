@@ -565,22 +565,23 @@
 
   extension SQLitePreparedStatement {
     var changesCount: Int {
-      Int(library.pointee.connections.changes(connection))
+      Int(context.library.pointee.connections.changes(context.connection))
     }
 
     var lastInsertedRowID: Int64 {
-      library.pointee.connections.lastInsertedRowID(connection)
+      context.library.pointee.connections.lastInsertedRowID(context.connection)
     }
 
     // Runs the insert once with the row at `row`: the record, or the tuple of a partial insert's
     // arguments.
     mutating func runInsert(_ plan: SQLiteInsertPlan, row: UnsafeRawPointer) throws {
-      try SQLiteInsertArguments(plan: plan, library: library, statement: beginRun()).bind(row: row)
+      try SQLiteInsertArguments(plan: plan, library: context.library, statement: beginRun())
+        .bind(row: row)
       try runToCompletion()
     }
 
     mutating func runUpsert(_ plan: SQLiteInsertPlan, row: UnsafeRawPointer) throws -> Int64? {
-      try sqliteInsertedRowID(on: connection, library: library) {
+      try sqliteInsertedRowID(on: context.connection, library: context.library) {
         try runInsert(plan, row: row)
       }
     }
@@ -605,7 +606,9 @@
       _ plan: SQLiteInsertPlan,
       each step: (SQLiteInsertArguments) throws -> SQLiteInsertArguments.Element
     ) throws -> Int {
-      switch try step(SQLiteInsertArguments(plan: plan, library: library, statement: beginRun())) {
+      switch try step(
+        SQLiteInsertArguments(plan: plan, library: context.library, statement: beginRun())
+      ) {
       case .none:
         return 0
       case .last:
@@ -614,26 +617,26 @@
       case .more:
         break
       }
-      try statements.execute(.beginBulkInsert)
+      try context.statements.execute(.beginBulkInsert)
       do {
         try runToCompletion()
         var count = changesCount
         while true {
           let element = try step(
-            SQLiteInsertArguments(plan: plan, library: library, statement: beginRun())
+            SQLiteInsertArguments(plan: plan, library: context.library, statement: beginRun())
           )
           if case .none = element { break }
           try runToCompletion()
           count += changesCount
           if case .last = element { break }
         }
-        try statements.execute(.endBulkInsert)
+        try context.statements.execute(.endBulkInsert)
         return count
       } catch {
         // The original failure is what the caller needs. Either of these can only fail where the
         // transaction itself is going away, as when the database is suspended.
-        try? statements.execute(.undoBulkInsert)
-        try? statements.execute(.endBulkInsert)
+        try? context.statements.execute(.undoBulkInsert)
+        try? context.statements.execute(.endBulkInsert)
         throw error
       }
     }

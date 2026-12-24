@@ -23,13 +23,9 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
   /// The row this cursor lends.
   public typealias Row = SQLiteRow
 
-  let library: UnsafePointer<SQLiteLibrary>
-
-  let connection: OpaquePointer
+  let context: SQLiteStatementContext
 
   let sql: String
-
-  let statements: SQLiteStatementCache
 
   // What a statement lent by the cache is given back under, or `nil` for one the cache did not
   // lend.
@@ -50,11 +46,7 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
   // metadata replaced.
   var compiledStatement: SQLiteCompiledStatement?
 
-  let authorizer: SQLiteAuthorizerDispatcher
   let authorizationGeneration: UInt64
-  let connectionState: SQLiteConnectionState?
-
-  let observations: SQLiteConnectionEvents
 
   var isExhausted = false
 
@@ -68,114 +60,84 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
   // row shares it instead of asking SQLite again for each value read.
   var columnCount: Int32 = -1
 
-  @_lifetime(borrow statements)
+  @_lifetime(borrow context)
   init(
     _ query: SQL,
     cached: Bool,
     requiresReadOnly: Bool,
-    connection: OpaquePointer,
-    library: UnsafePointer<SQLiteLibrary>,
-    statements: borrowing SQLiteStatementCache,
-    authorizer: SQLiteAuthorizerDispatcher,
-    observations: SQLiteConnectionEvents,
-    connectionState: SQLiteConnectionState?
+    context: borrowing SQLiteStatementContext
   ) throws {
-    let (compiledStatement, loan, sql) = try statements.statement(
+    let (compiledStatement, loan, sql) = try context.statements.statement(
       for: query,
       cached: cached,
       requiresReadOnly: requiresReadOnly
     )
     if let compiledStatement {
       do {
-        try bind(query, to: compiledStatement.pointer, library: library)
+        try bind(query, to: compiledStatement.pointer, library: context.library)
       } catch {
         // The statement never reached a cursor, so nothing else will give it back.
-        statements.giveBack(compiledStatement, loan: loan)
+        context.statements.giveBack(compiledStatement, loan: loan)
         throw error
       }
     }
-    self.library = library
-    self.connection = connection
+    self.context = copy context
     self.sql = sql
-    self.statements = copy statements
     self.loan = loan
     self.prepared = nil
     self.preparedRun = 0
     self.compiledStatement = compiledStatement
-    self.authorizer = authorizer
-    self.authorizationGeneration = authorizer.generation
-    self.connectionState = connectionState
-    self.observations = observations
-    if compiledStatement != nil { authorizer.activeCursors += 1 }
+    self.authorizationGeneration = context.authorizer.generation
+    if compiledStatement != nil { context.authorizer.activeCursors += 1 }
   }
 
   // A cursor over a statement lent by the cache for `query`, whose parameters `bind` binds from
   // the caller's own values rather than from values carried in the query. `query` holds no values
   // of its own.
-  @_lifetime(borrow statements)
+  @_lifetime(borrow context)
   init(
     _ query: SQL,
     binding bind: (OpaquePointer, UnsafePointer<SQLiteLibrary>) throws -> Void,
-    connection: OpaquePointer,
-    library: UnsafePointer<SQLiteLibrary>,
-    statements: borrowing SQLiteStatementCache,
-    authorizer: SQLiteAuthorizerDispatcher,
-    observations: SQLiteConnectionEvents,
-    connectionState: SQLiteConnectionState?
+    context: borrowing SQLiteStatementContext
   ) throws {
-    let (compiledStatement, loan) = try statements.checkOut(query, requiresReadOnly: false)
+    let (compiledStatement, loan) = try context.statements.checkOut(query, requiresReadOnly: false)
     if let compiledStatement {
       do {
-        try bind(compiledStatement.pointer, library)
+        try bind(compiledStatement.pointer, context.library)
       } catch {
         // The statement never reached a cursor, so nothing else will give it back.
-        statements.checkIn(compiledStatement, loan: loan)
+        context.statements.checkIn(compiledStatement, loan: loan)
         throw error
       }
     }
-    self.library = library
-    self.connection = connection
+    self.context = copy context
     self.sql = loan.sql
-    self.statements = copy statements
     self.loan = loan
     self.prepared = nil
     self.preparedRun = 0
     self.compiledStatement = compiledStatement
-    self.authorizer = authorizer
-    self.authorizationGeneration = authorizer.generation
-    self.connectionState = connectionState
-    self.observations = observations
-    if compiledStatement != nil { authorizer.activeCursors += 1 }
+    self.authorizationGeneration = context.authorizer.generation
+    if compiledStatement != nil { context.authorizer.activeCursors += 1 }
   }
 
   // A run of a prepared statement, whose values are already bound. The authorization generation
   // is the one the statement was prepared under, so a run on the far side of an authorization
   // scope boundary is refused just as a cursor carried across one is.
-  @_lifetime(borrow statements)
+  @_lifetime(borrow context)
   init(
     running state: SQLitePreparedStatementState?,
     sql: String,
     authorizationGeneration: UInt64,
-    connection: OpaquePointer,
-    library: UnsafePointer<SQLiteLibrary>,
-    statements: borrowing SQLiteStatementCache,
-    authorizer: SQLiteAuthorizerDispatcher,
-    observations: SQLiteConnectionEvents,
-    connectionState: SQLiteConnectionState?
+    context: borrowing SQLiteStatementContext
   ) {
-    self.library = library
-    self.connection = connection
+    self.context = copy context
     self.sql = sql
-    self.statements = copy statements
     self.loan = nil
     self.prepared = state
     self.preparedRun = state?.run ?? 0
     self.compiledStatement = state?.statement
-    self.authorizer = authorizer
     self.authorizationGeneration = authorizationGeneration
-    self.connectionState = connectionState
-    self.observations = observations
-    if compiledStatement != nil { authorizer.activeCursors += 1 }
+    if compiledStatement != nil { context.authorizer.activeCursors += 1 }
   }
 
   // Inlined where cursors end. Called instead, it keeps the statement cache's check-in from being
@@ -184,13 +146,13 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
   @inline(__always)
   deinit {
     guard let compiledStatement else { return }
-    authorizer.activeCursors -= 1
+    context.authorizer.activeCursors -= 1
     if let loan {
-      statements.checkIn(compiledStatement, loan: loan)
+      context.statements.checkIn(compiledStatement, loan: loan)
     } else if let prepared {
-      prepared.finishRun(preparedRun, library: library)
+      prepared.finishRun(preparedRun, library: context.library)
     } else {
-      _ = library.pointee.statements.execution.finalize(compiledStatement.pointer)
+      _ = context.library.pointee.statements.execution.finalize(compiledStatement.pointer)
     }
   }
 
@@ -204,7 +166,7 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
   @_lifetime(&self)
   public mutating func next() throws -> SQLiteRow? {
     guard !isExhausted, let statement = compiledStatement?.pointer else { return nil }
-    guard authorizationGeneration == authorizer.generation else {
+    guard authorizationGeneration == context.authorizer.generation else {
       isExhausted = true
       throw SQLiteError(
         code: .misuse,
@@ -215,7 +177,7 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
     // Preparation-time authorization does not run again when a cached statement is reused.
     // Consult the live scope here, before any SQL executes or observations are published.
     if compiledStatement?.controlsTransactions == true,
-      connectionState?.isInTransaction == false
+      context.connectionState?.isInTransaction == false
     {
       isExhausted = true
       throw SQLiteError(
@@ -229,26 +191,26 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
       // SQLite may recompile a cached statement on its first step after another connection changed
       // the schema. Its callbacks cover both the retired and replacement programs, so prepare a
       // fresh copy to capture only the replacement's metadata. Falling back to their union is safe.
-      let (code, authorizations) = authorizer.recordingAuthorizations {
-        library.pointee.statements.execution.step(statement)
+      let (code, authorizations) = context.authorizer.recordingAuthorizations {
+        context.library.pointee.statements.execution.step(statement)
       }
       if !authorizations.isEmpty {
-        statements.invalidate()
+        context.statements.invalidate()
         refreshMetadata(
-          statements.refreshedMetadata(for: statement, sql: sql)
+          context.statements.refreshedMetadata(for: statement, sql: sql)
             ?? SQLiteCompiledStatement(
               pointer: statement,
               isReadOnly: sqliteIsReadOnly(
                 statement,
                 authorizations: authorizations,
-                library: library
+                library: context.library
               ),
               authorizations: authorizations,
-              cacheGeneration: statements.generation,
-              statements: statements,
-              connection: connection,
-              authorizer: authorizer,
-              library: library
+              cacheGeneration: context.statements.generation,
+              statements: context.statements,
+              connection: context.connection,
+              authorizer: context.authorizer,
+              library: context.library
             )
         )
       } else if prepared != nil {
@@ -257,7 +219,7 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
       publishAccesses()
       return try row(for: code, of: statement)
     }
-    return try row(for: library.pointee.statements.execution.step(statement), of: statement)
+    return try row(for: context.library.pointee.statements.execution.step(statement), of: statement)
   }
 
   private mutating func refreshMetadata(_ refreshed: SQLiteCompiledStatement) {
@@ -272,18 +234,18 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
   @inline(never)
   private mutating func refreshMetadataIfSchemaChanged(of statement: OpaquePointer) {
     guard
-      compiledStatement?.cacheGeneration != statements.generation,
-      let refreshed = statements.refreshedMetadata(for: statement, sql: sql)
+      compiledStatement?.cacheGeneration != context.statements.generation,
+      let refreshed = context.statements.refreshedMetadata(for: statement, sql: sql)
     else { return }
     refreshMetadata(refreshed)
   }
 
   private mutating func publishAccesses() {
     guard let compiledStatement else { return }
-    observations.didRead(in: compiledStatement.readRegion)
-    observations.didChange(in: compiledStatement.changedRegion)
+    context.observations.didRead(in: compiledStatement.readRegion)
+    context.observations.didChange(in: compiledStatement.changedRegion)
     if compiledStatement.invalidatesStatementCache {
-      statements.invalidate()
+      context.statements.invalidate()
     }
   }
 
@@ -292,8 +254,8 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
     switch code {
     case SQLiteResultCode.row.rawValue:
       if columnReader == nil {
-        columnReader = SQLiteRowColumnReader(columns: library.pointee.columns)
-        columnCount = library.pointee.columns.count(statement)
+        columnReader = SQLiteRowColumnReader(columns: context.library.pointee.columns)
+        columnCount = context.library.pointee.columns.count(statement)
       }
       return SQLiteRow(cursor: self, statement: statement)
     case SQLiteResultCode.done.rawValue:
@@ -301,7 +263,12 @@ public struct SQLiteRowCursor: OrbitDatabaseRowCursor, ~Copyable, ~Escapable {
       return nil
     default:
       isExhausted = true
-      throw SQLiteError.reported(by: library.pointee, on: connection, code: code, sql: sql)
+      throw SQLiteError.reported(
+        by: context.library.pointee,
+        on: context.connection,
+        code: code,
+        sql: sql
+      )
     }
   }
 }
@@ -346,7 +313,7 @@ public struct SQLiteRow: OrbitDatabaseRow, ~Copyable, ~Escapable {
   @usableFromInline
   @_lifetime(borrow cursor)
   init(cursor: borrowing SQLiteRowCursor, statement: OpaquePointer) {
-    self.library = cursor.library
+    self.library = cursor.context.library
     self.statement = statement
     self.columnReader = .passUnretained(cursor.columnReader!)
     self.columnCount = Int(cursor.columnCount)

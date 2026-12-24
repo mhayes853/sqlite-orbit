@@ -454,12 +454,7 @@
         plan.query,
         cached: true,
         requiresReadOnly: false,
-        connection: base.connection,
-        library: base.library,
-        statements: base.statements,
-        authorizer: base.authorizer,
-        observations: base.observations,
-        connectionState: base.connectionState
+        context: base.context
       )
       guard statement.parameterCount == plan.parameterCount else {
         throw SQLiteError(

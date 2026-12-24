@@ -238,10 +238,10 @@ public struct SQLiteReadConnection: SQLiteTransaction, ~Copyable, ~Escapable {
     try state.inTransaction {
       if let observer {
         return try withObservation(observer) {
-          try handle.pointee.runRead(observations: base.observations, body)
+          try handle.pointee.runRead(observations: base.context.observations, body)
         }
       }
-      return try handle.pointee.runRead(observations: base.observations, body)
+      return try handle.pointee.runRead(observations: base.context.observations, body)
     }
   }
 }
@@ -462,8 +462,8 @@ public struct SQLiteWriteConnection: SQLiteTransaction, ~Copyable, ~Escapable {
     _ mode: SQLiteWALCheckpointMode = .passive,
     schema: SQLiteSchemaName? = nil
   ) throws -> SQLiteWALCheckpointResult {
-    let library = base.base.library
-    let connection = base.base.connection
+    let library = base.base.context.library
+    let connection = base.base.context.connection
     var logFrameCount: Int32 = -1
     var checkpointedFrameCount: Int32 = -1
     func runCheckpoint(_ name: UnsafePointer<CChar>?) -> Int32 {
@@ -670,10 +670,18 @@ public struct SQLiteWriteConnection: SQLiteTransaction, ~Copyable, ~Escapable {
     return try state.inTransaction {
       if let observer {
         return try withObservation(observer) {
-          try handle.pointee.runWrite(mode: mode, observations: base.base.observations, body)
+          try handle.pointee.runWrite(
+            mode: mode,
+            observations: base.base.context.observations,
+            body
+          )
         }
       }
-      return try handle.pointee.runWrite(mode: mode, observations: base.base.observations, body)
+      return try handle.pointee.runWrite(
+        mode: mode,
+        observations: base.base.context.observations,
+        body
+      )
     }
   }
 
@@ -681,7 +689,7 @@ public struct SQLiteWriteConnection: SQLiteTransaction, ~Copyable, ~Escapable {
     // Only a statement outside a transaction has committed by the time it finishes. One run while
     // a transaction is open is left for that transaction's own commit or rollback to settle.
     guard !state.isInTransaction else { return }
-    base.base.observations.didCommitPendingChanges()
+    base.base.context.observations.didCommitPendingChanges()
   }
 }
 

@@ -55,12 +55,7 @@ public struct SQLitePreparedStatement: ~Copyable, ~Escapable {
   /// ```
   public let parameterCount: Int
 
-  let library: UnsafePointer<SQLiteLibrary>
-  let connection: OpaquePointer
-  let statements: SQLiteStatementCache
-  let authorizer: SQLiteAuthorizerDispatcher
-  let observations: SQLiteConnectionEvents
-  let connectionState: SQLiteConnectionState?
+  let context: SQLiteStatementContext
 
   // The scope the statement was prepared and authorized under. A run in any other refuses to step.
   let authorizationGeneration: UInt64
@@ -73,23 +68,18 @@ public struct SQLitePreparedStatement: ~Copyable, ~Escapable {
   // `nil` for SQL that holds no statement, whose runs produce no rows.
   let state: SQLitePreparedStatementState?
 
-  @_lifetime(borrow statements)
+  @_lifetime(borrow context)
   init(
     _ query: SQL,
     cached: Bool,
     requiresReadOnly: Bool,
-    connection: OpaquePointer,
-    library: UnsafePointer<SQLiteLibrary>,
-    statements: borrowing SQLiteStatementCache,
-    authorizer: SQLiteAuthorizerDispatcher,
-    observations: SQLiteConnectionEvents,
-    connectionState: SQLiteConnectionState?
+    context: borrowing SQLiteStatementContext
   ) throws {
     // Every run binds every parameter from its own arguments, so a value interpolated into the
     // SQL would be overwritten on the first run, or shift each run's arguments along.
     _ = try query.validatedParts()
     guard query.bindings.isEmpty else { throw Self.interpolatedValueError(sql: query.text) }
-    let (statement, loan, sql) = try statements.statement(
+    let (statement, loan, sql) = try context.statements.statement(
       for: query,
       cached: cached,
       requiresReadOnly: requiresReadOnly
@@ -97,22 +87,17 @@ public struct SQLitePreparedStatement: ~Copyable, ~Escapable {
     self.sql = sql
     self.loan = loan
     self.parameterCount =
-      statement.map { Int(library.pointee.bindings.parameterCount($0.pointer)) } ?? 0
+      statement.map { Int(context.library.pointee.bindings.parameterCount($0.pointer)) } ?? 0
     self.state = statement.map(SQLitePreparedStatementState.init)
-    self.library = library
-    self.connection = connection
-    self.statements = copy statements
-    self.authorizer = authorizer
-    self.authorizationGeneration = authorizer.generation
-    self.observations = observations
-    self.connectionState = connectionState
+    self.context = copy context
+    self.authorizationGeneration = context.authorizer.generation
   }
 
   deinit {
     guard let state else { return }
     // No run's cursor can still be open, since each borrows the statement exclusively, so the
     // statement is not partway through a run.
-    statements.giveBack(state.statement, loan: loan)
+    context.statements.giveBack(state.statement, loan: loan)
   }
 
   private static func interpolatedValueError(sql: String) -> SQLiteError {
@@ -152,7 +137,7 @@ public struct SQLitePreparedStatement: ~Copyable, ~Escapable {
     guard let state else { return nil }
     let statement = state.statement.pointer
     if state.needsReset {
-      _ = library.pointee.statements.execution.reset(statement)
+      _ = context.library.pointee.statements.execution.reset(statement)
       state.needsReset = false
     }
     return statement
@@ -167,7 +152,7 @@ public struct SQLitePreparedStatement: ~Copyable, ~Escapable {
     guard let statement = beginRun() else { return }
     var index: Int32 = 1
     for argument in repeat each arguments {
-      try bind(argument.orbitDatabaseValue(), to: statement, at: index, library: library)
+      try bind(argument.orbitDatabaseValue(), to: statement, at: index, library: context.library)
       index += 1
     }
   }
@@ -176,7 +161,7 @@ public struct SQLitePreparedStatement: ~Copyable, ~Escapable {
     try checkArgumentCount(bindings.count)
     guard let statement = beginRun() else { return }
     for (offset, value) in bindings.enumerated() {
-      try bind(value, to: statement, at: Int32(offset + 1), library: library)
+      try bind(value, to: statement, at: Int32(offset + 1), library: context.library)
     }
   }
 
@@ -199,12 +184,7 @@ public struct SQLitePreparedStatement: ~Copyable, ~Escapable {
       running: state,
       sql: sql,
       authorizationGeneration: authorizationGeneration,
-      connection: connection,
-      library: library,
-      statements: statements,
-      authorizer: authorizer,
-      observations: observations,
-      connectionState: connectionState
+      context: context
     )
   }
 }
@@ -254,7 +234,7 @@ extension SQLitePreparedStatement {
   /// ```
   public var columnCount: Int {
     guard let state else { return 0 }
-    return Int(library.pointee.columns.count(state.statement.pointer))
+    return Int(context.library.pointee.columns.count(state.statement.pointer))
   }
 
   /// The name of a column of the rows the statement returns, as SQLite reports it.
@@ -273,7 +253,7 @@ extension SQLitePreparedStatement {
       "Column index \(index) is out of range for a statement of \(columnCount) columns"
     )
     guard let state else { return "" }
-    return library.pointee.columns.name(state.statement.pointer, Int32(index))
+    return context.library.pointee.columns.name(state.statement.pointer, Int32(index))
       .map(String.init(cString:)) ?? ""
   }
 
@@ -356,12 +336,7 @@ extension SQLiteReadTransaction {
       sql,
       cached: cached,
       requiresReadOnly: true,
-      connection: connection,
-      library: library,
-      statements: statements,
-      authorizer: authorizer,
-      observations: observations,
-      connectionState: connectionState
+      context: context
     )
   }
 }
@@ -399,12 +374,7 @@ extension SQLiteWriteTransaction {
       sql,
       cached: cached,
       requiresReadOnly: false,
-      connection: base.connection,
-      library: base.library,
-      statements: base.statements,
-      authorizer: base.authorizer,
-      observations: base.observations,
-      connectionState: base.connectionState
+      context: base.context
     )
   }
 }

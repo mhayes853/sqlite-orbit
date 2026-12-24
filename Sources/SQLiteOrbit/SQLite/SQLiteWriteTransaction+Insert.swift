@@ -62,7 +62,7 @@
       onConflict conflict: SQLiteUpsertConflict<Row>
     ) throws -> Int64? {
       let plan = try SQLiteInsertPlans.records(Row.self, onConflict: conflict)
-      return try sqliteInsertedRowID(on: base.connection, library: base.library) {
+      return try sqliteInsertedRowID(on: base.context.connection, library: base.context.library) {
         try runInsert(plan, row)
       }
     }
@@ -179,12 +179,7 @@
                 .bind(row: $0)
             }
           },
-          connection: base.connection,
-          library: base.library,
-          statements: base.statements,
-          authorizer: base.authorizer,
-          observations: base.observations,
-          connectionState: base.connectionState
+          context: base.context
         )
       ) { cursor in
         while try cursor.next() != nil {}

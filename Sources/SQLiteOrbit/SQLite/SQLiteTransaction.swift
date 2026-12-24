@@ -50,10 +50,7 @@ public struct SQLiteReadTransaction: SQLiteTransaction, ~Copyable, ~Escapable {
   public typealias RowCursor = SQLiteRowCursor
 
   let access: SQLiteConnectionAccess
-  let statements: SQLiteStatementCache
-  let authorizer: SQLiteAuthorizerDispatcher
-  let observations: SQLiteConnectionEvents
-  let connectionState: SQLiteConnectionState?
+  let context: SQLiteStatementContext
 
   // The settings of a connection that can write, lent for a read, which is made query-only before
   // the raw handle is lent. `nil` for a connection opened read-only, and for the read transaction
@@ -68,10 +65,14 @@ public struct SQLiteReadTransaction: SQLiteTransaction, ~Copyable, ~Escapable {
     queryOnlySettings: UnsafeMutablePointer<SQLiteConnectionSettings>? = nil
   ) {
     self.access = SQLiteConnectionAccess(handle: handle)
-    self.statements = handle.statements
-    self.authorizer = handle.authorizer
-    self.observations = observations
-    self.connectionState = connectionState
+    self.context = SQLiteStatementContext(
+      connection: handle.pointer,
+      library: handle.library,
+      statements: handle.statements,
+      authorizer: handle.authorizer,
+      observations: observations,
+      connectionState: connectionState
+    )
     self.queryOnlySettings = queryOnlySettings
   }
 
@@ -103,8 +104,7 @@ public struct SQLiteReadTransaction: SQLiteTransaction, ~Copyable, ~Escapable {
     access.configurationPointer.pointee
   }
 
-  var connection: OpaquePointer { access.sqliteConnection }
-  var library: UnsafePointer<SQLiteLibrary> { access.libraryPointer }
+  var statements: SQLiteStatementCache { context.statements }
 
   /// Creates a cursor over the rows SQL that only reads returns.
   ///
@@ -153,7 +153,7 @@ public struct SQLiteReadTransaction: SQLiteTransaction, ~Copyable, ~Escapable {
   ///
   /// - Parameter region: The region the transaction may have read.
   public borrowing func notifyReads(in region: OrbitDatabaseRegion) {
-    observations.didRead(in: region)
+    context.observations.didRead(in: region)
   }
 
   /// Observes only the connection events produced while `operation` runs.
@@ -164,7 +164,7 @@ public struct SQLiteReadTransaction: SQLiteTransaction, ~Copyable, ~Escapable {
     _ observer: any OrbitDatabaseTransactionObserver,
     perform operation: () throws -> Result
   ) rethrows -> Result {
-    try observations.withObservation(observer, perform: operation)
+    try context.observations.withObservation(observer, perform: operation)
   }
 
   @_lifetime(borrow self)
@@ -177,12 +177,7 @@ public struct SQLiteReadTransaction: SQLiteTransaction, ~Copyable, ~Escapable {
       query,
       cached: cached,
       requiresReadOnly: requiresReadOnly,
-      connection: connection,
-      library: library,
-      statements: statements,
-      authorizer: authorizer,
-      observations: observations,
-      connectionState: connectionState
+      context: context
     )
   }
 }
@@ -223,7 +218,7 @@ public struct SQLiteWriteTransaction: OrbitDatabaseWriteTransaction, SQLiteTrans
 
   /// The underlying `sqlite3 *`.
   public var sqliteConnection: OpaquePointer {
-    base.connection
+    base.context.connection
   }
 
   /// The SQLite build this connection runs against, so raw work uses the same one.
@@ -328,7 +323,7 @@ public struct SQLiteWriteTransaction: OrbitDatabaseWriteTransaction, SQLiteTrans
   /// See ``OrbitDatabaseWriteTransaction/changesCount``: the count belongs to the connection this
   /// transaction borrows, so read it inside the access that wrote.
   public var changesCount: Int {
-    Int(base.library.pointee.connections.changes(base.connection))
+    Int(base.context.library.pointee.connections.changes(base.context.connection))
   }
 
   /// The rowid of the most recent successful insert on this connection.
@@ -336,7 +331,7 @@ public struct SQLiteWriteTransaction: OrbitDatabaseWriteTransaction, SQLiteTrans
   /// See ``OrbitDatabaseWriteTransaction/lastInsertedRowID``: the rowid belongs to the connection
   /// this transaction borrows, so read it inside the access that inserted.
   public var lastInsertedRowID: Int64 {
-    base.library.pointee.connections.lastInsertedRowID(base.connection)
+    base.context.library.pointee.connections.lastInsertedRowID(base.context.connection)
   }
 
   /// Runs SQL that may write to completion, discarding any rows it returns.
@@ -393,11 +388,11 @@ public struct SQLiteWriteTransaction: OrbitDatabaseWriteTransaction, SQLiteTrans
   public borrowing func executeScript(_ script: String) throws {
     try SQLiteConnection.executeScript(
       script,
-      on: base.connection,
-      library: base.library,
-      authorizer: base.authorizer,
+      on: base.context.connection,
+      library: base.context.library,
+      authorizer: base.context.authorizer,
       statements: base.statements,
-      observations: base.observations
+      observations: base.context.observations
     )
   }
 
@@ -408,7 +403,7 @@ public struct SQLiteWriteTransaction: OrbitDatabaseWriteTransaction, SQLiteTrans
   ///
   /// - Parameter region: The region the transaction may have changed.
   public borrowing func notifyChanges(in region: OrbitDatabaseRegion) {
-    base.observations.didChange(in: region)
+    base.context.observations.didChange(in: region)
   }
 
   /// Notifies transaction observers that this transaction may have read a database region.
@@ -418,7 +413,7 @@ public struct SQLiteWriteTransaction: OrbitDatabaseWriteTransaction, SQLiteTrans
   ///
   /// - Parameter region: The region the transaction may have read.
   public borrowing func notifyReads(in region: OrbitDatabaseRegion) {
-    base.observations.didRead(in: region)
+    base.context.observations.didRead(in: region)
   }
 
   /// Observes only the connection events produced while `operation` runs.
