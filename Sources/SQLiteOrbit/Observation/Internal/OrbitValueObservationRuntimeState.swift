@@ -57,33 +57,41 @@ struct OrbitValueObservationFetchRequest: Sendable {
 
 struct OrbitValueObservationReadCoordinator: Sendable {
   private(set) var initialFetchCompleted = false
-  private var revision: UInt64 = 0
+  /// Counts the invalidations raised so far, so that a refetch controller's caller can tell
+  /// whether anything new arrived while the controller ran.
+  private(set) var revision: UInt64 = 0
   private var readIsRequired = false
   private var readIsInFlight = false
   private var requiredSource = OrbitValueObservationSource.initial
+
+  var hasPendingFetch: Bool { readIsRequired && !readIsInFlight }
 
   mutating func completeInitialFetch() {
     self.initialFetchCompleted = true
   }
 
+  mutating func requireInitial() -> Bool {
+    guard !initialFetchCompleted, !readIsInFlight, !readIsRequired else { return false }
+    readIsRequired = true
+    requiredSource = .initial
+    return true
+  }
+
   mutating func requireInitialRead() -> OrbitValueObservationFetchRequest? {
-    guard
-      !self.initialFetchCompleted,
-      !self.readIsInFlight,
-      !self.readIsRequired
-    else { return nil }
-    self.readIsRequired = true
-    self.requiredSource = .initial
-    return self.takeRequestIfPossible()
+    requireInitial() ? takeRequestIfPossible() : nil
+  }
+
+  mutating func require(source: OrbitValueObservationSource) {
+    revision &+= 1
+    readIsRequired = true
+    requiredSource = source
   }
 
   mutating func requireRead(source: OrbitValueObservationSource)
     -> OrbitValueObservationFetchRequest?
   {
-    self.revision &+= 1
-    self.readIsRequired = true
-    self.requiredSource = source
-    return self.takeRequestIfPossible()
+    require(source: source)
+    return takeRequestIfPossible()
   }
 
   mutating func discardInFlightRead() {
@@ -106,48 +114,20 @@ struct OrbitValueObservationReadCoordinator: Sendable {
     self.readIsInFlight = true
     return OrbitValueObservationFetchRequest(revision: self.revision, source: self.requiredSource)
   }
-}
-
-struct OrbitValueObservationRefetchCoordinator: Sendable {
-  private var revision: UInt64 = 0
-  private var isRequired = false
-  private var isFetchInFlight = false
-  private var source = OrbitValueObservationSource.observable
-
-  var hasPendingFetch: Bool { isRequired && !isFetchInFlight }
-
-  /// Counts the invalidations raised so far, so that a refetch controller's caller can tell
-  /// whether anything new arrived while the controller ran.
-  var invalidationRevision: UInt64 { revision }
-
-  mutating func require(source: OrbitValueObservationSource) {
-    revision &+= 1
-    isRequired = true
-    self.source = source
-  }
 
   mutating func beginFetch() -> OrbitValueObservationFetchRequest? {
-    guard isRequired, !isFetchInFlight else { return nil }
-    isFetchInFlight = true
-    return OrbitValueObservationFetchRequest(revision: revision, source: source)
+    guard readIsRequired, !readIsInFlight else { return nil }
+    readIsInFlight = true
+    return OrbitValueObservationFetchRequest(revision: revision, source: requiredSource)
   }
 
   func isCurrent(_ request: OrbitValueObservationFetchRequest) -> Bool {
     request.revision == revision
   }
 
-  mutating func finishSupersededFetch() {
-    isFetchInFlight = false
-  }
-
-  mutating func finishPublishedFetch() {
-    isFetchInFlight = false
-    isRequired = false
-  }
-
-  mutating func supersedePendingFetch() {
-    revision &+= 1
-    isRequired = false
+  mutating func finishFetch(published: Bool) {
+    readIsInFlight = false
+    if published { readIsRequired = false }
   }
 }
 

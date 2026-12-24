@@ -1179,7 +1179,8 @@ private final class OrbitValueObservationDefinition<Value: Sendable>: Sendable {
   }
 }
 
-private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabaseTransactionObserver
+private final class OrbitValueObservationRuntime<Value: Sendable>:
+  OrbitDatabaseTransactionObserver, OrbitValueObservationRefetchDriver
 {
   private enum PendingLocal: Sendable {
     case fetched(Result<OrbitValueObservationFetchOutput, any Error>, fetch: UInt64)
@@ -1197,9 +1198,9 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     var transactionRegion: OrbitDatabaseRegion?
     var pendingLocal: PendingLocal?
 
-    var reads = OrbitValueObservationReadCoordinator()
-    var refetches = OrbitValueObservationRefetchCoordinator()
+    var fetches = OrbitValueObservationReadCoordinator()
     var isRefetching = false
+    var refetchConcluded = false
     var refetchReasons: Set<OrbitValueObservationRefetchReason> = []
     var refetchCommits: [OrbitDatabaseCommit] = []
     var affectedRegion: OrbitDatabaseRegion?
@@ -1326,20 +1327,24 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
   // MARK: - Initial value
 
   func fetchInitialValueIfNeeded() {
-    let request = state.withLock { state -> OrbitValueObservationFetchRequest? in
-      guard !state.isStopped else { return nil }
-      return state.reads.requireInitialRead()
+    let revision = state.withLock { state -> UInt64? in
+      guard !state.isStopped, state.fetches.requireInitial(), !state.isRefetching else {
+        return nil
+      }
+      state.isRefetching = true
+      state.refetchConcluded = false
+      return state.fetches.revision
     }
-    start(request)
+    if let revision { startRefetching(startedAt: revision, isInitial: true) }
   }
 
   func fetchInitialValueImmediatelyIfNeeded(
     isolation: isolated (any Actor)?
   ) {
     let fetch = state.withLock { state -> UInt64? in
-      guard !state.isStopped, !state.reads.initialFetchCompleted else { return nil }
-      // Discard an older asynchronous fetch if one is already in flight.
-      state.reads.discardInFlightRead()
+      guard !state.isStopped, !state.fetches.initialFetchCompleted else { return nil }
+      // Discard an older asynchronous fetch if one is already pending or in flight.
+      state.fetches.supersedePendingRead()
       return state.advertisement.beginFetch()
     }
     guard let fetch else { return }
@@ -1347,7 +1352,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     events.willFetch()
     let result = Result { try database.readBlocking { try self.fetch($0) } }
     finish(fetch, with: result, from: isolation) { state, floor in
-      guard !state.reads.initialFetchCompleted else { return nil }
+      guard !state.fetches.initialFetchCompleted else { return nil }
       return accept(result, source: .initial, floor: floor, state: &state)?.shouldDrain
     }
   }
@@ -1364,17 +1369,13 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
   func databaseWillCommit(
     _ transaction: borrowing SQLiteReadTransaction
   ) throws {
-    let affectedRegion = state.withLock { state -> OrbitDatabaseRegion? in
-      guard !state.isStopped else { return nil }
-      let affectedRegion = state.transactionRegion ?? .empty
-      let observedRegion = state.observedRegion ?? .fullDatabase
-      state.transactionRegion = nil
-      state.pendingLocal = .skipped
-      return observedRegion.overlaps(affectedRegion) ? affectedRegion : nil
-    }
-    guard let affectedRegion else { return }
-    let commit = OrbitDatabaseCommit(origin: .local, region: affectedRegion)
-    guard pipeline.transactionNeedsFetch(commit) else { return }
+    guard
+      relevantTransactionRegion(
+        fallback: .empty,
+        markPendingLocalSkipped: true,
+        commit: { OrbitDatabaseCommit(origin: .local, region: $0) }
+      ) != nil
+    else { return }
     // Another process can commit as soon as this transaction does, so what this fetch reads has
     // to be covered from here on, as for a fetch that reads a snapshot of its own.
     guard
@@ -1407,7 +1408,8 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
       }
     }
 
-    guard let affectedRegion = committedTransactionAffectedRegion(commit) else { return }
+    guard let affectedRegion = relevantTransactionRegion(fallback: commit.region, commit: { _ in commit })
+    else { return }
     events.databaseDidChange()
     requestRefetch(
       source: .transaction(commit.origin),
@@ -1431,16 +1433,21 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     discard(pending)
   }
 
-  private func committedTransactionAffectedRegion(
-    _ commit: OrbitDatabaseCommit
+  private func relevantTransactionRegion(
+    fallback: OrbitDatabaseRegion,
+    markPendingLocalSkipped: Bool = false,
+    commit: (OrbitDatabaseRegion) -> OrbitDatabaseCommit
   ) -> OrbitDatabaseRegion? {
     let affectedRegion = state.withLock { state -> OrbitDatabaseRegion? in
       guard !state.isStopped else { return nil }
-      let region = state.transactionRegion ?? commit.region
+      let region = state.transactionRegion ?? fallback
       state.transactionRegion = nil
+      if markPendingLocalSkipped { state.pendingLocal = .skipped }
       return (state.observedRegion ?? .fullDatabase).overlaps(region) ? region : nil
     }
-    guard let affectedRegion, pipeline.transactionNeedsFetch(commit) else { return nil }
+    guard let affectedRegion, pipeline.transactionNeedsFetch(commit(affectedRegion)) else {
+      return nil
+    }
     return affectedRegion
   }
 
@@ -1458,8 +1465,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
       guard let acceptance else { return nil }
       // The fetch inside this transaction includes every commit visible before this one, so it
       // also satisfies an older external invalidation whose read has not completed yet.
-      state.reads.supersedePendingRead()
-      state.refetches.supersedePendingFetch()
+      state.fetches.supersedePendingRead()
       state.dropOutstandingInvalidations()
       return acceptance.shouldDrain
     }
@@ -1481,12 +1487,8 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     affectedRegion: OrbitDatabaseRegion? = nil,
     activeWriterBarrier: (any OrbitDatabaseWriterBarrier)? = nil
   ) {
-    let action = state.withLock {
-      state -> (
-        initialRequest: OrbitValueObservationFetchRequest?,
-        controllerRevision: UInt64?
-      ) in
-      guard !state.isStopped else { return (nil, nil) }
+    let start = state.withLock { state -> (revision: UInt64, isInitial: Bool)? in
+      guard !state.isStopped else { return nil }
 
       // Recorded whether or not a controller will see them, so that one running later is told the
       // truth about what is outstanding. Accepting the initial value drops them again.
@@ -1501,46 +1503,27 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
         state.activeWriterBarriers.append(activeWriterBarrier)
       }
 
-      // Until the initial value is established, the existing revision loop makes that fetch cover
-      // every invalidation and avoids publishing a refetch before the initial value.
-      guard state.reads.initialFetchCompleted else {
-        return (state.reads.requireRead(source: source), nil)
-      }
-
-      state.refetches.require(source: source)
-      guard !state.isRefetching else { return (nil, nil) }
+      state.fetches.require(source: source)
+      guard !state.isRefetching else { return nil }
       state.isRefetching = true
-      return (nil, state.refetches.invalidationRevision)
+      state.refetchConcluded = false
+      return (state.fetches.revision, !state.fetches.initialFetchCompleted)
     }
-    start(action.initialRequest)
-    if let controllerRevision = action.controllerRevision {
-      startRefetching(startedAt: controllerRevision)
+    if let start { startRefetching(startedAt: start.revision, isInitial: start.isInitial) }
+  }
+
+  private func startRefetching(startedAt invalidationRevision: UInt64, isInitial: Bool) {
+    let driver = WeakRefetchDriver(self, isInitial: isInitial)
+    let controller: any OrbitValueObservationRefetchController =
+      isInitial ? OrbitImmediateValueObservationRefetchController.immediate : refetchController
+    Task { [weak self] in
+      let context = OrbitValueObservationRefetchContext(driver: driver)
+      await controller.refetch(using: consume context)
+      self?.finishRefetching(startedAt: invalidationRevision)
     }
   }
 
-  private func startRefetching(startedAt invalidationRevision: UInt64) {
-    let operation = OrbitValueObservationRefetchOperation(
-      snapshot: { [weak self] in
-        self?.refetchSnapshot()
-          ?? OrbitValueObservationRefetchSnapshot(
-            hasActiveWriters: false,
-            affectedRegion: nil,
-            trackedRegion: nil,
-            reasons: [],
-            commits: []
-          )
-      },
-      waitForActiveWriters: { [weak self] in await self?.waitForActiveWriters() },
-      fetch: { [weak self] in await self?.performRefetch(publishing: $0) ?? .cancelled }
-    )
-    Task { [weak self, refetchController] in
-      let context = OrbitValueObservationRefetchContext(operation: operation)
-      await refetchController.refetch(using: consume context)
-      self?.finishRefetching(conclusively: operation.didConclude, startedAt: invalidationRevision)
-    }
-  }
-
-  private func refetchSnapshot() -> OrbitValueObservationRefetchSnapshot {
+  func refetchSnapshot() -> OrbitValueObservationRefetchSnapshot {
     state.withLock { state in
       OrbitValueObservationRefetchSnapshot(
         hasActiveWriters: state.activeWriterBarriers.contains { $0.hasActiveWriters },
@@ -1552,20 +1535,28 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     }
   }
 
-  private func waitForActiveWriters() async {
+  func waitForActiveWriters() async {
     let barriers = state.withLock { $0.activeWriterBarriers }
     for barrier in barriers where barrier.hasActiveWriters {
       await barrier.wait()
     }
   }
 
-  private func performRefetch(
-    publishing behavior: OrbitValueObservationPublicationBehavior
+  func performRefetch(
+    publishing behavior: OrbitValueObservationPublicationBehavior,
+    isInitial: Bool
   ) async -> OrbitValueObservationFetchResult {
     guard
       let (request, fetch) = state.withLock({
         state -> (OrbitValueObservationFetchRequest, UInt64)? in
-        guard !state.isStopped, let request = state.refetches.beginFetch() else { return nil }
+        guard
+          !state.isStopped,
+          !(isInitial && state.fetches.initialFetchCompleted),
+          let request = state.fetches.beginFetch()
+        else {
+          state.refetchConcluded = true
+          return nil
+        }
         return (request, state.advertisement.beginFetch())
       })
     else { return .cancelled }
@@ -1576,7 +1567,12 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
     // This advertises before returning, so that a withheld fetch the controller makes again reads
     // what it read under an advertisement that covers it.
     finish(fetch, with: result, from: nil) { state, floor in
-      guard behavior == .force || state.refetches.isCurrent(request),
+      if isInitial && state.fetches.initialFetchCompleted {
+        state.fetches.finishFetch(published: false)
+        state.refetchConcluded = true
+        return nil
+      }
+      guard behavior == .force || state.fetches.isCurrent(request),
         let acceptance = accept(
           result,
           source: request.source,
@@ -1585,66 +1581,40 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
           state: &state
         )
       else {
-        state.refetches.finishSupersededFetch()
+        state.fetches.finishFetch(published: false)
         outcome = .superseded
         return nil
       }
 
-      state.refetches.finishPublishedFetch()
+      state.fetches.finishFetch(published: true)
       state.dropOutstandingInvalidations()
       if acceptance.requiresObservableRefetch {
-        state.refetches.require(source: .observable)
+        state.fetches.require(source: .observable)
         state.refetchReasons.insert(.observableChange)
       }
+      state.refetchConcluded = true
       outcome = .published
       return acceptance.shouldDrain
     }
     return outcome
   }
 
-  private func finishRefetching(conclusively: Bool, startedAt invalidationRevision: UInt64) {
-    let restartRevision = state.withLock { state -> UInt64? in
+  private func finishRefetching(startedAt invalidationRevision: UInt64) {
+    let restart = state.withLock { state -> (revision: UInt64, isInitial: Bool)? in
       state.isRefetching = false
-      guard !state.isStopped, state.refetches.hasPendingFetch else { return nil }
+      guard !state.isStopped, state.fetches.hasPendingFetch else { return nil }
       // A controller that reached a conclusive fetch did what it was asked and is run again for
       // whatever arrived since. One that returned without ever concluding is only run again when
       // there is something new for it to look at, so a controller that never fetches raises the
       // invalidation it was given once and then stops, rather than spinning.
-      guard conclusively || state.refetches.invalidationRevision != invalidationRevision else {
+      guard state.refetchConcluded || state.fetches.revision != invalidationRevision else {
         return nil
       }
       state.isRefetching = true
-      return state.refetches.invalidationRevision
+      state.refetchConcluded = false
+      return (state.fetches.revision, !state.fetches.initialFetchCompleted)
     }
-    if let restartRevision { startRefetching(startedAt: restartRevision) }
-  }
-
-  private func start(_ request: OrbitValueObservationFetchRequest?) {
-    guard let request else { return }
-    Task { [weak self] in
-      guard let self else { return }
-      let fetch = state.withLock { $0.advertisement.beginFetch() }
-      events.willFetch()
-      let result = await read()
-      completeRead(result, request: request, fetch: fetch)
-    }
-  }
-
-  private func completeRead(
-    _ result: Result<OrbitValueObservationFetchOutput, any Error>,
-    request: OrbitValueObservationFetchRequest,
-    fetch: UInt64
-  ) {
-    var next: OrbitValueObservationFetchRequest?
-    finish(fetch, with: result, from: nil) { state, floor in
-      let shouldDrain =
-        state.reads.completeRead(request)
-        ? accept(result, source: request.source, floor: floor, state: &state)?.shouldDrain : nil
-      // Accepting a failure ends the observation, and an ended observation reads no further.
-      if !state.isStopped { next = state.reads.takeRequestIfPossible() }
-      return shouldDrain
-    }
-    start(next)
+    if let restart { startRefetching(startedAt: restart.revision, isInitial: restart.isInitial) }
   }
 
   /// Ends a fetch, has `accept` decide what becomes of its result, then advertises what the
@@ -1708,7 +1678,7 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
         // What it read joins the observed region, so the advertisement covers it before the
         // fetch is made again.
         state.observedRegion?.formUnion(region)
-        state.refetches.require(source: source)
+        state.fetches.require(source: source)
         return nil
       }
       requiresObservableRefetch = !externalTracking.accept(fetched.dependencies)
@@ -1739,8 +1709,8 @@ private final class OrbitValueObservationRuntime<Value: Sendable>: OrbitDatabase
   /// Every invalidation raised before the initial value forced that read to run again, so the one
   /// finally accepted covers all of them and a controller running afterwards must not see them.
   private func completeInitialFetch(state: inout State) {
-    guard !state.reads.initialFetchCompleted else { return }
-    state.reads.completeInitialFetch()
+    guard !state.fetches.initialFetchCompleted else { return }
+    state.fetches.completeInitialFetch()
     state.dropOutstandingInvalidations()
   }
 
