@@ -80,106 +80,63 @@
       didRemove: (_ path: String) -> Void = { _ in }
     ) -> Summary? {
       try? UnixFileLock.withExclusiveLockIfAvailable(atPath: directory.staleCleanupLock.string) {
-        var sweep = Sweep(
-          socketsDirectory: directory.socketsDirectory,
-          databasesDirectory: directory.databasesDirectory,
-          endpointName: endpointName,
-          temporarySocketGracePeriod: temporarySocketGracePeriod
-        )
-        sweep.removeDeadSockets(didRemove: didRemove)
-        sweep.removeDeadMarkers(didRemove: didRemove)
-        sweep.summary.lockCount = OrbitDatabaseOpenLock.removeUnheldLocks(in: directory)
-        return sweep.summary
-      }
-    }
+        let socketsDirectory = directory.socketsDirectory
+        let databasesDirectory = directory.databasesDirectory
+        var summary = Summary()
 
-    private struct Sweep {
-      let socketsDirectory: FilePath
-      let databasesDirectory: FilePath
-      let endpointName: String
-      let temporarySocketGracePeriod: Duration
-      var summary = Summary()
+        func isEndpointDead(_ name: String) -> Bool {
+          UnixDatagramSocket.probe(socketsDirectory.appending("\(name).sock").string) == .dead
+        }
 
-      /// Removes the file of every socket in `v1/s/` nothing is bound to any more, and of every
-      /// hidden one besides that is older than the grace period.
-      mutating func removeDeadSockets(didRemove: (_ path: String) -> Void) {
-        for name in FileSystem.contentsOfDirectoryIfReadable(atPath: self.socketsDirectory)
+        // Remove dead sockets and abandoned hidden temporary sockets.
+        for name in FileSystem.contentsOfDirectoryIfReadable(atPath: socketsDirectory)
         where name.hasSuffix(".sock") {
-          let path = self.socketsDirectory.appending(name)
+          let path = socketsDirectory.appending(name)
           let isTemporary = name.hasPrefix(".")
-          let endpointName = String(name.dropFirst(isTemporary ? 1 : 0).dropLast(".sock".count))
-          guard endpointName != self.endpointName,
-            isTemporary
-              ? self.isTemporarySocketAbandoned(path) : self.isEndpointDead(endpointName),
-            FileSystem.removeFile(atPath: path)
-          else { continue }
-          self.summary[keyPath: isTemporary ? \Summary.temporarySocketCount : \.socketCount] += 1
+          let target = String(name.dropFirst(isTemporary ? 1 : 0).dropLast(".sock".count))
+          guard target != endpointName else { continue }
+          let shouldRemove =
+            if isTemporary {
+              UnixDatagramSocket.probe(path.string) == .dead
+                && FileSystem.ageOfFile(atPath: path).map { $0 >= temporarySocketGracePeriod }
+                  == true
+            } else {
+              isEndpointDead(target)
+            }
+          guard shouldRemove, FileSystem.removeFile(atPath: path) else { continue }
+          summary[keyPath: isTemporary ? \Summary.temporarySocketCount : \.socketCount] += 1
           didRemove(path.string)
         }
-      }
 
-      /// Removes every marker and temporary marker file of an endpoint whose socket nothing is
-      /// bound to, or which has no socket at all, then every database's directory left empty.
-      ///
-      /// The endpoint is probed for each file, however many it left, since it may have come back
-      /// since the last one went.
-      ///
-      /// Every directory found empty goes, not only those this emptied, since one left by an
-      /// endpoint that died after withdrawing its last marker would otherwise stay forever.
-      mutating func removeDeadMarkers(didRemove: (_ path: String) -> Void) {
-        for coordinationKey in FileSystem.contentsOfDirectoryIfReadable(
-          atPath: self.databasesDirectory
-        ) {
-          let directory = self.databasesDirectory.appending(coordinationKey)
-          for name in FileSystem.contentsOfDirectoryIfReadable(atPath: directory) {
-            guard let endpointName = Self.endpointName(ofMarker: name),
-              endpointName != self.endpointName,
-              self.isEndpointDead(endpointName)
+        // Remove markers of dead endpoints and any database directories left empty.
+        for coordinationKey in FileSystem.contentsOfDirectoryIfReadable(atPath: databasesDirectory) {
+          let databaseDirectory = databasesDirectory.appending(coordinationKey)
+          for name in FileSystem.contentsOfDirectoryIfReadable(atPath: databaseDirectory) {
+            guard let target = Self.endpointName(ofMarker: name),
+              target != endpointName,
+              isEndpointDead(target)
             else { continue }
-            let path = directory.appending(name)
-            // Fails, harmlessly, on a file something else removed first.
+            let path = databaseDirectory.appending(name)
             if FileSystem.removeFile(atPath: path) {
-              self.summary.markerCount += 1
+              summary.markerCount += 1
               didRemove(path.string)
             }
           }
-          // Fails, harmlessly, on a directory that is not empty, or no longer there.
-          if FileSystem.removeDirectory(atPath: directory) {
-            self.summary.databaseDirectoryCount += 1
+          if FileSystem.removeDirectory(atPath: databaseDirectory) {
+            summary.databaseDirectoryCount += 1
           }
         }
-      }
 
-      /// Whether nothing is bound at the socket's path of the endpoint named `endpointName`,
-      /// including when nothing is there at all.
-      ///
-      /// Asked right before each removal, and never remembered: an endpoint found dead can bind
-      /// its socket again an instant later, and a sweep can be stalled for any length of time
-      /// between one removal and the next.
-      private func isEndpointDead(_ endpointName: String) -> Bool {
-        let path = self.socketsDirectory.appending("\(endpointName).sock")
-        return UnixDatagramSocket.probe(path.string) == .dead
+        summary.lockCount = OrbitDatabaseOpenLock.removeUnheldLocks(in: directory)
+        return summary
       }
+    }
 
-      /// Whether the hidden socket at `path` was left by a bind that will never finish: nothing
-      /// is bound to it, and it has been there longer than any bind takes.
-      private func isTemporarySocketAbandoned(_ path: FilePath) -> Bool {
-        guard UnixDatagramSocket.probe(path.string) == .dead,
-          let age = FileSystem.ageOfFile(atPath: path)
-        else { return false }
-        return age >= self.temporarySocketGracePeriod
-      }
-
-      /// The endpoint a file in a database's directory belongs to: a marker is named after its
-      /// endpoint, and a temporary one is that name with a dot before it and `.tmp` after.
-      ///
-      /// - Returns: The endpoint's name, or `nil` for a file no endpoint writes.
-      private static func endpointName(ofMarker name: String) -> String? {
-        guard name.hasPrefix(".") else { return name }
-        guard name.hasSuffix(".tmp") else { return nil }
-        let endpointName = name.dropFirst().dropLast(".tmp".count)
-        return endpointName.isEmpty ? nil : String(endpointName)
-      }
+    private static func endpointName(ofMarker name: String) -> String? {
+      guard name.hasPrefix(".") else { return name }
+      guard name.hasSuffix(".tmp") else { return nil }
+      let endpointName = name.dropFirst().dropLast(".tmp".count)
+      return endpointName.isEmpty ? nil : String(endpointName)
     }
   }
 #endif
