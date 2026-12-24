@@ -313,7 +313,11 @@ private final class OrbitValueObservationSchedulerDrain: Sendable {
     _ action: @escaping @Sendable () -> Void
   ) {
     if self.isolation != nil && self.isolation === isolation {
-      drainInline(action, on: isolation)
+      // A drain started for an earlier callback is suspended waiting for this isolation, so it
+      // cannot be running concurrently. Queueing first is what keeps an inline callback from
+      // overtaking the ones already waiting.
+      state.withLock { $0.actions.append(action) }
+      drainActions(on: isolation)
     } else {
       enqueue(action)
     }
@@ -328,19 +332,6 @@ private final class OrbitValueObservationSchedulerDrain: Sendable {
     }
     guard shouldStart else { return }
     Task(priority: priority) { [self] in await drainActions(on: isolation) }
-  }
-
-  /// Runs `action` without leaving `isolation`, after everything queued ahead of it.
-  ///
-  /// Only the scheduler's own isolation may call this, so a drain started for an earlier callback
-  /// is suspended waiting for it and cannot be running concurrently. Queueing first is what keeps
-  /// an inline callback from overtaking the ones already waiting.
-  private func drainInline(
-    _ action: @escaping @Sendable () -> Void,
-    on isolation: isolated (any Actor)?
-  ) {
-    state.withLock { $0.actions.append(action) }
-    drainActions(on: isolation)
   }
 
   private func drainActions(on isolation: isolated (any Actor)?) {
