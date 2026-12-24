@@ -91,14 +91,9 @@ final class SQLitePoolScheduler: Sendable {
     let kind: Kind
     // The reader generation a read was granted in. Placed next to `kind` to keep the lease small.
     let readerGeneration: UInt32
-    let connection: SQLiteSerialConnection
+    // `nil` for a read granted room for one more reader, until the read opens it.
+    var connection: SQLiteSerialConnection?
     let blockingHolder: ThreadID?
-  }
-
-  private enum Grant: Sendable {
-    case lease(Lease)
-    /// Room for one more reader, which the read opens.
-    case readerSlot(id: Int, readerGeneration: UInt32, blockingHolder: ThreadID?)
   }
 
   private struct State {
@@ -111,7 +106,7 @@ final class SQLitePoolScheduler: Sendable {
     var activeOrdinaryAccesses = 0
     var isBarrierWriteActive = false
     var waiting: [Waiter] = []
-    var settled: [Int: Result<Grant, any Error>] = [:]
+    var settled: [Int: Result<Lease, any Error>] = [:]
     var blockingHolders: [ThreadID] = []
     var activeWriterIDs: Set<Int> = []
     var writerBarriers: [Int: [SQLitePoolWriterBarrier]] = [:]
@@ -131,13 +126,13 @@ final class SQLitePoolScheduler: Sendable {
 
     enum Wake {
       case blocking(PoolSemaphore)
-      case asynchronous(CheckedContinuation<Grant, any Error>?)
+      case asynchronous(CheckedContinuation<Lease, any Error>?)
     }
   }
 
   private struct Wakeup {
     let wake: Waiter.Wake
-    let outcome: Result<Grant, any Error>
+    let outcome: Result<Lease, any Error>
 
     func deliver() {
       switch wake {
@@ -191,7 +186,7 @@ final class SQLitePoolScheduler: Sendable {
   ) async throws -> Result {
     let lease = try await acquire(.read)
     defer { release(lease) }
-    return try await lease.connection.withReadConnection(body)
+    return try await lease.connection!.withReadConnection(body)
   }
 
   func writeWithoutTransaction<Result: Sendable>(
@@ -200,7 +195,7 @@ final class SQLitePoolScheduler: Sendable {
   ) async throws -> Result {
     let lease = try await acquire(concurrent ? .concurrentWrite : .barrierWrite)
     defer { release(lease) }
-    return try await lease.connection.withWriteConnection(body)
+    return try await lease.connection!.withWriteConnection(body)
   }
 
   func readWithoutTransactionBlocking<Result: Sendable>(
@@ -208,7 +203,7 @@ final class SQLitePoolScheduler: Sendable {
   ) throws -> Result {
     let lease = try acquireBlocking(.read)
     defer { release(lease) }
-    return try lease.connection.withReadConnectionBlocking(body)
+    return try lease.connection!.withReadConnectionBlocking(body)
   }
 
   func writeWithoutTransactionBlocking<Result: Sendable>(
@@ -217,7 +212,7 @@ final class SQLitePoolScheduler: Sendable {
   ) throws -> Result {
     let lease = try acquireBlocking(concurrent ? .concurrentWrite : .barrierWrite)
     defer { release(lease) }
-    return try lease.connection.withWriteConnectionBlocking(body)
+    return try lease.connection!.withWriteConnectionBlocking(body)
   }
 
   func captureActiveWriters() -> (any OrbitDatabaseWriterBarrier)? {
@@ -237,46 +232,24 @@ final class SQLitePoolScheduler: Sendable {
     try Task.checkCancellation()
     let request = join(kind, blockingHolder: nil)
     for wakeup in request.wakeups { wakeup.deliver() }
-    let grant = try await withTaskCancellationHandler {
+    var lease = try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { install($0, for: request.id) }
     } onCancel: {
       cancel(request.id)
     }
-    switch grant {
-    case .lease(let lease):
-      return lease
-    case .readerSlot(let id, let readerGeneration, let blockingHolder):
-      return try await openReader(
-        id: id,
-        readerGeneration: readerGeneration,
-        blockingHolder: blockingHolder
-      )
-    }
-  }
-
-  /// Opens the reader of an asynchronous read granted a slot, on the reader's own executor. A
-  /// reader that fails to open gives its slot back.
-  private func openReader(
-    id: Int,
-    readerGeneration: UInt32,
-    blockingHolder: ThreadID?
-  ) async throws -> Lease {
-    // The slot already counts against the maximum, so opening needs no lock.
+    guard lease.connection == nil else { return lease }
+    // The slot already counts against the maximum, so opening needs no lock. The reader opens on
+    // its own executor, and one that fails to open gives its slot back.
     do {
       // A slot granted to a task cancelled since goes back rather than opening a reader for it.
       // Opening checks again once it is on the executor.
       try Task.checkCancellation()
-      return Lease(
-        id: id,
-        kind: .read,
-        readerGeneration: readerGeneration,
-        connection: try await openReaderAsynchronously(),
-        blockingHolder: blockingHolder
-      )
+      lease.connection = try await openReaderAsynchronously()
     } catch {
-      giveBackReaderSlot(blockingHolder: blockingHolder)
+      release(lease)
       throw error
     }
+    return lease
   }
 
   private func acquireBlocking(_ kind: Kind) throws -> Lease {
@@ -284,36 +257,21 @@ final class SQLitePoolScheduler: Sendable {
     let request = join(kind, blockingHolder: .current, semaphore: semaphore)
     for wakeup in request.wakeups { wakeup.deliver() }
     semaphore.wait()
-    let grant = state.withLock { state in
-      guard case .success(let grant) = state.settled.removeValue(forKey: request.id) else {
+    var lease = state.withLock { state in
+      guard case .success(let lease) = state.settled.removeValue(forKey: request.id) else {
         preconditionFailure("A blocking pool request was not settled by a grant.")
       }
-      return grant
-    }
-    return try lease(for: grant)
-  }
-
-  /// Returns the lease granted to a blocking access, opening the reader of a read granted a slot on
-  /// the calling thread. A reader that fails to open gives its slot back.
-  private func lease(for grant: Grant) throws -> Lease {
-    switch grant {
-    case .lease(let lease):
       return lease
-    case .readerSlot(let id, let readerGeneration, let blockingHolder):
-      // The slot already counts against the maximum, so opening needs no lock.
-      do {
-        return Lease(
-          id: id,
-          kind: .read,
-          readerGeneration: readerGeneration,
-          connection: try openReader(),
-          blockingHolder: blockingHolder
-        )
-      } catch {
-        giveBackReaderSlot(blockingHolder: blockingHolder)
-        throw error
-      }
     }
+    guard lease.connection == nil else { return lease }
+    // As in `acquire`, but the reader opens on the calling thread.
+    do {
+      lease.connection = try openReader()
+    } catch {
+      release(lease)
+      throw error
+    }
+    return lease
   }
 
   private func join(
@@ -346,24 +304,24 @@ final class SQLitePoolScheduler: Sendable {
   // MARK: - Releasing
 
   // A reader of an older generation is not kept: the caller's lease drops the last reference to it
-  // after this returns, outside the lock.
+  // after this returns, outside the lock. A read that never opened its reader gives back the slot.
   private func release(_ lease: Lease) {
     let released = state.withLock {
       state -> (wakeups: [Wakeup], barriers: [SQLitePoolWriterBarrier]) in
       var barriers: [SQLitePoolWriterBarrier] = []
       switch lease.kind {
       case .read:
-        if lease.readerGeneration == state.readerGeneration {
-          state.idleReaders.append(lease.connection)
+        if let reader = lease.connection, lease.readerGeneration == state.readerGeneration {
+          state.idleReaders.append(reader)
         } else {
           state.readerCount -= 1
         }
         state.activeOrdinaryAccesses -= 1
       case .concurrentWrite:
-        state.idleWriters.append(lease.connection)
+        state.idleWriters.append(lease.connection!)
         state.activeOrdinaryAccesses -= 1
       case .barrierWrite:
-        state.idleWriters.append(lease.connection)
+        state.idleWriters.append(lease.connection!)
         state.isBarrierWriteActive = false
       }
       if lease.kind != .read {
@@ -378,19 +336,6 @@ final class SQLitePoolScheduler: Sendable {
     // The borrowing closure has completed, including any commit publication it performs.
     for barrier in released.barriers { barrier.writerDidFinish() }
     for wakeup in released.wakeups { wakeup.deliver() }
-  }
-
-  /// Ends a read that never opened the reader it was granted a slot for.
-  private func giveBackReaderSlot(blockingHolder: ThreadID?) {
-    let wakeups = state.withLock { state -> [Wakeup] in
-      state.readerCount -= 1
-      state.activeOrdinaryAccesses -= 1
-      if let blockingHolder {
-        state.blockingHolders.removeAll { $0 == blockingHolder }
-      }
-      return Self.grant(&state)
-    }
-    for wakeup in wakeups { wakeup.deliver() }
   }
 
   // MARK: - Releasing memory
@@ -440,16 +385,10 @@ final class SQLitePoolScheduler: Sendable {
         if waiter.kind == .concurrentWrite {
           state.activeWriterIDs.insert(waiter.id)
           wakeups.append(lend(state.idleWriters.removeLast(), to: waiter, in: &state))
-        } else if let reader = state.idleReaders.popLast() {
-          wakeups.append(lend(reader, to: waiter, in: &state))
         } else {
-          state.readerCount += 1
-          let slot = Grant.readerSlot(
-            id: waiter.id,
-            readerGeneration: state.readerGeneration,
-            blockingHolder: waiter.blockingHolder
-          )
-          wakeups.append(settle(&state, waiter, with: .success(slot)))
+          let reader = state.idleReaders.popLast()
+          if reader == nil { state.readerCount += 1 }
+          wakeups.append(lend(reader, to: waiter, in: &state))
         }
         continue
       }
@@ -471,7 +410,7 @@ final class SQLitePoolScheduler: Sendable {
   }
 
   private static func lend(
-    _ connection: SQLiteSerialConnection,
+    _ connection: SQLiteSerialConnection?,
     to waiter: Waiter,
     in state: inout State
   ) -> Wakeup {
@@ -482,13 +421,13 @@ final class SQLitePoolScheduler: Sendable {
       connection: connection,
       blockingHolder: waiter.blockingHolder
     )
-    return settle(&state, waiter, with: .success(.lease(lease)))
+    return settle(&state, waiter, with: .success(lease))
   }
 
   private static func settle(
     _ state: inout State,
     _ waiter: Waiter,
-    with outcome: Result<Grant, any Error>
+    with outcome: Result<Lease, any Error>
   ) -> Wakeup {
     switch waiter.wake {
     case .asynchronous(.some): break
@@ -498,10 +437,10 @@ final class SQLitePoolScheduler: Sendable {
   }
 
   private func install(
-    _ continuation: CheckedContinuation<Grant, any Error>,
+    _ continuation: CheckedContinuation<Lease, any Error>,
     for id: Int
   ) {
-    let settled = state.withLock { state -> Result<Grant, any Error>? in
+    let settled = state.withLock { state -> Result<Lease, any Error>? in
       if let outcome = state.settled.removeValue(forKey: id) { return outcome }
       if let index = state.waiting.firstIndex(where: { $0.id == id }) {
         state.waiting[index].wake = .asynchronous(continuation)
