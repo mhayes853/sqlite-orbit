@@ -147,7 +147,7 @@ public final class SQLiteSerialConnection: Sendable {
   public nonisolated(nonsending) func withReadConnection<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) async throws -> Result {
-    try await connection.withReadConnection(body)
+    try await connection.perform { try $0.withReadConnection(cancellation: $1, body) }
   }
 
   /// Lends the connection for writing, once every access that arrived before this one is done.
@@ -169,7 +169,7 @@ public final class SQLiteSerialConnection: Sendable {
   public nonisolated(nonsending) func withWriteConnection<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) async throws -> Result {
-    try await connection.withWriteConnection(body)
+    try await connection.perform { try $0.withWriteConnection(cancellation: $1, body) }
   }
 
   /// Lends the connection for reading, blocking the calling thread until the access is done.
@@ -183,7 +183,7 @@ public final class SQLiteSerialConnection: Sendable {
   public func withReadConnectionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) throws -> Result {
-    try connection.withReadConnectionBlocking(body)
+    try connection.performBlocking { try $0.withReadConnection(cancellation: $1, body) }
   }
 
   /// Lends the connection for writing, blocking the calling thread until the access is done.
@@ -198,7 +198,7 @@ public final class SQLiteSerialConnection: Sendable {
   public func withWriteConnectionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) throws -> Result {
-    try connection.withWriteConnectionBlocking(body)
+    try connection.performBlocking { try $0.withWriteConnection(cancellation: $1, body) }
   }
 }
 
@@ -269,37 +269,13 @@ actor SQLiteSerialConnectionActor {
     self.handle = handle
   }
 
-  func withReadConnection<Result: Sendable>(
-    _ body: sending (borrowing SQLiteReadConnection) throws -> Result
-  ) async throws -> Result {
-    try await perform { try $0.withReadConnection(cancellation: $1, body) }
-  }
-
-  func withWriteConnection<Result: Sendable>(
-    _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
-  ) async throws -> Result {
-    try await perform { try $0.withWriteConnection(cancellation: $1, body) }
-  }
-
-  nonisolated func withReadConnectionBlocking<Result: Sendable>(
-    _ body: sending (borrowing SQLiteReadConnection) throws -> Result
-  ) throws -> Result {
-    try performBlocking { try $0.withReadConnection(cancellation: $1, body) }
-  }
-
-  nonisolated func withWriteConnectionBlocking<Result: Sendable>(
-    _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
-  ) throws -> Result {
-    try performBlocking { try $0.withWriteConnection(cancellation: $1, body) }
-  }
-
   // Not an access: it runs no SQL, so it needs neither a cancellation token nor the suspension's
   // tracking. No blocking access can be under way while this runs on the actor.
   func releaseMemory() {
     handle.releaseMemory()
   }
 
-  private nonisolated func performBlocking<Result: Sendable>(
+  nonisolated func performBlocking<Result: Sendable>(
     _ work: sending (inout SQLiteConnection, SQLiteConnectionCancellation?) throws -> Result
   ) throws -> Result {
     #if _runtime(_multithreaded)
@@ -334,7 +310,7 @@ actor SQLiteSerialConnectionActor {
     }
   #endif
 
-  private func perform<Result: Sendable>(
+  func perform<Result: Sendable>(
     _ work: sending (inout SQLiteConnection, SQLiteConnectionCancellation?) throws -> Result
   ) async throws -> Result {
     let token = SQLiteConnectionCancellation()
