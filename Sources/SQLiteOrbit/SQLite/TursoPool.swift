@@ -75,36 +75,12 @@
       )
     }
 
-    /// Runs `body` in a read transaction on one of the pool's reader connections.
-    ///
-    /// The read may overlap concurrent writes already in flight and sees a consistent Turso
-    /// snapshot. A read begun after an awaited write completes observes that write.
-    public func read<Result: Sendable>(
-      _ body: sending (borrowing SQLiteReadTransaction) throws -> Result
-    ) async throws -> Result {
-      try await pool.withReadConnection { connection in
-        try connection.transaction(observer: transactionObservers, body)
-      }
-    }
-
     /// Runs `body` with one reader connection outside a transaction.
     public func readWithoutTransaction<Result: Sendable>(
       _ body: sending (borrowing SQLiteReadConnection) throws -> Result
     ) async throws -> Result {
       try await pool.withReadConnection { connection in
         try connection.withObservation(transactionObservers) { try body(connection) }
-      }
-    }
-
-    /// Runs `body` in an immediate transaction after every earlier pool access has finished.
-    ///
-    /// Requests issued after this one wait behind it until it completes. Use this for schema work
-    /// or another operation that must not overlap concurrent transactions.
-    public func write<Result: Sendable>(
-      _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
-    ) async throws -> Result {
-      try await pool.withWriteConnection { connection in
-        try connection.transaction(observer: transactionObservers, body)
       }
     }
 
@@ -130,33 +106,12 @@
       }
     }
 
-    /// Runs `body` in a read transaction, blocking the calling thread until it finishes.
-    ///
-    /// - Important: Never call this from a task. Blocking a thread of Swift's cooperative pool
-    ///   starves the machinery the rest of the database runs on.
-    public func readBlocking<Result: Sendable>(
-      _ body: sending (borrowing SQLiteReadTransaction) throws -> Result
-    ) throws -> Result {
-      try pool.withReadConnectionBlocking { connection in
-        try connection.transaction(observer: transactionObservers, body)
-      }
-    }
-
     /// Runs `body` with one reader connection outside a transaction, blocking the calling thread.
     public func readWithoutTransactionBlocking<Result: Sendable>(
       _ body: sending (borrowing SQLiteReadConnection) throws -> Result
     ) throws -> Result {
       try pool.withReadConnectionBlocking { connection in
         try connection.withObservation(transactionObservers) { try body(connection) }
-      }
-    }
-
-    /// Runs an immediate transaction as a barrier, blocking the calling thread until it finishes.
-    public func writeBlocking<Result: Sendable>(
-      _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
-    ) throws -> Result {
-      try pool.withWriteConnectionBlocking { connection in
-        try connection.transaction(observer: transactionObservers, body)
       }
     }
 

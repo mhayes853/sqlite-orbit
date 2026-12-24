@@ -50,67 +50,6 @@ public final class SQLiteQueue: OrbitDatabaseWriter, OrbitObservableDatabase {
     )
   }
 
-  /// Runs `body` in a read transaction on the driver's one connection.
-  ///
-  /// - Parameter body: Receives the transaction.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, a ``SQLiteError``, or `CancellationError` when the task was
-  ///   cancelled.
-  public func read<Result: Sendable>(
-    _ body: sending (borrowing SQLiteReadTransaction) throws -> Result
-  ) async throws -> Result {
-    try await connection.withReadConnection { connection in
-      try connection.transaction(observer: transactionObservers, body)
-    }
-  }
-
-  /// Runs `body` in a write transaction, committing it when `body` returns and rolling it back
-  /// when `body` throws.
-  ///
-  /// - Parameter body: Receives the transaction.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, a ``SQLiteError``, or `CancellationError` when the task was
-  ///   cancelled.
-  public func write<Result: Sendable>(
-    _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
-  ) async throws -> Result {
-    try await connection.withWriteConnection { connection in
-      try connection.transaction(observer: transactionObservers, body)
-    }
-  }
-
-  /// Runs `body` in a read transaction, blocking the calling thread until it finishes.
-  ///
-  /// - Important: Never call this from a task, and never from inside another access on this
-  ///   driver — the nested access waits for a connection the outer one still holds.
-  ///
-  /// - Parameter body: Receives the transaction.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, or a ``SQLiteError``.
-  public func readBlocking<Result: Sendable>(
-    _ body: sending (borrowing SQLiteReadTransaction) throws -> Result
-  ) throws -> Result {
-    try connection.withReadConnectionBlocking { connection in
-      try connection.transaction(observer: transactionObservers, body)
-    }
-  }
-
-  /// Runs `body` in a write transaction, blocking the calling thread until it finishes.
-  ///
-  /// - Important: Never call this from a task, and never from inside another access on this
-  ///   driver.
-  ///
-  /// - Parameter body: Receives the transaction.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, or a ``SQLiteError``.
-  public func writeBlocking<Result: Sendable>(
-    _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
-  ) throws -> Result {
-    try connection.withWriteConnectionBlocking { connection in
-      try connection.transaction(observer: transactionObservers, body)
-    }
-  }
-
   /// Runs `body` with the driver's one connection, reading outside a transaction.
   ///
   /// ```swift
