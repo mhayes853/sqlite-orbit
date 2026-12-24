@@ -31,11 +31,17 @@
       guard value.primaryKey == primaryKey else {
         throw OrbitRowIdentityMismatchError()
       }
-      try Self.update(value).execute(transaction)
-      guard transaction.changesCount == 1 else {
-        throw OrbitDatabaseRecordNotFoundError()
-      }
+      try Self.update(value).executeOnExistingRow(transaction)
       return result
+    }
+  }
+
+  extension Statement where QueryValue == () {
+    /// Executes a statement that writes one row, throwing ``OrbitDatabaseRecordNotFoundError`` when
+    /// the row is not there.
+    func executeOnExistingRow(_ transaction: borrowing SQLiteWriteTransaction) throws {
+      try execute(transaction)
+      guard transaction.changesCount == 1 else { throw OrbitDatabaseRecordNotFoundError() }
     }
   }
 #endif
