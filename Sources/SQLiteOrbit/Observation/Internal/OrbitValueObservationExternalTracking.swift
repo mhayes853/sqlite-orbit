@@ -57,7 +57,7 @@ final class ExternalTracking: Sendable {
     ) throws -> ExternalCapture<Output> {
       let cancellation = ObservationCancellation()
       let dependencies = ExternalDependencies(
-        detachment: OrbitSubscription { cancellation.detach() },
+        onDetach: { cancellation.detach() },
         onChange: { [weak self] in
           self?.changeHandler.withLock { $0 }?()
         }
@@ -101,14 +101,14 @@ final class ExternalDependencies: Sendable {
   }
 
   private let phase = Lock(Phase.captured)
-  private let detachment: OrbitSubscription
+  private let onDetach: @Sendable () -> Void
   private let onChange: @Sendable () -> Void
 
   init(
-    detachment: OrbitSubscription,
+    onDetach: @escaping @Sendable () -> Void,
     onChange: @escaping @Sendable () -> Void
   ) {
-    self.detachment = detachment
+    self.onDetach = onDetach
     self.onChange = onChange
   }
 
@@ -141,7 +141,7 @@ final class ExternalDependencies: Sendable {
       }
       return false
     }
-    if shouldDetach { detachment.cancel() }
+    if shouldDetach { onDetach() }
   }
 
   deinit { cancel() }
@@ -149,50 +149,24 @@ final class ExternalDependencies: Sendable {
 
 // MARK: - Detecting mutations during OrbitExternalValue reads
 
-struct ExternalAccess: Sendable {
-  struct Version: Equatable, Sendable {
-    let member: UInt64
-    let replacement: UInt64
-  }
+final class ExternalAccessRecorder: Sendable {
+  @TaskLocal private static var current: ExternalAccessRecorder?
 
-  let id: ObjectIdentifier
-  let version: Version
-  let isCurrent: @Sendable () -> Bool
-
-  func record() {
-    ExternalAccessContext.recorder?.record(self)
-  }
-}
-
-private final class ExternalAccessRecorder: Sendable {
-  private struct State: Sendable {
-    var accesses = [ObjectIdentifier: ExternalAccess]()
-    var changedWhileRecording = false
-  }
-
-  private let state = Lock(State())
+  private let checks = Lock<[@Sendable () -> Bool]>([])
 
   func recording<Result>(_ operation: () throws -> Result) rethrows -> Result {
-    try ExternalAccessContext.$recorder.withValue(self, operation: operation)
+    try Self.$current.withValue(self, operation: operation)
   }
 
-  func record(_ access: ExternalAccess) {
-    state.withLock { state in
-      if let previous = state.accesses[access.id], previous.version != access.version {
-        state.changedWhileRecording = true
-      }
-      state.accesses[access.id] = access
-    }
+  static func record(_ makeCheck: () -> @Sendable () -> Bool) {
+    guard let recorder = current else { return }
+    let check = makeCheck()
+    recorder.checks.withLock { $0.append(check) }
   }
 
   var areCurrent: Bool {
-    let snapshot = state.withLock { ($0.changedWhileRecording, Array($0.accesses.values)) }
-    return !snapshot.0 && snapshot.1.allSatisfy { $0.isCurrent() }
+    checks.withLock { $0 }.allSatisfy { $0() }
   }
-}
-
-private enum ExternalAccessContext {
-  @TaskLocal static var recorder: ExternalAccessRecorder?
 }
 
 #if canImport(Observation)

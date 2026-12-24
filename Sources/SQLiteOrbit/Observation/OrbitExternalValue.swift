@@ -34,43 +34,19 @@
   @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
   @dynamicMemberLookup
   public final class OrbitExternalValue<Wrapped: Sendable>: Observable, Sendable {
-    private struct Box: Sendable {
-      let value: any Sendable
-    }
-
-    private struct ObservationRoot {
-      var value: Wrapped
-
-      subscript<Member: Sendable>(_ keyPath: WritableKeyPath<Wrapped, Member>) -> Box {
-        get { Box(value: value[keyPath: keyPath]) }
-        set { value[keyPath: keyPath] = newValue.value as! Member }
-      }
-    }
-
     private typealias MemberPath<Member: Sendable> =
       SendableKeyPath<WritableKeyPath<Wrapped, Member>>
-    private typealias ObservedPath = SendableKeyPath<WritableKeyPath<ObservationRoot, Box>>
-
-    // Besides counting mutations, each token gives one field a stable Sendable identity.
-    private final class VersionToken: Sendable {
-      private let storage = Lock(UInt64.zero)
-
-      var value: UInt64 { storage.withLock { $0 } }
-
-      func increment() {
-        storage.withLock { $0 &+= 1 }
-      }
-    }
+    private typealias ObservedPath = SendableKeyPath<PartialKeyPath<Wrapped>>
 
     private struct State {
       var value: Wrapped
-      var memberVersions = [ObservedPath: VersionToken]()
+      var valueVersion: UInt64 = 0
+      var replacementVersion: UInt64 = 0
+      var memberVersions = [ObservedPath: UInt64]()
     }
 
     private let registrar = ObservationRegistrar()
     private let state: Lock<State>
-    private let valueVersion = VersionToken()
-    private let replacementVersion = VersionToken()
 
     /// Creates an external value holding `value`.
     ///
@@ -86,16 +62,11 @@
     public var value: Wrapped {
       get {
         registrar.access(self, keyPath: \.value)
-        let read = state.withLock {
-          ($0.value, valueVersion.value)
+        let (value, version) = state.withLock { ($0.value, $0.valueVersion) }
+        ExternalAccessRecorder.record {
+          { [self] in state.withLock { $0.valueVersion == version } }
         }
-        ExternalAccess(
-          id: ObjectIdentifier(valueVersion),
-          version: .init(member: read.1, replacement: 0),
-          isCurrent: { [valueVersion] in valueVersion.value == read.1 }
-        )
-        .record()
-        return read.0
+        return value
       }
       set { update { $0 = newValue } }
       _modify {
@@ -111,33 +82,26 @@
     ) -> Member {
       get {
         let memberPath = MemberPath(keyPath)
-        let path = boxedPath(for: memberPath)
-        let modelPath = modelKeyPath(for: path)
+        let observedPath = ObservedPath(keyPath)
+        let modelPath = (\OrbitExternalValue<Wrapped>.value).appending(path: keyPath)
         registrar.access(self, keyPath: \.replacementEpoch)
         registrar.access(self, keyPath: modelPath)
-        let read = state.withLock { state in
-          let memberVersion = Self.memberVersion(for: path, in: &state)
-          return (
+        let (value, memberVersion, replacementVersion) = state.withLock { state in
+          (
             state.value[keyPath: memberPath.value],
-            memberVersion,
-            memberVersion.value,
-            replacementVersion.value
+            state.memberVersions[observedPath, default: 0],
+            state.replacementVersion
           )
         }
-        let version = ExternalAccess.Version(
-          member: read.2,
-          replacement: read.3
-        )
-        ExternalAccess(
-          id: ObjectIdentifier(read.1),
-          version: version,
-          isCurrent: { [memberVersion = read.1, replacementVersion] in
-            memberVersion.value == version.member
-              && replacementVersion.value == version.replacement
+        ExternalAccessRecorder.record {
+          { [self] in
+            state.withLock {
+              $0.memberVersions[observedPath, default: 0] == memberVersion
+                && $0.replacementVersion == replacementVersion
+            }
           }
-        )
-        .record()
-        return read.0
+        }
+        return value
       }
       set { update(keyPath) { $0 = newValue } }
       _modify {
@@ -162,8 +126,8 @@
       }
       try state.withLock { state in
         defer {
-          valueVersion.increment()
-          replacementVersion.increment()
+          state.valueVersion &+= 1
+          state.replacementVersion &+= 1
         }
         try operation(&state.value)
       }
@@ -175,8 +139,8 @@
       _ operation: (inout Member) throws -> Void
     ) rethrows {
       let memberPath = MemberPath(keyPath)
-      let path = boxedPath(for: memberPath)
-      let modelPath = modelKeyPath(for: path)
+      let observedPath = ObservedPath(keyPath)
+      let modelPath = (\OrbitExternalValue<Wrapped>.value).appending(path: keyPath)
       registrar.willSet(self, keyPath: modelPath)
       registrar.willSet(self, keyPath: \.value)
       defer {
@@ -185,42 +149,15 @@
       }
       try state.withLock { state in
         defer {
-          valueVersion.increment()
-          Self.memberVersion(for: path, in: &state).increment()
+          state.valueVersion &+= 1
+          state.memberVersions[observedPath, default: 0] &+= 1
         }
         try operation(&state.value[keyPath: memberPath.value])
       }
     }
 
-    // This property exists only to give each wrapped member a stable, type-erased key path for
-    // ObservationRegistrar. The registrar never evaluates it.
-    private var observationRoot: ObservationRoot {
-      get { state.withLock { ObservationRoot(value: $0.value) } }
-      set { state.withLock { $0.value = newValue.value } }
-    }
-
     // Member reads also observe this key. Only whole-value mutations announce it, which lets a
     // replacement invalidate every member without retaining every key path ever accessed.
     private var replacementEpoch: UInt8 { 0 }
-
-    private func boxedPath<Member: Sendable>(for path: MemberPath<Member>) -> ObservedPath {
-      ObservedPath(\ObservationRoot.[path.value])
-    }
-
-    private func modelKeyPath(
-      for path: ObservedPath
-    ) -> KeyPath<OrbitExternalValue<Wrapped>, Box> {
-      (\OrbitExternalValue<Wrapped>.observationRoot).appending(path: path.value)
-    }
-
-    private static func memberVersion(
-      for path: ObservedPath,
-      in state: inout State
-    ) -> VersionToken {
-      if let version = state.memberVersions[path] { return version }
-      let version = VersionToken()
-      state.memberVersions[path] = version
-      return version
-    }
   }
 #endif
