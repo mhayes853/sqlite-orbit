@@ -79,7 +79,6 @@ public struct OrbitValueObservationSequence<Element: Sendable>: AsyncSequence, S
   ///
   /// - Returns: An iterator that ends its subscription when it is released.
   public func makeAsyncIterator() -> AsyncIterator {
-    let holder = OrbitValueObservationSubscriptionHolder()
     let subscribe = self.subscribe
     let stream = AsyncThrowingStream<Element, any Error>(
       bufferingPolicy: self.bufferingPolicy.streamPolicy()
@@ -89,11 +88,12 @@ public struct OrbitValueObservationSequence<Element: Sendable>: AsyncSequence, S
           { continuation.finish(throwing: $0) },
           { continuation.yield($0) }
         )
-        holder.store(subscription)
+        // The stream cannot be terminated by its consumer before this closure returns, and an
+        // observation that has already failed has let go of its subscription.
+        continuation.onTermination = { _ in subscription.cancel() }
       } catch {
         continuation.finish(throwing: error)
       }
-      continuation.onTermination = { _ in holder.cancel() }
     }
     return AsyncIterator(base: stream.makeAsyncIterator())
   }
@@ -132,32 +132,5 @@ public struct OrbitValueObservationSequence<Element: Sendable>: AsyncSequence, S
     ) async throws(any Error) -> Element? {
       try await self.base.next(isolation: actor)
     }
-  }
-}
-
-private final class OrbitValueObservationSubscriptionHolder: Sendable {
-  private struct State: Sendable {
-    var subscription: OrbitSubscription?
-    var isCancelled = false
-  }
-
-  private let state = Lock(State())
-
-  func store(_ subscription: OrbitSubscription) {
-    let cancelImmediately = state.withLock { state in
-      if state.isCancelled { return true }
-      state.subscription = subscription
-      return false
-    }
-    if cancelImmediately { subscription.cancel() }
-  }
-
-  func cancel() {
-    let subscription = state.withLock { state in
-      state.isCancelled = true
-      defer { state.subscription = nil }
-      return state.subscription
-    }
-    subscription?.cancel()
   }
 }
