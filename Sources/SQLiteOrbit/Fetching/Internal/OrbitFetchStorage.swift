@@ -172,35 +172,26 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
     // assignment chooses a scheduler of its own, which a rebuilt declaration must not undo, just as
     // it does not undo the source.
     var schedulerFollowsDeclaration = true
-    var subscription: OrbitSubscription?
-    var lifetime: OrbitFetchLoadLifetime?
+    var active = ActiveObservation()
     var hasStarted = false
     var generation: UInt64 = 0
     var observers = IdentifiedRegistry<@Sendable () -> Void>()
-    var firstResult: OrbitOneShotSignal?
     var swiftUIObservation: OrbitSubscription?
 
-    /// What a replaced observation leaves behind, so that cancelling it and completing the load
-    /// that was waiting on it happen after the lock is released.
-    struct InvalidatedObservation {
-      let subscription: OrbitSubscription?
-      let firstResult: OrbitOneShotSignal?
-      let lifetime: OrbitFetchLoadLifetime?
+    /// What the current observation holds. A replaced one is taken out of the state whole, so that
+    /// cancelling it and completing the load that was waiting on it happen after the lock is
+    /// released.
+    struct ActiveObservation {
+      var subscription: OrbitSubscription?
+      var firstResult: OrbitOneShotSignal?
+      var lifetime: OrbitFetchLoadLifetime?
     }
 
-    mutating func invalidateObservation() -> InvalidatedObservation {
+    mutating func invalidateObservation() -> ActiveObservation {
       generation &+= 1
       isLoading = false
-      defer {
-        subscription = nil
-        firstResult = nil
-        lifetime = nil
-      }
-      return InvalidatedObservation(
-        subscription: subscription,
-        firstResult: firstResult,
-        lifetime: lifetime
-      )
+      defer { active = ActiveObservation() }
+      return active
     }
   }
 
@@ -236,11 +227,9 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
   }
 
   deinit {
-    let (subscription, lifetime) = state.withLock { state in
-      (state.subscription, state.lifetime)
-    }
-    subscription?.cancel()
-    lifetime?.finish(.success(()))
+    let active = state.withLock { $0.active }
+    active.subscription?.cancel()
+    active.lifetime?.finish(.success(()))
   }
 
   // MARK: - Reading
@@ -361,7 +350,7 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
   /// Stops observing, keeping the value the observation last produced.
   /// A load token may only detach the generation that it started.
   func detach(generation: UInt64? = nil) {
-    let invalidated = state.withLock { state -> State.InvalidatedObservation? in
+    let invalidated = state.withLock { state -> State.ActiveObservation? in
       guard generation == nil || state.generation == generation else { return nil }
       state.source = nil
       state.binding = nil
@@ -431,7 +420,7 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
   /// - Parameter replace: Updates the state under the lock, returning whether it replaced anything.
   private func replaceObservation(_ replace: (inout State) -> Bool) {
     let replaced = state.withLock {
-      state -> (invalidated: State.InvalidatedObservation, wasObserving: Bool)? in
+      state -> (invalidated: State.ActiveObservation, wasObserving: Bool)? in
       guard replace(&state) else { return nil }
       let invalidated = state.invalidateObservation()
       state.hasStarted = false
@@ -445,7 +434,7 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
   }
 
   /// Ends a replaced observation, outside the lock that replaced it.
-  private func finish(_ invalidated: State.InvalidatedObservation) {
+  private func finish(_ invalidated: State.ActiveObservation) {
     invalidated.subscription?.cancel()
     invalidated.firstResult?.finish(.failure(CancellationError()))
     invalidated.lifetime?.finish(.success(()))
@@ -468,7 +457,7 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
         source: OrbitFetchSource<Value>,
         generation: UInt64,
         lifetime: OrbitFetchLoadLifetime,
-        invalidated: State.InvalidatedObservation
+        invalidated: State.ActiveObservation
       )? in
       if let source {
         state.source = source
@@ -480,12 +469,12 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
       let invalidated = state.invalidateObservation()
       state.hasStarted = true
       state.isLoading = true
-      state.firstResult = signal
+      state.active.firstResult = signal
       let generation = state.generation
       let lifetime = OrbitFetchLoadLifetime { [weak self] in
         self?.detach(generation: generation)
       }
-      state.lifetime = lifetime
+      state.active.lifetime = lifetime
       return (source, generation, lifetime, invalidated)
     }
     guard let (source, generation, lifetime, invalidated) = starting else { return nil }
@@ -507,15 +496,15 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
         onUpdate: { [weak self] update in
           switch update {
           case .emitted(let change):
-            self?.receive(.success(change.value), generation: generation)
+            self?.receive(.success(.some(change.value)), generation: generation)
           case .noEmission:
-            self?.receiveInitialFetchCompletion(generation: generation)
+            self?.receive(.success(nil), generation: generation)
           }
         }
       )
       let isStale = state.withLock { state -> Bool in
         guard state.generation == generation else { return true }
-        state.subscription = subscription
+        state.active.subscription = subscription
         return false
       }
       if isStale { subscription.cancel() }
@@ -525,47 +514,31 @@ final class OrbitFetchStorage<Value: Sendable>: Sendable {
     return (generation, lifetime)
   }
 
-  private func receive(_ result: Result<Value, any Error>, generation: UInt64) {
-    var signal: OrbitOneShotSignal?
-    var lifetime: OrbitFetchLoadLifetime?
-    let didAccept = registrar.withMutation {
-      state.withLock { state -> Bool in
-        guard state.generation == generation else { return false }
+  /// Takes what the observation delivered: a value, an error that ended it, or `nil` for a
+  /// successful read whose value its reducer suppressed, which only matters to an initial read.
+  private func receive(_ result: Result<Value?, any Error>, generation: UInt64) {
+    let accepted = registrar.withMutation {
+      state.withLock { state -> State.ActiveObservation? in
+        guard state.generation == generation else { return nil }
         switch result {
-        case .success(let value):
+        case .success(let value?):
           state.value = value
+          state.loadError = nil
+        case .success(nil):
+          guard state.isLoading else { return nil }
           state.loadError = nil
         case .failure(let error):
           state.loadError = error
-          lifetime = state.lifetime
         }
         state.isLoading = false
-        signal = state.firstResult
-        state.firstResult = nil
-        return true
+        defer { state.active.firstResult = nil }
+        return state.active
       }
     }
-    guard didAccept else { return }
-    signal?.finish(result.map { _ in () })
-    lifetime?.finish(result.map { _ in () })
-    notifyObservers()
-  }
-
-  /// Finishes a successful initial read whose observation reducer suppressed its value.
-  private func receiveInitialFetchCompletion(generation: UInt64) {
-    var signal: OrbitOneShotSignal?
-    let didAccept = registrar.withMutation {
-      state.withLock { state -> Bool in
-        guard state.generation == generation, state.isLoading else { return false }
-        state.isLoading = false
-        state.loadError = nil
-        signal = state.firstResult
-        state.firstResult = nil
-        return true
-      }
-    }
-    guard didAccept else { return }
-    signal?.finish(.success(()))
+    guard let accepted else { return }
+    let outcome = result.map { _ in () }
+    accepted.firstResult?.finish(outcome)
+    if case .failure = outcome { accepted.lifetime?.finish(outcome) }
     notifyObservers()
   }
 
