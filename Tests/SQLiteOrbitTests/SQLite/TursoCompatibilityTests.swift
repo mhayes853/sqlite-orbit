@@ -454,6 +454,8 @@
 
   @Test
   func tursoReportsFeaturesItCannotProvide() {
+    #expect(SQLiteLibrary.turso.connections.releaseMemory == nil)
+
     var hardened = SQLiteConfiguration.turso
     hardened.isTrustedSchemaEnabled = false
     #expect(throws: SQLiteFeatureUnavailableError.self) {

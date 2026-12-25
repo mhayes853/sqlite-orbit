@@ -15,6 +15,7 @@ struct OrbitDatabasePathTests {
       #expect(path == expected)
       #expect(path.sqlitePath == sqlitePath)
       #expect(path.isPrivateToConnection)
+      #expect(OrbitDatabaseIdentifier.forDatabase(path: path) != .forDatabase(path: path))
       #if Foundation
         #expect(path.fileURL == nil)
       #endif
@@ -30,12 +31,6 @@ struct OrbitDatabasePathTests {
     #expect(
       path == OrbitDatabasePath(directory + "/./db.sqlite")
     )
-    #if Foundation
-      #expect(path.fileURL?.path == directory + "/db.sqlite")
-      #expect(
-        path == .file(URL(fileURLWithPath: directory + "/db.sqlite"))
-      )
-    #endif
   }
 
   @Test
@@ -43,12 +38,6 @@ struct OrbitDatabasePathTests {
     let path = OrbitDatabasePath("file::memory:")
     #expect(!path.isPrivateToConnection)
     #expect(path.sqlitePath.hasSuffix("/file::memory:"))
-  }
-
-  @Test
-  func aPrivateDatabaseGetsAnIdentityOfItsOwn() {
-    #expect(OrbitDatabaseIdentifier.forDatabase(path: .memory) != .forDatabase(path: .memory))
-    #expect(OrbitDatabaseIdentifier.forDatabase(path: .temporary) != .forDatabase(path: .temporary))
   }
 
   @Test

@@ -68,7 +68,7 @@ struct FileSystemTests {
         ("/C:/a/b", "C:/a/b"),
         (#"\\server\share\db"#, "//server/share/db"),
         ("//server/share/a/../db", "//server/share/db"),
-        (#"\\?\C:\a\b"#, "C:/a/b"),
+        (#"\\?\C:\a\b"#, "C:/a/b")
       ]
       for (path, standardized) in cases {
         #expect(FilePath(path).standardized().string == standardized, "\(path)")
@@ -258,7 +258,6 @@ struct FileSystemTests {
         )
       }
       #expect(OrbitDatabasePath("db.sqlite").fileURL?.path == directory + "/db.sqlite")
-      #expect(OrbitDatabasePath.memory.fileURL == nil)
     }
 
     #if canImport(Darwin) || os(Linux) || os(Android)
