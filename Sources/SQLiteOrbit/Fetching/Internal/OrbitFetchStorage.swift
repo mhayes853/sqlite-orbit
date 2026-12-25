@@ -1,10 +1,8 @@
 /// The database a fetch source reads from, and whether the property may also write to it.
 ///
 /// Every database a property resolves for itself — from the SwiftUI environment or from
-/// ``OrbitDefaultDatabase`` — is an ``OrbitObservableDatabaseWriter``. Only a read-only property's
-/// explicit `database:` argument can be a reader alone, and a read-only property never writes. Keeping
-/// the distinction in the type is what lets ``Row`` and ``SingleRow`` write to the database they read
-/// from without a runtime cast.
+/// ``OrbitDefaultDatabase`` — is an ``OrbitObservableDatabaseWriter``. Only a property's explicit
+/// `database:` argument can be a reader alone, and only a read-only property accepts one that is.
 enum OrbitFetchDatabase: Sendable {
   case reader(any OrbitObservableDatabase)
   case writer(any OrbitObservableDatabaseWriter)
@@ -19,8 +17,10 @@ enum OrbitFetchDatabase: Sendable {
 
   /// The database to write to, when the property was given one it may write to.
   var writer: (any OrbitObservableDatabaseWriter)? {
-    guard case .writer(let database) = self else { return nil }
-    return database
+    switch self {
+    case .reader(let database): database as? any OrbitObservableDatabaseWriter
+    case .writer(let database): database
+    }
   }
 }
 
@@ -231,9 +231,9 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
   /// Mutable fetch properties call this instead of resolving the default independently, because a
   /// SwiftUI environment database may have replaced it after the property was created.
   ///
-  /// Only a storage made with ``make(value:request:writableDatabase:scheduler:)`` may call this.
-  /// Every database such a storage can resolve is a writer, so finding a reader is a programmer
-  /// error rather than a condition to report.
+  /// Only a storage whose explicit database, if it has one, is a writer may call this, as ``Row``
+  /// and ``SingleRow`` ensure. Finding a reader is a programmer error rather than a condition to
+  /// report.
   func databaseForWriting() -> any OrbitObservableDatabaseWriter {
     attachIfNeeded(database: nil)
     guard let database = state.withLock({ $0.database }) else {
@@ -502,25 +502,6 @@ extension OrbitFetchStorage {
       value: value,
       observation: request.observation(),
       database: database.map { .reader($0) },
-      sourceID: { OrbitFetchSourceID(request: request, database: $0) },
-      scheduler: scheduler
-    )
-  }
-
-  /// Creates a storage that observes `request` and can hand its database out for writing.
-  ///
-  /// Every database this storage can resolve is a writer, which is what
-  /// ``databaseForWriting()`` relies on.
-  static func make(
-    value: Value,
-    request: some OrbitFetchKeyRequest<Value>,
-    writableDatabase database: (any OrbitObservableDatabaseWriter)?,
-    scheduler: any OrbitValueObservationScheduler = OrbitImmediateValueObservationScheduler()
-  ) -> OrbitFetchStorage<Value> {
-    make(
-      value: value,
-      observation: request.observation(),
-      database: database.map { .writer($0) },
       sourceID: { OrbitFetchSourceID(request: request, database: $0) },
       scheduler: scheduler
     )

@@ -53,7 +53,7 @@
           value: nil,
           request: Value.all.starSelect.find(Value.PrimaryKey(queryOutput: primaryKey))
             .firstRowRequest(),
-          writableDatabase: database,
+          database: database,
           scheduler: scheduler
         )
       )

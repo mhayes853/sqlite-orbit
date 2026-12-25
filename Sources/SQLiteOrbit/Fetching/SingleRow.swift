@@ -46,7 +46,7 @@
         fetch: .make(
           value: Value.defaultValue,
           request: OrbitFetchSingleRowRequest<Value>(),
-          writableDatabase: database,
+          database: database,
           scheduler: scheduler
         )
       )
