@@ -32,41 +32,25 @@
 
 /// A finite snapshot of writers that were still active when another writer finished.
 final class SQLitePoolWriterBarrier: OrbitDatabaseWriterBarrier {
-  private struct State {
-    var remainingWriters: Int
-    var continuations: [CheckedContinuation<Void, Never>] = []
-  }
-
-  private let state: Lock<State>
+  private let remainingWriters: Lock<Int>
+  private let finished = OneShot<Void>()
 
   init(writerCount: Int) {
-    state = Lock(State(remainingWriters: writerCount))
+    remainingWriters = Lock(writerCount)
   }
 
-  var hasActiveWriters: Bool {
-    state.withLock { $0.remainingWriters > 0 }
-  }
+  var hasActiveWriters: Bool { finished.result == nil }
 
-  func wait() async {
-    await withCheckedContinuation { continuation in
-      let isFinished = state.withLock { state in
-        guard state.remainingWriters > 0 else { return true }
-        state.continuations.append(continuation)
-        return false
-      }
-      if isFinished { continuation.resume() }
-    }
-  }
+  // Nothing finishes the signal with an error.
+  func wait() async { try? await finished.wait() }
 
   func writerDidFinish() {
-    let continuations = state.withLock { state -> [CheckedContinuation<Void, Never>] in
-      precondition(state.remainingWriters > 0)
-      state.remainingWriters -= 1
-      guard state.remainingWriters == 0 else { return [] }
-      defer { state.continuations.removeAll() }
-      return state.continuations
+    let isLast = remainingWriters.withLock { remaining in
+      precondition(remaining > 0)
+      remaining -= 1
+      return remaining == 0
     }
-    for continuation in continuations { continuation.resume() }
+    if isLast { finished.finish(.success(())) }
   }
 }
 
