@@ -281,23 +281,17 @@ actor SQLiteSerialConnectionActor {
     #if _runtime(_multithreaded)
       // `sync` runs the work as this actor's executor. Hopping onto the actor is impossible for
       // a closure the caller only lent us.
-      return try executor.sync { try trackingSuspension { try work(&handle, nil) } }
+      return try executor.sync { try access(cancellation: nil, work) }
     #else
-      return try withConnectionAccess { try trackingSuspension { try work(&handle, nil) } }
+      return try access(cancellation: nil, work)
     #endif
   }
 
-  private nonisolated func trackingSuspension<Result>(
-    _ work: () throws -> Result
+  private nonisolated func access<Result>(
+    cancellation: SQLiteConnectionCancellation?,
+    _ work: (inout SQLiteConnection, SQLiteConnectionCancellation?) throws -> Result
   ) throws -> Result {
-    guard let suspension else { return try work() }
-    return try suspension.trackingAccess(interrupt: interrupt, work)
-  }
-
-  #if !_runtime(_multithreaded)
-    private nonisolated func withConnectionAccess<Result>(
-      _ work: () throws -> Result
-    ) rethrows -> Result {
+    #if !_runtime(_multithreaded)
       isAccessing.withLock { isAccessing in
         precondition(
           !isAccessing,
@@ -306,9 +300,10 @@ actor SQLiteSerialConnectionActor {
         isAccessing = true
       }
       defer { isAccessing.withLock { $0 = false } }
-      return try work()
-    }
-  #endif
+    #endif
+    guard let suspension else { return try work(&handle, cancellation) }
+    return try suspension.trackingAccess(interrupt: interrupt) { try work(&handle, cancellation) }
+  }
 
   func perform<Result: Sendable>(
     _ work: sending (inout SQLiteConnection, SQLiteConnectionCancellation?) throws -> Result
@@ -318,11 +313,7 @@ actor SQLiteSerialConnectionActor {
       return try await withTaskCancellationHandler {
         // A task may have been cancelled while waiting to enter the actor.
         try Task.checkCancellation()
-        #if _runtime(_multithreaded)
-          return try trackingSuspension { try work(&handle, token) }
-        #else
-          return try withConnectionAccess { try trackingSuspension { try work(&handle, token) } }
-        #endif
+        return try access(cancellation: token, work)
       } onCancel: {
         token.cancel()
       }
