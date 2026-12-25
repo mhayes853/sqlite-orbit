@@ -846,7 +846,7 @@ public struct SQLiteConnectionAccess: ~Copyable, ~Escapable {
     private static func configured(
       _ library: Self,
       name: String,
-      fileSharing: FileSharing,
+      fileSharing: FileSharing = .multipleProcesses,
       isForeignKeyCheckAvailable: Bool = true
     ) -> Self {
       var library = library
@@ -873,17 +873,12 @@ public struct SQLiteConnectionAccess: ~Copyable, ~Escapable {
     /// The SQLite library supplied by the operating system.
     public static let system: Self = {
       #if canImport(Darwin)
-        var library = configured(
-          #sqliteLibrary(),
-          name: "system SQLite",
-          fileSharing: .multipleProcesses
-        )
+        var library = configured(#sqliteLibrary(), name: "system SQLite")
         library.extensions = .appleSystem
       #else
         var library = configured(
           #sqliteLibrary(apis: [.standard, .autoExtensions]),
-          name: "system SQLite",
-          fileSharing: .multipleProcesses
+          name: "system SQLite"
         )
       #endif
       library.connections.setLastInsertedRowID = sqlite3_set_last_insert_rowid
@@ -899,8 +894,7 @@ public struct SQLiteConnectionAccess: ~Copyable, ~Escapable {
     public static let sqlCipher: Self = {
       var library = configured(
         #sqliteLibrary(apis: [.standard, .encryption, .autoExtensions]),
-        name: "SQLCipher",
-        fileSharing: .multipleProcesses
+        name: "SQLCipher"
       )
       library.connections.setLastInsertedRowID = sqlite3_set_last_insert_rowid
       library.connections.releaseMemory = sqlite3_db_release_memory
