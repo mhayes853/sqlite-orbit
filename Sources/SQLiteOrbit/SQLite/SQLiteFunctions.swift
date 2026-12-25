@@ -180,10 +180,8 @@ extension SQLiteConnectionAccess {
           values: arguments,
           api: functions.callbacks.argument
         )
-        do {
-          try body(arguments).result(context, using: functions.callbacks.result)
-        } catch {
-          orbitResultError(error, context, using: functions.callbacks.result)
+        orbitReportingErrors(to: context, using: functions.callbacks.result) {
+          try body(arguments).result(context, using: $0)
         }
       },
       xDestroy: { Box<SQLiteScalarFunctionBody>.release($0) }
@@ -224,21 +222,17 @@ extension SQLiteConnectionAccess {
           values: arguments,
           api: functions.callbacks.argument
         )
-        do {
+        orbitReportingErrors(to: context, using: functions.callbacks.result) { _ in
           try AggregateFunctionInvocation.current(in: context, library: library)
             .accumulator.step(arguments)
-        } catch {
-          orbitResultError(error, context, using: functions.callbacks.result)
         }
       },
       xFinal: { context in
         let library = SQLiteCurrentLibrary.current
         let functions = library.pointee.aggregateFunctions!
         let invocation = AggregateFunctionInvocation.current(in: context, library: library)
-        do {
-          try invocation.accumulator.finish().result(context, using: functions.callbacks.result)
-        } catch {
-          orbitResultError(error, context, using: functions.callbacks.result)
+        orbitReportingErrors(to: context, using: functions.callbacks.result) {
+          try invocation.accumulator.finish().result(context, using: $0)
         }
         Unmanaged.passUnretained(invocation).release()
       },
@@ -278,14 +272,5 @@ extension SQLiteConnectionAccess {
       )
     }
     try sqlite.check(code, on: sqliteConnection)
-  }
-
-  borrowing func install<Group>(
-    _ feature: SQLiteLibraryFeature,
-    providedBy group: Group?,
-    _ body: () -> Int32
-  ) throws {
-    _ = try sqlite.require(group, for: feature)
-    try sqlite.check(body(), on: sqliteConnection)
   }
 }

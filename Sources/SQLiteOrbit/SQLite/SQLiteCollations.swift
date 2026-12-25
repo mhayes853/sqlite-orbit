@@ -58,39 +58,37 @@ extension SQLiteConnectionAccess {
     guard !name.utf8.contains(0) else {
       throw SQLiteError(code: .misuse, message: "Invalid collation name")
     }
-    try install(.collations, providedBy: sqlite.collations) {
-      let box = Box<SQLiteCollationComparator>.retain(compare)
-      let code = name.withCString { name in
-        sqlite.collations!
-          .create(
-            sqliteConnection,
-            name,
-            SQLiteFunctionFlags.utf8.rawValue,
-            box,
-            { box, lhsCount, lhs, rhsCount, rhs in
-              // A comparator is handed its user data directly, so it is the one callback that
-              // needs nothing from the build that called it.
-              let compare = Box<SQLiteCollationComparator>.value(in: box)
-              switch compare(
-                UnsafeRawBufferPointer(start: lhs, count: Int(lhsCount)),
-                UnsafeRawBufferPointer(start: rhs, count: Int(rhsCount))
-              ) {
-              case .ascending: return -1
-              case .same: return 0
-              case .descending: return 1
-              }
-            },
-            { Box<SQLiteCollationComparator>.release($0) }
-          )
-      }
-      // A registration that fails takes the collation with it, and SQLite only calls the
-      // destructor of one that succeeded — unlike `sqlite3_create_function_v2`, which calls it
-      // either way.
-      if code != SQLiteResultCode.ok.rawValue {
-        Box<SQLiteCollationComparator>.release(box)
-      }
-      return code
+    let collations = try sqlite.require(sqlite.collations, for: .collations)
+    let box = Box<SQLiteCollationComparator>.retain(compare)
+    let code = name.withCString { name in
+      collations.create(
+        sqliteConnection,
+        name,
+        SQLiteFunctionFlags.utf8.rawValue,
+        box,
+        { box, lhsCount, lhs, rhsCount, rhs in
+          // A comparator is handed its user data directly, so it is the one callback that
+          // needs nothing from the build that called it.
+          let compare = Box<SQLiteCollationComparator>.value(in: box)
+          switch compare(
+            UnsafeRawBufferPointer(start: lhs, count: Int(lhsCount)),
+            UnsafeRawBufferPointer(start: rhs, count: Int(rhsCount))
+          ) {
+          case .ascending: return -1
+          case .same: return 0
+          case .descending: return 1
+          }
+        },
+        { Box<SQLiteCollationComparator>.release($0) }
+      )
     }
+    // A registration that fails takes the collation with it, and SQLite only calls the
+    // destructor of one that succeeded — unlike `sqlite3_create_function_v2`, which calls it
+    // either way.
+    if code != SQLiteResultCode.ok.rawValue {
+      Box<SQLiteCollationComparator>.release(box)
+    }
+    try sqlite.check(code, on: sqliteConnection)
   }
 }
 

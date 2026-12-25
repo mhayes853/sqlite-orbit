@@ -3,12 +3,12 @@ typealias SQLiteScalarFunctionBody =
 
 typealias SQLiteAggregateAccumulatorFactory = @Sendable () -> any SQLiteAggregateAccumulator
 
-func orbitResultError(
-  _ error: any Error,
-  _ context: OpaquePointer?,
-  using result: SQLiteLibrary.FunctionCallbacks.Result
+func orbitReportingErrors(
+  to context: OpaquePointer?,
+  using result: SQLiteLibrary.FunctionCallbacks.Result,
+  _ body: (SQLiteLibrary.FunctionCallbacks.Result) throws -> Void
 ) {
-  "\(error)".withCString { result.error(context, $0, -1) }
+  do { try body(result) } catch { "\(error)".withCString { result.error(context, $0, -1) } }
 }
 
 extension OrbitDatabaseValue {
