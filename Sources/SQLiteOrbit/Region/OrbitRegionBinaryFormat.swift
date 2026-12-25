@@ -1,10 +1,11 @@
 /// A binary encoding of a region: a table of strings, and tables that refer to the strings by index.
 ///
 /// The encodings differ in how they spell a count, and in the errors they report. What they share
-/// is read here.
+/// is written and read here.
 protocol OrbitRegionBinaryFormat {
   associatedtype Failure: Error
 
+  static func appendCount(_ count: Int, to bytes: inout [UInt8])
   static func readCount(from bytes: Span<UInt8>, at offset: inout Int) throws -> Int
   static func error(_ failure: OrbitRegionReadFailure) -> Failure
 }
@@ -20,6 +21,35 @@ enum OrbitRegionReadFailure: String {
 }
 
 extension OrbitRegionBinaryFormat {
+  static func appendStringTable(
+    _ strings: some Collection<some Collection<UInt8>>,
+    to bytes: inout [UInt8]
+  ) {
+    appendCount(strings.count, to: &bytes)
+    for string in strings {
+      appendCount(string.count, to: &bytes)
+      bytes.append(contentsOf: string)
+    }
+  }
+
+  /// Appends a region's tables, in the order of the indices `index` gives their strings, so that
+  /// the encoding does not depend on the order of a dictionary or set.
+  static func appendTables(
+    _ tables: [OrbitDatabaseRegion.TableIdentifier: OrbitDatabaseRegion.TableRegion],
+    to bytes: inout [UInt8],
+    index: (String) -> Int
+  ) {
+    let indexed = tables.map { (index($0.schema.rawValue), index($0.name), $1) }
+    appendCount(indexed.count, to: &bytes)
+    for (schema, name, region) in indexed.sorted(by: { ($0.0, $0.1) < ($1.0, $1.1) }) {
+      appendCount(schema, to: &bytes)
+      appendCount(name, to: &bytes)
+      bytes.append(region.includesUnspecifiedColumns ? 1 : 0)
+      appendCount(region.exceptions.count, to: &bytes)
+      for column in region.exceptions.map(index).sorted() { appendCount(column, to: &bytes) }
+    }
+  }
+
   static func readByte(from bytes: Span<UInt8>, at offset: inout Int) throws -> UInt8 {
     guard offset < bytes.count else { throw error(.truncated) }
     defer { offset += 1 }

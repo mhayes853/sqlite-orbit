@@ -24,31 +24,9 @@ extension OrbitDatabaseRegion {
     }
     let strings = names.sorted { $0.lexicographicallyPrecedes($1) }
     let indices = Dictionary(uniqueKeysWithValues: strings.enumerated().map { ($1, $0) })
-    let indexedTables =
-      tableRegions.map { table, region in
-        (
-          schema: indices[Array(table.schema.rawValue.utf8)]!,
-          name: indices[Array(table.name.utf8)]!,
-          region: region
-        )
-      }
-      .sorted { ($0.schema, $0.name) < ($1.schema, $1.name) }
-
     var bytes: [UInt8] = [0, 1, includesUnspecifiedTables ? 1 : 0]
-    OrbitRegionBinaryCoding.appendCount(strings.count, to: &bytes)
-    for string in strings {
-      OrbitRegionBinaryCoding.appendCount(string.count, to: &bytes)
-      bytes.append(contentsOf: string)
-    }
-    OrbitRegionBinaryCoding.appendCount(indexedTables.count, to: &bytes)
-    for table in indexedTables {
-      OrbitRegionBinaryCoding.appendCount(table.schema, to: &bytes)
-      OrbitRegionBinaryCoding.appendCount(table.name, to: &bytes)
-      bytes.append(table.region.includesUnspecifiedColumns ? 1 : 0)
-      let columns = table.region.exceptions.map { indices[Array($0.utf8)]! }.sorted()
-      OrbitRegionBinaryCoding.appendCount(columns.count, to: &bytes)
-      for column in columns { OrbitRegionBinaryCoding.appendCount(column, to: &bytes) }
-    }
+    OrbitRegionBinaryCoding.appendStringTable(strings, to: &bytes)
+    OrbitRegionBinaryCoding.appendTables(tableRegions, to: &bytes) { indices[Array($0.utf8)]! }
     return bytes
   }
 

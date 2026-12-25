@@ -103,7 +103,7 @@ enum UnixDatagramWireProtocol: OrbitRegionBinaryFormat {
       return encodeMarker(.fullDatabase)
     }
     var bytes: [UInt8] = []
-    appendStringTable(strings, to: &bytes)
+    appendStringTable(strings.map(\.utf8), to: &bytes)
     appendRegion(
       region,
       to: &bytes,
@@ -133,21 +133,16 @@ enum UnixDatagramWireProtocol: OrbitRegionBinaryFormat {
   ) -> [String] {
     var seen = Set(preceding)
     var strings = preceding
-    for (table, tableRegion) in sortedTables(of: region) {
+    let tables = region.tableRegions.sorted {
+      ($0.key.schema.rawValue, $0.key.name) < ($1.key.schema.rawValue, $1.key.name)
+    }
+    for (table, tableRegion) in tables {
       for string in [table.schema.rawValue, table.name] + tableRegion.exceptions.sorted()
       where seen.insert(string).inserted {
         strings.append(string)
       }
     }
     return strings
-  }
-
-  fileprivate static func appendStringTable(_ strings: [String], to bytes: inout [UInt8]) {
-    appendCount(strings.count, to: &bytes)
-    for string in strings {
-      appendCount(string.utf8.count, to: &bytes)
-      bytes.append(contentsOf: string.utf8)
-    }
   }
 
   // MARK: - Regions
@@ -179,17 +174,7 @@ enum UnixDatagramWireProtocol: OrbitRegionBinaryFormat {
     indices: [String: Int]
   ) {
     bytes.append(region.includesUnspecifiedTables ? 1 : 0)
-    let tables = sortedTables(of: region)
-    appendCount(tables.count, to: &bytes)
-    for (table, tableRegion) in tables {
-      appendCount(indices[table.schema.rawValue]!, to: &bytes)
-      appendCount(indices[table.name]!, to: &bytes)
-      bytes.append(tableRegion.includesUnspecifiedColumns ? 1 : 0)
-      appendCount(tableRegion.exceptions.count, to: &bytes)
-      for column in tableRegion.exceptions.sorted() {
-        appendCount(indices[column]!, to: &bytes)
-      }
-    }
+    appendTables(region.tableRegions, to: &bytes) { indices[$0]! }
   }
 
   /// Reads a region whose strings are indices into `strings`.
@@ -204,17 +189,9 @@ enum UnixDatagramWireProtocol: OrbitRegionBinaryFormat {
     )
   }
 
-  private static func sortedTables(
-    of region: OrbitDatabaseRegion
-  ) -> [(key: OrbitDatabaseRegion.TableIdentifier, value: OrbitDatabaseRegion.TableRegion)] {
-    region.tableRegions.sorted {
-      ($0.key.schema.rawValue, $0.key.name) < ($1.key.schema.rawValue, $1.key.name)
-    }
-  }
-
   // MARK: - Primitives
 
-  fileprivate static func appendCount(_ count: Int, to bytes: inout [UInt8]) {
+  static func appendCount(_ count: Int, to bytes: inout [UInt8]) {
     let count = UInt16(count)
     bytes.append(UInt8(truncatingIfNeeded: count >> 8))
     bytes.append(UInt8(truncatingIfNeeded: count))
@@ -333,7 +310,7 @@ struct UnixDatagramWireBatch {
     precondition(!self.entries.isEmpty, "An empty batch has no encoding")
     var bytes: [UInt8] = [0x4F, 0x52, 0x42, 0x54, 1, 0]  // ORBT, version 1, no flags
     UnixDatagramWireProtocol.appendCount(self.entries.count, to: &bytes)
-    UnixDatagramWireProtocol.appendStringTable(self.strings, to: &bytes)
+    UnixDatagramWireProtocol.appendStringTable(self.strings.map(\.utf8), to: &bytes)
     for entry in self.entries {
       entry.append(to: &bytes, indices: self.indices)
     }
