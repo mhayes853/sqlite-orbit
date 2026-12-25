@@ -3,8 +3,6 @@
 
   #if canImport(SwiftUI)
     import protocol SwiftUI.DynamicProperty
-    import struct SwiftUI.Environment
-    import struct SwiftUI.State
   #endif
 
   /// A property that observes and writes the singleton row of a ``SingleRowTable``.
@@ -29,18 +27,7 @@
     Value: SingleRowTable & Sendable,
     Value.PrimaryKey.QueryOutput: Equatable & Sendable
   {
-    #if canImport(SwiftUI)
-      private let box: OrbitRowStorage<Value>
-      private let state: SwiftUI.State<OrbitRowStorage<Value>>
-      private let writeGeneration = SwiftUI.State(wrappedValue: 0)
-      private let fetchGeneration = SwiftUI.State(wrappedValue: 0)
-      @Environment(\.orbitDatabase) private var environmentDatabase
-      private var defaultDatabase = OrbitDefaultDatabaseSource()
-
-      private var storage: OrbitRowStorage<Value> { state.wrappedValue }
-    #else
-      private let storage: OrbitRowStorage<Value>
-    #endif
+    private let state: OrbitFetchState<OrbitRowStorage<Value>>
 
     /// Creates a property observing this table's singleton row.
     ///
@@ -59,42 +46,37 @@
         fetch: .make(
           value: Value.defaultValue,
           request: OrbitFetchSingleRowRequest<Value>(),
-          writableDatabase: database,
+          database: database,
           scheduler: scheduler
         )
       )
-      #if canImport(SwiftUI)
-        self.box = storage
-        self.state = SwiftUI.State(wrappedValue: storage)
-      #else
-        self.storage = storage
-      #endif
+      state = OrbitFetchState(storage)
     }
 
     /// The persisted singleton, or its default when no row has been persisted.
-    public var wrappedValue: Value { storage.value }
+    public var wrappedValue: Value { state.storage.fetch.value }
 
     /// Returns this property, which exposes its loading and saving operations and state.
     public var projectedValue: Self { self }
 
     /// A read-only view onto the value.
-    public var reader: OrbitFetchReader<Value> { storage.reader }
+    public var reader: OrbitFetchReader<Value> { OrbitFetchReader(state.storage.fetch) }
 
     /// Whether a read is in flight.
-    public var isLoading: Bool { storage.isLoading }
+    public var isLoading: Bool { state.storage.fetch.isLoading }
 
     /// The error the most recent read failed with, if it failed.
-    public var loadError: (any Error)? { storage.loadError }
+    public var loadError: (any Error)? { state.storage.fetch.loadError }
 
     /// Whether one or more saves are in flight.
-    public var isSaving: Bool { storage.isSaving }
+    public var isSaving: Bool { state.storage.isSaving }
 
     /// The error the most recent save failed with, if it failed.
-    public var saveError: (any Error)? { storage.saveError }
+    public var saveError: (any Error)? { state.storage.saveError }
 
     /// Reads the singleton again.
     public func load() async throws {
-      try await storage.load()
+      try await state.storage.fetch.load()
     }
 
     /// Persists a complete replacement for the singleton.
@@ -102,10 +84,8 @@
     /// - Throws: ``OrbitRowIdentityMismatchError`` when `value` does not have the default row's
     ///   primary key, or whatever opening or executing the transaction throws.
     public func save(_ value: Value) async throws {
-      try await storage.write { database in
-        try await database.write { transaction in
-          try value.save(in: transaction)
-        }
+      try await state.storage.write { transaction in
+        try value.save(in: transaction)
       }
     }
 
@@ -118,10 +98,8 @@
     public func update<Result: Sendable>(
       _ mutation: @escaping @Sendable (inout Value) throws -> Result
     ) async throws -> Result {
-      try await storage.write { database in
-        try await database.write { transaction in
-          try Value.update(in: transaction, mutation)
-        }
+      try await state.storage.write { transaction in
+        try Value.update(in: transaction, mutation)
       }
     }
 
@@ -132,10 +110,8 @@
     /// a binding setter; use ``save(_:)`` from asynchronous code.
     @MainActor
     public func saveBlocking(_ value: Value) throws {
-      try storage.writeBlocking { database in
-        try database.writeBlocking { transaction in
-          try value.save(in: transaction)
-        }
+      try state.storage.writeBlocking { transaction in
+        try value.save(in: transaction)
       }
     }
 
@@ -149,10 +125,8 @@
     public func updateBlocking<Result: Sendable>(
       _ mutation: @escaping @Sendable (inout Value) throws -> Result
     ) throws -> Result {
-      try storage.writeBlocking { database in
-        try database.writeBlocking { transaction in
-          try Value.update(in: transaction, mutation)
-        }
+      try state.storage.writeBlocking { transaction in
+        try Value.update(in: transaction, mutation)
       }
     }
   }
@@ -162,16 +136,6 @@
     Value: SingleRowTable & Sendable,
     Value.PrimaryKey.QueryOutput: Equatable & Sendable
   {
-    private let query: QueryFragment
-
-    init() {
-      let statement: Select<Value, Value, ()> = Value.all.selectStar()
-      self.query =
-        statement
-        .find(Value.PrimaryKey(queryOutput: Value.defaultValue.primaryKey))
-        .query
-    }
-
     func fetch(_ transaction: borrowing SQLiteReadTransaction) throws -> Value {
       try Value.find(in: transaction)
     }
@@ -181,12 +145,7 @@
     extension SingleRow: DynamicProperty {
       /// Reconciles the property SwiftUI built for this render with the one that survived the last.
       public func update() {
-        storage.update(
-          declared: box,
-          database: environmentDatabase ?? defaultDatabase.currentIfConfigured,
-          fetchGeneration: fetchGeneration,
-          writeGeneration: writeGeneration
-        )
+        state.reconcile()
       }
     }
   #endif

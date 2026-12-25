@@ -44,11 +44,7 @@ public struct OrbitSubscription: Sendable {
     deinit { self.cancel() }
 
     func cancel() {
-      let action = self.onCancel.withLock { action in
-        defer { action = nil }
-        return action
-      }
-      action?()
+      self.onCancel.withLock { $0.take() }?()
     }
   }
 }
@@ -76,6 +72,10 @@ struct IdentifiedRegistry<Value: Sendable>: Sendable {
     self.values.removeValue(forKey: identifier)
   }
 
+  mutating func updateAll(_ update: (inout Value) -> Void) {
+    for index in values.indices { update(&values.values[index]) }
+  }
+
   mutating func removeAll() -> [Value] {
     defer { self.values.removeAll() }
     return self.all
@@ -92,6 +92,10 @@ struct KeyedHandlerRegistry<Key: Hashable & Sendable, Handler: Sendable>: Sendab
     self.groups[key].map { Array($0.values) } ?? []
   }
 
+  func identifiers(for key: Key) -> [UInt64] { self.groups[key].map { Array($0.keys) } ?? [] }
+
+  func handler(_ identifier: UInt64, for key: Key) -> Handler? { self.groups[key]?[identifier] }
+
   func contains(_ key: Key) -> Bool { self.groups[key] != nil }
 
   /// Changes a handler in place.
@@ -107,9 +111,8 @@ struct KeyedHandlerRegistry<Key: Hashable & Sendable, Handler: Sendable>: Sendab
     for key: Key,
     _ body: (inout Handler) -> Void
   ) -> Bool {
-    guard var handler = self.groups[key]?[identifier] else { return false }
-    body(&handler)
-    self.groups[key]?[identifier] = handler
+    guard let index = groups[key]?.index(forKey: identifier) else { return false }
+    body(&groups[key]!.values[index])
     return true
   }
 
@@ -136,14 +139,9 @@ struct KeyedHandlerRegistry<Key: Hashable & Sendable, Handler: Sendable>: Sendab
     _ identifier: UInt64,
     for key: Key
   ) -> (didRemove: Bool, isLastForKey: Bool) {
-    guard var group = self.groups[key], group.removeValue(forKey: identifier) != nil else {
-      return (false, false)
-    }
-    guard group.isEmpty else {
-      self.groups[key] = group
-      return (true, false)
-    }
-    self.groups.removeValue(forKey: key)
+    guard groups[key]?.removeValue(forKey: identifier) != nil else { return (false, false) }
+    guard groups[key]?.isEmpty == true else { return (true, false) }
+    groups.removeValue(forKey: key)
     return (true, true)
   }
 

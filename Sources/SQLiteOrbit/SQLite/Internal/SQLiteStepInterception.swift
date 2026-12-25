@@ -68,17 +68,12 @@ enum SQLiteStepInterception {
     { step(depth: 7, $0) }
   ]
 
-  #if !_runtime(_multithreaded)
-    // With one runtime thread, the wrappers can live in process storage.
-    nonisolated(unsafe) private static var top: UnsafeMutablePointer<Frame>?
-  #else
-    private static let key = ThreadLocalKey(
-      failureMessage: "Could not create the thread key statement step interceptors are found by."
-    )
+  private static let key = ThreadLocalKey(
+    failureMessage: "Could not create the thread key statement step interceptors are found by."
+  )
 
-    private static var top: UnsafeMutablePointer<Frame>? {
-      get { key.value?.assumingMemoryBound(to: Frame.self) }
-      set { key.value = UnsafeMutableRawPointer(newValue) }
-    }
-  #endif
+  private static var top: UnsafeMutablePointer<Frame>? {
+    get { key.value?.assumingMemoryBound(to: Frame.self) }
+    set { key.value = UnsafeMutableRawPointer(newValue) }
+  }
 }

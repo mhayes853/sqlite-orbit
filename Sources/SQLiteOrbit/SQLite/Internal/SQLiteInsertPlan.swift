@@ -107,18 +107,10 @@
     // `Table.insert { row }` does.
     convenience init<Row: Table>(records table: Row.Type, conflict: Conflict) throws {
       let columns = Row.TableColumns.writableColumns
-      var names: [String] = []
-      names.reserveCapacity(columns.count)
-      var binders: [SQLiteColumnBinder<Row>] = []
-      binders.reserveCapacity(columns.count)
-      for column in columns {
-        names.append(column.name)
-        binders.append(sqliteColumnBinder(column, of: Row.self))
-      }
       try self.init(
         table,
-        columnNames: names,
-        binders: [SQLiteRecordBinder(columns: binders, offset: 0)],
+        columnNames: columns.map(\.name),
+        binders: columns.map { sqliteColumnBinder($0, of: Row.self) },
         conflict: conflict
       )
     }
@@ -202,8 +194,11 @@
     func bind(row: UnsafeRawPointer) throws {
       guard let statement else { return }
       var index: Int32 = 1
-      for binder in plan.binders {
-        index = try binder.bind(row + binder.offset, to: statement, at: index, library: library)
+      // Each binder is read in place, since copying one out retains its closure for every value.
+      let binders = plan.binders
+      for position in binders.indices {
+        try binders[position].bind(row + binders[position].offset, statement, index, library)
+        index += Int32(binders[position].parameterCount)
       }
     }
   }
@@ -214,204 +209,69 @@
 
   // MARK: - Binders
 
-  // Binds one of a run's values: a record, or one listed column's value. The value is lent by
-  // address, typed by the plan that made the binder, so binding it copies nothing.
-  class SQLiteInsertBinder {
+  // Binds the value at an address, typed by the plan that made the binding, so binding it copies
+  // nothing. The value takes the parameters from an index on.
+  typealias SQLiteInsertBinding = (
+    _ value: UnsafeRawPointer,
+    _ statement: OpaquePointer,
+    _ index: Int32,
+    _ library: UnsafePointer<SQLiteLibrary>
+  ) throws -> Void
+
+  // Binds one of a run's values: a record, or one listed column's value.
+  struct SQLiteInsertBinder {
     let parameterCount: Int
 
     // Where the value sits in a run's row: 0 for a record, or the value's offset in the tuple of
     // a partial insert's arguments.
     let offset: Int
 
-    init(parameterCount: Int, offset: Int) {
-      self.parameterCount = parameterCount
-      self.offset = offset
-    }
-
-    // Binds the value at `value` from the parameter at `index` on, and returns the index of the
-    // parameter after its last.
-    func bind(
-      _ value: UnsafeRawPointer,
-      to statement: OpaquePointer,
-      at index: Int32,
-      library: UnsafePointer<SQLiteLibrary>
-    ) throws -> Int32 {
-      fatalError("A subclass binds its values.")
-    }
+    let bind: SQLiteInsertBinding
   }
 
-  // Binds every column of a record from its own key path.
-  final class SQLiteRecordBinder<Record>: SQLiteInsertBinder {
-    let columns: [SQLiteColumnBinder<Record>]
-
-    init(columns: [SQLiteColumnBinder<Record>], offset: Int) {
-      self.columns = columns
-      super.init(parameterCount: columns.count, offset: offset)
-    }
-
-    override func bind(
-      _ value: UnsafeRawPointer,
-      to statement: OpaquePointer,
-      at index: Int32,
-      library: UnsafePointer<SQLiteLibrary>
-    ) throws -> Int32 {
-      let record = value.assumingMemoryBound(to: Record.self)
-      var index = index
-      for column in columns {
-        try column.bind(record, to: statement, at: index, library: library)
-        index += 1
-      }
-      return index
-    }
-  }
-
-  // Binds one listed column's value, which the column's type binds as a single value.
-  final class SQLiteValueBinder<Value: QueryBindable>: SQLiteInsertBinder {
-    init(offset: Int) {
-      super.init(parameterCount: 1, offset: offset)
-    }
-
-    override func bind(
-      _ value: UnsafeRawPointer,
-      to statement: OpaquePointer,
-      at index: Int32,
-      library: UnsafePointer<SQLiteLibrary>
-    ) throws -> Int32 {
-      let output = value.assumingMemoryBound(to: Value.QueryOutput.self)
-      try sqliteBind(
-        Value(queryOutput: output.pointee).queryBinding,
-        to: statement,
-        at: index,
-        library
-      )
-      return index + 1
-    }
-  }
-
-  // Binds one listed column group's value, a column for each of the group's columns, as the
-  // query builder renders a group's value.
-  final class SQLiteGroupBinder<Group: Table>: SQLiteInsertBinder {
-    let record: SQLiteRecordBinder<Group>
-
-    init(record: SQLiteRecordBinder<Group>, offset: Int) {
-      self.record = record
-      super.init(parameterCount: record.parameterCount, offset: offset)
-    }
-
-    override func bind(
-      _ value: UnsafeRawPointer,
-      to statement: OpaquePointer,
-      at index: Int32,
-      library: UnsafePointer<SQLiteLibrary>
-    ) throws -> Int32 {
-      let output = value.assumingMemoryBound(to: Group.QueryOutput.self)
-      return try withUnsafePointer(to: Group(queryOutput: output.pointee)) { group in
-        try record.bind(group, to: statement, at: index, library: library)
-      }
-    }
-  }
-
-  // Binds one column of a record.
-  class SQLiteColumnBinder<Record> {
-    func bind(
-      _ record: UnsafePointer<Record>,
-      to statement: OpaquePointer,
-      at index: Int32,
-      library: UnsafePointer<SQLiteLibrary>
-    ) throws {
-      fatalError("A subclass binds its column.")
-    }
-  }
-
-  // Reads a column stored in the record itself at its offset, which a key path to a stored
-  // property of a struct reports, rather than walking the key path for every row.
-  final class SQLiteStoredColumnBinder<Record, Member: QueryBindable>: SQLiteColumnBinder<Record> {
-    let offset: Int
-
-    init(offset: Int) {
-      self.offset = offset
-    }
-
-    override func bind(
-      _ record: UnsafePointer<Record>,
-      to statement: OpaquePointer,
-      at index: Int32,
-      library: UnsafePointer<SQLiteLibrary>
-    ) throws {
-      let value = UnsafeRawPointer(record).advanced(by: offset)
-        .assumingMemoryBound(to: Member.QueryOutput.self)
-      try sqliteBind(
-        Member(queryOutput: value.pointee).queryBinding,
-        to: statement,
-        at: index,
-        library
-      )
-    }
-  }
-
-  // Reads a column through its key path, converts it to the column's representation, and binds
-  // that as the query builder would.
-  final class SQLiteKeyPathColumnBinder<Record, Member: QueryBindable>:
-    SQLiteColumnBinder<Record>
-  {
-    let keyPath: KeyPath<Record, Member.QueryOutput>
-
-    init(keyPath: KeyPath<Record, Member.QueryOutput>) {
-      self.keyPath = keyPath
-    }
-
-    override func bind(
-      _ record: UnsafePointer<Record>,
-      to statement: OpaquePointer,
-      at index: Int32,
-      library: UnsafePointer<SQLiteLibrary>
-    ) throws {
-      let member = Member(queryOutput: record.pointee[keyPath: keyPath])
-      try sqliteBind(member.queryBinding, to: statement, at: index, library)
-    }
-  }
-
-  // A column whose key path starts from another type than the record it is bound from, which the
-  // query builder casts the record to, as this does.
-  final class SQLiteCastingColumnBinder<Record, Root, Member: QueryBindable>:
-    SQLiteColumnBinder<Record>
-  {
-    let keyPath: KeyPath<Root, Member.QueryOutput>
-
-    init(keyPath: KeyPath<Root, Member.QueryOutput>) {
-      self.keyPath = keyPath
-    }
-
-    override func bind(
-      _ record: UnsafePointer<Record>,
-      to statement: OpaquePointer,
-      at index: Int32,
-      library: UnsafePointer<SQLiteLibrary>
-    ) throws {
-      let member = Member(queryOutput: (record.pointee as! Root)[keyPath: keyPath])
-      try sqliteBind(member.queryBinding, to: statement, at: index, library)
-    }
-  }
-
-  // Opens a column once, extracting its key path, which a column builds anew each time it is
-  // asked for one.
+  // Binds one column of a record, converted to the column's representation as the query builder
+  // converts it. Stored properties of a struct are read at their byte offset directly rather than
+  // walking a key path on every row.
   private func sqliteColumnBinder<Record>(
     _ column: any TableColumnExpression,
     of record: Record.Type
-  ) -> SQLiteColumnBinder<Record> {
+  ) -> SQLiteInsertBinder {
     func open<Root, Member>(
       _ column: some TableColumnExpression<Root, Member>
-    ) -> SQLiteColumnBinder<Record> {
-      let keyPath = column.keyPath
-      if let keyPath = keyPath as? KeyPath<Record, Member.QueryOutput> {
-        if let offset = MemoryLayout<Record>.offset(of: keyPath) {
-          return SQLiteStoredColumnBinder<Record, Member>(offset: offset)
-        }
-        return SQLiteKeyPathColumnBinder<Record, Member>(keyPath: keyPath)
+    ) -> SQLiteInsertBinder {
+      let rootKeyPath = column.keyPath
+      if let keyPath = rootKeyPath as? KeyPath<Record, Member.QueryOutput>,
+        let offset = MemoryLayout<Record>.offset(of: keyPath)
+      {
+        return SQLiteInsertBinder(
+          parameterCount: 1,
+          offset: offset,
+          bind: sqliteValueBinding(Member.self)
+        )
       }
-      return SQLiteCastingColumnBinder<Record, Root, Member>(keyPath: keyPath)
+      return SQLiteInsertBinder(parameterCount: 1, offset: 0) {
+        record, statement, index, library in
+        let output: Member.QueryOutput =
+          if let keyPath = rootKeyPath as? KeyPath<Record, Member.QueryOutput> {
+            record.assumingMemoryBound(to: Record.self).pointee[keyPath: keyPath]
+          } else {
+            (record.assumingMemoryBound(to: Record.self).pointee as! Root)[keyPath: rootKeyPath]
+          }
+        try sqliteBind(Member(queryOutput: output).queryBinding, to: statement, at: index, library)
+      }
     }
     return open(column)
+  }
+
+  // Binds a value that takes a single parameter at the address it is given.
+  private func sqliteValueBinding<Value: QueryBindable>(
+    _ value: Value.Type
+  ) -> SQLiteInsertBinding {
+    { value, statement, index, library in
+      let output = value.assumingMemoryBound(to: Value.QueryOutput.self)
+      let binding = Value(queryOutput: output.pointee).queryBinding
+      try sqliteBind(binding, to: statement, at: index, library)
+    }
   }
 
   // The binder for a listed column's value: one value for a column, or one for each column of a
@@ -432,17 +292,38 @@
     size = offset + MemoryLayout<Argument>.size
     if let bindable = Column.Value.self as? any QueryBindable.Type {
       func open<Value: QueryBindable>(_: Value.Type) -> SQLiteInsertBinder {
-        SQLiteValueBinder<Value>(offset: offset)
+        SQLiteInsertBinder(
+          parameterCount: 1,
+          offset: offset,
+          bind: sqliteValueBinding(Value.self)
+        )
       }
       return open(bindable)
     }
     if let group = Column.Value.self as? any Table.Type {
       func open<Group: Table>(_: Group.Type) -> SQLiteInsertBinder {
-        let columns = Group.TableColumns.allColumns.map { sqliteColumnBinder($0, of: Group.self) }
-        return SQLiteGroupBinder(
-          record: SQLiteRecordBinder(columns: columns, offset: 0),
-          offset: offset
-        )
+        // A column for each of the group's columns, as the query builder renders a group's value.
+        let columns = Group.TableColumns.allColumns
+        let binders = columns.map { sqliteColumnBinder($0, of: Group.self) }
+        return SQLiteInsertBinder(parameterCount: columns.count, offset: offset) {
+          value,
+          statement,
+          index,
+          library in
+          let output = value.assumingMemoryBound(to: Group.QueryOutput.self)
+          try withUnsafePointer(to: Group(queryOutput: output.pointee)) { group in
+            var index = index
+            for position in binders.indices {
+              try binders[position].bind(
+                UnsafeRawPointer(group) + binders[position].offset,
+                statement,
+                index,
+                library
+              )
+              index += 1
+            }
+          }
+        }
       }
       return open(group)
     }
@@ -565,22 +446,23 @@
 
   extension SQLitePreparedStatement {
     var changesCount: Int {
-      Int(library.pointee.connections.changes(connection))
+      Int(context.library.pointee.connections.changes(context.connection))
     }
 
     var lastInsertedRowID: Int64 {
-      library.pointee.connections.lastInsertedRowID(connection)
+      context.library.pointee.connections.lastInsertedRowID(context.connection)
     }
 
     // Runs the insert once with the row at `row`: the record, or the tuple of a partial insert's
     // arguments.
     mutating func runInsert(_ plan: SQLiteInsertPlan, row: UnsafeRawPointer) throws {
-      try SQLiteInsertArguments(plan: plan, library: library, statement: beginRun()).bind(row: row)
+      try SQLiteInsertArguments(plan: plan, library: context.library, statement: beginRun())
+        .bind(row: row)
       try runToCompletion()
     }
 
     mutating func runUpsert(_ plan: SQLiteInsertPlan, row: UnsafeRawPointer) throws -> Int64? {
-      try sqliteInsertedRowID(on: connection, library: library) {
+      try sqliteInsertedRowID(on: context.connection, library: context.library) {
         try runInsert(plan, row: row)
       }
     }
@@ -605,35 +487,35 @@
       _ plan: SQLiteInsertPlan,
       each step: (SQLiteInsertArguments) throws -> SQLiteInsertArguments.Element
     ) throws -> Int {
-      switch try step(SQLiteInsertArguments(plan: plan, library: library, statement: beginRun())) {
-      case .none:
-        return 0
-      case .last:
+      let arguments = SQLiteInsertArguments(
+        plan: plan,
+        library: context.library,
+        statement: beginRun()
+      )
+      var element = try step(arguments)
+      guard element != .none else { return 0 }
+      if element == .last {
         try runToCompletion()
         return changesCount
-      case .more:
-        break
       }
-      try statements.execute(.beginBulkInsert)
+      try context.statements.execute(.beginBulkInsert)
       do {
-        try runToCompletion()
-        var count = changesCount
-        while true {
-          let element = try step(
-            SQLiteInsertArguments(plan: plan, library: library, statement: beginRun())
-          )
-          if case .none = element { break }
+        var count = 0
+        while element != .none {
           try runToCompletion()
           count += changesCount
-          if case .last = element { break }
+          if element == .last { break }
+          // Reset the same prepared statement before binding the next row.
+          _ = beginRun()
+          element = try step(arguments)
         }
-        try statements.execute(.endBulkInsert)
+        try context.statements.execute(.endBulkInsert)
         return count
       } catch {
         // The original failure is what the caller needs. Either of these can only fail where the
         // transaction itself is going away, as when the database is suspended.
-        try? statements.execute(.undoBulkInsert)
-        try? statements.execute(.endBulkInsert)
+        try? context.statements.execute(.undoBulkInsert)
+        try? context.statements.execute(.endBulkInsert)
         throw error
       }
     }

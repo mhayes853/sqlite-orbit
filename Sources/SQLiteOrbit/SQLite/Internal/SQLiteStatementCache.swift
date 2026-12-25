@@ -8,19 +8,9 @@
 // comparing the query with that one statement's text, and gives it back, without hashing or
 // touching the dictionary at all.
 final class SQLiteStatementCache {
-  private struct Table: Hashable {
-    let schema: SQLiteSchemaName
-    let name: String
-  }
-
-  private enum TableUpdateScope {
-    case columns(Set<String>)
-    case table
-  }
-
-  private let library: UnsafePointer<SQLiteLibrary>
-  private let connection: OpaquePointer
-  private let authorizer: SQLiteAuthorizerDispatcher
+  let library: UnsafePointer<SQLiteLibrary>
+  let connection: OpaquePointer
+  let authorizer: SQLiteAuthorizerDispatcher
   private let capacity: Int
 
   // An idle statement, stamped with when it was last given back. A full cache makes room by
@@ -46,7 +36,6 @@ final class SQLiteStatementCache {
   // The schema version the cached statements were compiled under, or `nil` when that is unknown,
   // as it is before the first transaction and after this connection changes the schema itself.
   private var schemaVersion: Int64?
-  private var schemaVersionStatement: OpaquePointer?
   private var isSchemaVersionUnavailable = false
 
   // The statements that control the connection, compiled on first use and kept until the
@@ -71,10 +60,6 @@ final class SQLiteStatementCache {
   // Each of these compiles a caller's SQL, and returns `nil` for SQL that holds no statement, such
   // as an empty query. A statement that may write is refused when `requiresReadOnly` is set, before
   // anything is derived from it.
-
-  func prepare(_ sql: String, requiresReadOnly: Bool) throws -> SQLiteCompiledStatement? {
-    try prepare(sql, flags: 0, requiresReadOnly: requiresReadOnly)
-  }
 
   // Also returns the loan the statement is checked back in under, which carries the SQL's text: a
   // statement found in the cache brings its text along with it, so reusing a statement never joins
@@ -159,13 +144,13 @@ final class SQLiteStatementCache {
     return (statement, loan)
   }
 
-  private func prepare(
+  func prepare(
     _ sql: String,
-    flags: UInt32,
+    flags: UInt32 = 0,
     requiresReadOnly: Bool
   ) throws -> SQLiteCompiledStatement? {
     let (statement, authorizations) = try authorizer.recordingAuthorizations {
-      try library.pointee.prepareStatement(sql, on: connection, flags: flags)
+      try library.pointee.prepare(sql, on: connection, flags: flags)
     }
     guard let statement else { return nil }
     let isReadOnly = sqliteIsReadOnly(statement, authorizations: authorizations, library: library)
@@ -177,11 +162,7 @@ final class SQLiteStatementCache {
       pointer: statement,
       isReadOnly: isReadOnly,
       authorizations: authorizations,
-      cacheGeneration: generation,
-      statements: self,
-      connection: connection,
-      authorizer: authorizer,
-      library: library
+      statements: self
     )
   }
 
@@ -196,9 +177,10 @@ final class SQLiteStatementCache {
   }
 
   func refreshedMetadata(for statement: OpaquePointer, sql: String) -> SQLiteCompiledStatement? {
-    guard let probe = try? prepare(sql, flags: 0, requiresReadOnly: false) else { return nil }
-    defer { _ = library.pointee.statements.execution.finalize(probe.pointer) }
-    return SQLiteCompiledStatement(pointer: statement, metadata: probe)
+    guard var probe = try? prepare(sql, requiresReadOnly: false) else { return nil }
+    _ = library.pointee.statements.execution.finalize(probe.pointer)
+    probe.pointer = statement
+    return probe
   }
 
   func checkIn(_ statement: SQLiteCompiledStatement, loan: SQLiteStatementLoan) {
@@ -234,13 +216,7 @@ final class SQLiteStatementCache {
   private func evictLeastRecentlyUsed() {
     guard
       let oldest = idle.indices.min(by: { idle[$0].value.lastUse < idle[$1].value.lastUse })
-    else {
-      if let hot {
-        _ = library.pointee.statements.execution.finalize(hot.entry.statement.pointer)
-        self.hot = nil
-      }
-      return
-    }
+    else { return finalizeIdle() }
     let (_, evicted) = idle.remove(at: oldest)
     _ = library.pointee.statements.execution.finalize(evicted.statement.pointer)
   }
@@ -255,10 +231,6 @@ final class SQLiteStatementCache {
 
   func invalidateAuthorization() {
     invalidate()
-    if let schemaVersionStatement {
-      _ = library.pointee.statements.execution.finalize(schemaVersionStatement)
-      self.schemaVersionStatement = nil
-    }
     isSchemaVersionUnavailable = false
     // A control statement was authorized when it was compiled, so it is compiled again under the
     // new policy rather than run under the old one's decision.
@@ -273,32 +245,10 @@ final class SQLiteStatementCache {
   ///
   /// - Throws: A ``SQLiteError`` naming the statement's SQL when it cannot be compiled or fails.
   func execute(_ control: SQLiteControlStatement) throws {
-    let statement: OpaquePointer
-    if let compiled = controlStatements[control.rawValue] {
-      statement = compiled
-    } else {
-      // Fixed SQL holding one statement, so it never compiles to nothing.
-      guard
-        let compiled = try library.pointee.prepare(
-          control.sql,
-          on: connection,
-          flags: SQLitePrepareFlags.persistent.rawValue
-        )
-      else { return }
-      controlStatements[control.rawValue] = compiled
-      statement = compiled
-    }
-    var code: Int32
-    repeat {
-      code = library.pointee.statements.execution.step(statement)
-    } while code == SQLiteResultCode.row.rawValue
-    guard code == SQLiteResultCode.done.rawValue else {
-      let error = SQLiteError.reported(
-        by: library.pointee,
-        on: connection,
-        code: code,
-        sql: control.sql
-      )
+    guard let statement = try controlStatement(control) else { return }
+    do {
+      try library.stepToCompletion(statement, on: connection, sql: control.sql)
+    } catch {
       if control.isFlagPragma {
         // A flag pragma takes effect as it compiles, and its program expires every statement, itself
         // included, so that it compiles again on its next step. One that failed before its program
@@ -311,6 +261,19 @@ final class SQLiteStatementCache {
       throw error
     }
     _ = library.pointee.statements.execution.reset(statement)
+  }
+
+  private func controlStatement(_ control: SQLiteControlStatement) throws -> OpaquePointer? {
+    if let compiled = controlStatements[control.rawValue] { return compiled }
+    guard
+      let compiled = try library.pointee.prepare(
+        control.sql,
+        on: connection,
+        flags: SQLitePrepareFlags.persistent.rawValue
+      )
+    else { return nil }
+    controlStatements[control.rawValue] = compiled
+    return compiled
   }
 
   private func finalizeControlStatements() {
@@ -347,21 +310,12 @@ final class SQLiteStatementCache {
     // The pragma is compiled once per connection, so an unchanged schema costs a single step. It
     // is compiled and stepped outside of any authorization recording, so it is never reported to
     // observers as a read.
-    if schemaVersionStatement == nil {
-      let statement = try? library.pointee.prepare(
-        "PRAGMA schema_version",
-        on: connection,
-        flags: SQLitePrepareFlags.persistent.rawValue
-      )
-      guard let statement else {
-        // A build without the pragma keeps relying on SQLite recompiling a stale statement, which
-        // the cursor notices on its first step.
-        isSchemaVersionUnavailable = true
-        return nil
-      }
-      schemaVersionStatement = statement
+    guard let statement = try? controlStatement(.schemaVersion) else {
+      // A build without the pragma keeps relying on SQLite recompiling a stale statement, which
+      // the cursor notices on its first step.
+      isSchemaVersionUnavailable = true
+      return nil
     }
-    guard let statement = schemaVersionStatement else { return nil }
     defer { _ = library.pointee.statements.execution.reset(statement) }
     switch library.pointee.statements.execution.step(statement) {
     case SQLiteResultCode.row.rawValue:
@@ -381,28 +335,23 @@ final class SQLiteStatementCache {
     // that copy until a statement steps into the schema cookie that changed. Stepping one here
     // means the statements the cache compiles next, and the regions derived from queries, see the
     // schema this transaction reads rather than the one the connection last loaded.
-    let statement = try? library.pointee.prepare(
+    try? SQLiteConnection.execute(
       "SELECT 1 FROM sqlite_schema LIMIT 0",
-      on: connection
+      on: connection,
+      library: library
     )
-    guard let statement else { return }
-    defer { _ = library.pointee.statements.execution.finalize(statement) }
-    _ = library.pointee.statements.execution.step(statement)
   }
 
   func changedRegion(after authorizations: [SQLiteRawAuthorization]) -> OrbitDatabaseRegion {
-    var scopes: [Table: TableUpdateScope] = [:]
+    var scopes: [OrbitDatabaseRegion.TableIdentifier: OrbitDatabaseRegion.TableRegion] = [:]
     var region = OrbitDatabaseRegion.empty
     for authorization in authorizations {
       region.formUnion(
         authorization.changedRegion { table, schema in
-          let table = Table(schema: schema, name: table.asciiLowercased)
-          let scope =
-            scopes[table] ?? inspectUpdateScope(in: table.name, schema: table.schema)
-            ?? .table
-          scopes[table] = scope
-          guard case .columns(let columns) = scope else { return nil }
-          return columns
+          let key = OrbitDatabaseRegion.TableIdentifier(schema: schema, name: table)
+          let scope = scopes[key] ?? inspectUpdateScope(in: key.name, schema: schema)
+          scopes[key] = scope
+          return scope.includesUnspecifiedColumns ? nil : scope.exceptions
         }
       )
     }
@@ -412,7 +361,7 @@ final class SQLiteStatementCache {
   private func inspectUpdateScope(
     in table: String,
     schema: SQLiteSchemaName
-  ) -> TableUpdateScope? {
+  ) -> OrbitDatabaseRegion.TableRegion {
     let query: SQL = """
       SELECT
         info.name,
@@ -423,32 +372,28 @@ final class SQLiteStatementCache {
         ON tables.type = 'table' AND tables.name = \(table) COLLATE NOCASE
       """
     guard let statement = try? library.pointee.prepare(query.text, on: connection) else {
-      return nil
+      return .full
     }
     defer { _ = library.pointee.statements.execution.finalize(statement) }
-    do {
-      try bind(query, to: statement, library: library)
-    } catch {
-      return nil
-    }
+    guard (try? bind(query, to: statement, library: library)) != nil else { return .full }
     var columns: Set<String> = []
     while true {
       switch library.pointee.statements.execution.step(statement) {
       case SQLiteResultCode.done.rawValue:
         return .columns(columns)
       case SQLiteResultCode.row.rawValue:
-        if library.pointee.columns.int64(statement, 2) != 0 { return .table }
+        if library.pointee.columns.int64(statement, 2) != 0 { return .full }
 
         let hidden = library.pointee.columns.int64(statement, 1)
         guard hidden == 2 || hidden == 3 else { continue }
-        guard let text = library.pointee.columns.text(statement, 0) else { return nil }
+        guard let text = library.pointee.columns.text(statement, 0) else { return .full }
         let count = Int(library.pointee.columns.byteCount(statement, 0))
         columns.insert(
           String(decoding: UnsafeBufferPointer(start: text, count: count), as: UTF8.self)
             .asciiLowercased
         )
       default:
-        return nil
+        return .full
       }
     }
   }
@@ -466,10 +411,6 @@ final class SQLiteStatementCache {
 
   func finalizeAll() {
     finalizeIdle()
-    if let schemaVersionStatement {
-      _ = library.pointee.statements.execution.finalize(schemaVersionStatement)
-      self.schemaVersionStatement = nil
-    }
     finalizeControlStatements()
   }
 
@@ -501,6 +442,7 @@ enum SQLiteControlStatement: Int, CaseIterable {
   case beginBulkInsert
   case endBulkInsert
   case undoBulkInsert
+  case schemaVersion
 
   var sql: String {
     switch self {
@@ -521,14 +463,12 @@ enum SQLiteControlStatement: Int, CaseIterable {
     case .beginBulkInsert: "SAVEPOINT sqlite_orbit_bulk_insert"
     case .endBulkInsert: "RELEASE sqlite_orbit_bulk_insert"
     case .undoBulkInsert: "ROLLBACK TO sqlite_orbit_bulk_insert"
+    case .schemaVersion: "PRAGMA schema_version"
     }
   }
 
   var isFlagPragma: Bool {
-    switch self {
-    case .queryOnly, .writable: true
-    default: false
-    }
+    self == .queryOnly || self == .writable
   }
 }
 
@@ -549,65 +489,37 @@ struct SQLiteStatementLoan {
 // as the UTF-8 the statement was compiled from, byte for byte.
 struct SQLiteStatementCacheKey: Hashable {
   private enum Source {
-    case text(String)
-    case query(SQL)
+    case lookup(SQL)
+    case filed(String)
   }
 
   private let source: Source
-
-  // Worked out once, when the key is made, so a key carried from check-out to check-in, or moved
-  // out of the hot slot into the dictionary, is never hashed again.
+  // Keep the original text pieces for repeated queries, but never their bound values.
+  private let pieces: [SQL.Part]?
   private let hash: Int
 
-  // The pieces of the query whose statement is filed under this key, kept so that the same query
-  // run again, built from the very same strings, is recognized without reading its text.
-  private let pieces: [SQL.Part]?
-
-  init(_ text: String) {
-    source = .text(text)
-    pieces = nil
-    hash = text.withUTF8Bytes { bytes in
-      var hasher = Hasher()
-      hasher.combine(bytes: bytes)
-      return hasher.finalize()
-    }
-  }
-
   init(_ query: SQL) {
-    source = .query(query)
+    source = .lookup(query)
     pieces = nil
-    hash = Self.hash(query)
+    // Hashing is a byte stream, so a query's pieces hash as their joined text does.
+    var hasher = Hasher()
+    _ = query.forEachTextChunk { chunk in
+      hasher.combine(bytes: chunk)
+      return true
+    }
+    hash = hasher.finalize()
   }
 
-  // The key a query's statement is filed under, made from the text `query` was joined into and
-  // the key it was looked up by, so the text is not hashed again.
   init(filing query: SQL, joinedInto text: String, lookedUpBy key: Self) {
-    source = .text(text)
+    source = .filed(text)
     pieces = query.textPieces
     hash = key.hash
   }
 
   var text: String {
     switch source {
-    case .text(let text): text
-    case .query(let query): query.text
-    }
-  }
-
-  // Hashing is a byte stream, so a query's pieces hash as their joined text does.
-  private static func hash(_ query: SQL) -> Int {
-    var hasher = Hasher()
-    _ = query.forEachTextChunk { chunk in
-      hasher.combine(bytes: chunk)
-      return true
-    }
-    return hasher.finalize()
-  }
-
-  private func forEachChunk(_ body: (UnsafeRawBufferPointer) -> Bool) -> Bool {
-    switch source {
-    case .text(let text): text.withUTF8Bytes(body)
-    case .query(let query): query.forEachTextChunk(body)
+    case .filed(let text): text
+    case .lookup(let query): query.text
     }
   }
 
@@ -618,38 +530,24 @@ struct SQLiteStatementCacheKey: Hashable {
   static func == (lhs: Self, rhs: Self) -> Bool {
     guard lhs.hash == rhs.hash else { return false }
     switch (lhs.source, rhs.source) {
-    case (.text(let text), _):
-      return text.withUTF8Bytes { rhs.matches($0) }
-    case (_, .text(let text)):
-      return text.withUTF8Bytes { lhs.matches($0) }
-    case (.query(let query), _):
-      // Only text is ever stored, so two queries are never compared in the cache itself.
-      return query.text.withUTF8Bytes { rhs.matches($0) }
+    case (.lookup(let query), _): return rhs.matches(query)
+    case (_, .lookup(let query)): return lhs.matches(query)
+    case (.filed(let a), .filed(let b)): return a.utf8.elementsEqual(b.utf8)
     }
   }
 
-  // Whether `query` joins into this key's text, found without hashing either.
   func matches(_ query: SQL) -> Bool {
     if let pieces, query.hasTextIdentical(to: pieces) { return true }
-    return text.withUTF8Bytes { bytes in Self.chunks({ query.forEachTextChunk($0) }, match: bytes) }
-  }
-
-  private func matches(_ bytes: UnsafeRawBufferPointer) -> Bool {
-    Self.chunks({ forEachChunk($0) }, match: bytes)
-  }
-
-  private static func chunks(
-    _ forEachChunk: ((UnsafeRawBufferPointer) -> Bool) -> Bool,
-    match bytes: UnsafeRawBufferPointer
-  ) -> Bool {
-    var offset = 0
-    let matchedEveryChunk = forEachChunk { chunk in
-      guard chunk.count <= bytes.count - offset else { return false }
-      let slice = UnsafeRawBufferPointer(rebasing: bytes[offset..<offset + chunk.count])
-      offset += chunk.count
-      return slice.hasSameBytes(as: chunk)
+    return text.withUTF8Bytes { bytes in
+      var offset = 0
+      let matched = query.forEachTextChunk { chunk in
+        guard chunk.count <= bytes.count - offset else { return false }
+        let slice = UnsafeRawBufferPointer(rebasing: bytes[offset..<offset + chunk.count])
+        offset += chunk.count
+        return slice.hasSameBytes(as: chunk)
+      }
+      return matched && offset == bytes.count
     }
-    return matchedEveryChunk && offset == bytes.count
   }
 }
 
@@ -657,7 +555,7 @@ struct SQLiteStatementCacheKey: Hashable {
 // reads and changes, and whether it controls transactions or invalidates the cache. Named apart
 // from the public `SQLitePreparedStatement`, which holds one of these for a caller to run again.
 struct SQLiteCompiledStatement {
-  let pointer: OpaquePointer
+  var pointer: OpaquePointer
   let controlsTransactions: Bool
   let readRegion: OrbitDatabaseRegion
   let changedRegion: OrbitDatabaseRegion
@@ -667,46 +565,22 @@ struct SQLiteCompiledStatement {
   // What `sqliteIsReadOnly` reports, which is what a read transaction is refused a statement by.
   let isReadOnly: Bool
 
-  init(pointer: OpaquePointer, metadata: Self) {
-    self.pointer = pointer
-    self.controlsTransactions = metadata.controlsTransactions
-    self.isReadOnly = metadata.isReadOnly
-    self.readRegion = metadata.readRegion
-    self.changedRegion = metadata.changedRegion
-    self.invalidatesStatementCache = metadata.invalidatesStatementCache
-    self.cacheGeneration = metadata.cacheGeneration
-  }
-
   init(
     pointer: OpaquePointer,
     isReadOnly: Bool,
     authorizations: [SQLiteRawAuthorization],
-    cacheGeneration: UInt64 = 0,
-    statements: SQLiteStatementCache?,
-    connection: OpaquePointer,
-    authorizer: SQLiteAuthorizerDispatcher?,
-    library: UnsafePointer<SQLiteLibrary>
+    statements: SQLiteStatementCache
   ) {
     self.pointer = pointer
     self.controlsTransactions = authorizations.contains {
       $0.action == .transaction || $0.action == .savepoint
     }
-    self.cacheGeneration = cacheGeneration
+    self.cacheGeneration = statements.generation
     self.isReadOnly = isReadOnly
     self.readRegion = sqliteDatabaseRegion(readBy: authorizations) { table in
-      guard let authorizer else { return nil }
-      return sqliteResolvedSchema(
-        for: table,
-        on: connection,
-        library: library,
-        authorizer: authorizer
-      )
+      sqliteResolvedSchema(for: table, compiledBy: statements)
     }
-    var changedRegion =
-      statements?.changedRegion(after: authorizations)
-      ?? authorizations.reduce(into: OrbitDatabaseRegion.empty) { region, authorization in
-        region.formUnion(authorization.changedRegion { _, _ in nil })
-      }
+    var changedRegion = statements.changedRegion(after: authorizations)
     if changedRegion.isEmpty && !isReadOnly {
       changedRegion = .fullDatabase
     }

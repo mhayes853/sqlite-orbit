@@ -193,13 +193,9 @@
       scheduler: some OrbitValueObservationScheduler = .immediate
     )
     where Element: Table, Element.QueryOutput == Element {
-      // Spelled out rather than inferred: a statement of every column is a `Select` whose value is
-      // the table itself, and the overload that takes one is not something every compiler this
-      // package builds under picks unaided.
-      let statement: Select<Element, Element, ()> = Element.all.selectStar()
       self.init(
         wrappedValue: wrappedValue,
-        request: OrbitFetchAllStatementRequest<Element>(statement: statement),
+        request: OrbitFetchAllStatementRequest(Element.all.allRowsRequest()),
         database: database,
         scheduler: scheduler
       )
@@ -224,10 +220,9 @@
       scheduler: some OrbitValueObservationScheduler = .immediate
     )
     where Element == S.From.QueryOutput, S.QueryValue == (), S.Joins == () {
-      let statement: Select<S.From, S.From, ()> = statement.selectStar()
       self.init(
         wrappedValue: wrappedValue,
-        statement,
+        request: OrbitFetchAllStatementRequest(statement.allRowsRequest()),
         database: database,
         scheduler: scheduler
       )
@@ -255,7 +250,7 @@
     where Element == V.QueryOutput {
       self.init(
         wrappedValue: wrappedValue,
-        request: OrbitFetchAllStatementRequest<V>(statement: statement),
+        request: OrbitFetchAllStatementRequest(statement.allRowsRequest()),
         database: database,
         scheduler: scheduler
       )
@@ -278,7 +273,7 @@
     where Element: QueryRepresentable, Element == S.QueryValue.QueryOutput {
       self.init(
         wrappedValue: wrappedValue,
-        request: OrbitFetchAllStatementRequest<Element>(statement: statement),
+        request: OrbitFetchAllStatementRequest(statement.allRowsRequest()),
         database: database,
         scheduler: scheduler
       )
@@ -304,8 +299,11 @@
       scheduler: some OrbitValueObservationScheduler = .immediate
     ) async throws -> OrbitFetchLoad
     where Element == S.From.QueryOutput, S.QueryValue == (), S.Joins == () {
-      let statement: Select<S.From, S.From, ()> = statement.selectStar()
-      return try await load(statement, database: database, scheduler: scheduler)
+      try await fetch.load(
+        OrbitFetchAllStatementRequest(statement.allRowsRequest()),
+        database: database,
+        scheduler: scheduler
+      )
     }
 
     /// Observes a different statement from now on.
@@ -329,7 +327,7 @@
     ) async throws -> OrbitFetchLoad
     where Element == V.QueryOutput {
       try await fetch.load(
-        OrbitFetchAllStatementRequest<V>(statement: statement),
+        OrbitFetchAllStatementRequest(statement.allRowsRequest()),
         database: database,
         scheduler: scheduler
       )

@@ -3,8 +3,6 @@
 
   #if canImport(SwiftUI)
     import protocol SwiftUI.DynamicProperty
-    import struct SwiftUI.Environment
-    import struct SwiftUI.State
   #endif
 
   /// A property that observes and writes one primary-keyed table row.
@@ -32,18 +30,7 @@
   {
     private let primaryKey: Value.PrimaryKey.QueryOutput
 
-    #if canImport(SwiftUI)
-      private let box: OrbitRowStorage<Value?>
-      private let state: SwiftUI.State<OrbitRowStorage<Value?>>
-      private let writeGeneration = SwiftUI.State(wrappedValue: 0)
-      private let fetchGeneration = SwiftUI.State(wrappedValue: 0)
-      @Environment(\.orbitDatabase) private var environmentDatabase
-      private var defaultDatabase = OrbitDefaultDatabaseSource()
-
-      private var storage: OrbitRowStorage<Value?> { state.wrappedValue }
-    #else
-      private let storage: OrbitRowStorage<Value?>
-    #endif
+    private let state: OrbitFetchState<OrbitRowStorage<Value?>>
 
     /// Creates a property observing the row with `primaryKey`.
     ///
@@ -61,47 +48,42 @@
       scheduler: some OrbitValueObservationScheduler = .immediate
     ) {
       self.primaryKey = primaryKey
-      let statement: Select<Value, Value, ()> = Value.all.selectStar()
       let storage = OrbitRowStorage(
         fetch: .make(
           value: nil,
-          request: statement.find(Value.PrimaryKey(queryOutput: primaryKey)).firstRowRequest(),
-          writableDatabase: database,
+          request: Value.all.starSelect.find(Value.PrimaryKey(queryOutput: primaryKey))
+            .firstRowRequest(),
+          database: database,
           scheduler: scheduler
         )
       )
-      #if canImport(SwiftUI)
-        self.box = storage
-        self.state = SwiftUI.State(wrappedValue: storage)
-      #else
-        self.storage = storage
-      #endif
+      state = OrbitFetchState(storage)
     }
 
     /// The observed row, or `nil` when it does not exist.
-    public var wrappedValue: Value? { storage.value }
+    public var wrappedValue: Value? { state.storage.fetch.value }
 
     /// Returns this property, which exposes its loading and saving operations and state.
     public var projectedValue: Self { self }
 
     /// A read-only view onto the optional row.
-    public var reader: OrbitFetchReader<Value?> { storage.reader }
+    public var reader: OrbitFetchReader<Value?> { OrbitFetchReader(state.storage.fetch) }
 
     /// Whether a read is in flight.
-    public var isLoading: Bool { storage.isLoading }
+    public var isLoading: Bool { state.storage.fetch.isLoading }
 
     /// The error the most recent read failed with, if it failed.
-    public var loadError: (any Error)? { storage.loadError }
+    public var loadError: (any Error)? { state.storage.fetch.loadError }
 
     /// Whether one or more saves are in flight.
-    public var isSaving: Bool { storage.isSaving }
+    public var isSaving: Bool { state.storage.isSaving }
 
     /// The error the most recent save failed with, if it failed.
-    public var saveError: (any Error)? { storage.saveError }
+    public var saveError: (any Error)? { state.storage.saveError }
 
     /// Reads the row again.
     public func load() async throws {
-      try await storage.load()
+      try await state.storage.fetch.load()
     }
 
     /// Replaces the existing row.
@@ -115,15 +97,12 @@
     public func save(_ value: Value) async throws {
       let primaryKey = self.primaryKey
       guard value.primaryKey == primaryKey else {
-        return try await storage.write { _ in throw OrbitRowIdentityMismatchError() }
+        let error = OrbitRowIdentityMismatchError()
+        state.storage.rejectWrite(error)
+        throw error
       }
-      try await storage.write { database in
-        try await database.write { transaction in
-          try Value.update(value).execute(transaction)
-          guard transaction.changesCount == 1 else {
-            throw OrbitDatabaseRecordNotFoundError()
-          }
-        }
+      try await state.storage.write { transaction in
+        try Value.update(value).executeOnExistingRow(transaction)
       }
     }
 
@@ -136,10 +115,8 @@
       _ mutation: @escaping @Sendable (inout Value) throws -> Result
     ) async throws -> Result {
       let primaryKey = self.primaryKey
-      return try await storage.write { database in
-        try await database.write { transaction in
-          try Value.update(id: primaryKey, in: transaction, mutation)
-        }
+      return try await state.storage.write { transaction in
+        try Value.update(id: primaryKey, in: transaction, mutation)
       }
     }
 
@@ -149,13 +126,9 @@
     ///   executing the transaction throws.
     public func delete() async throws {
       let primaryKey = self.primaryKey
-      try await storage.write { database in
-        try await database.write { transaction in
-          try Value.find(Value.PrimaryKey(queryOutput: primaryKey)).delete().execute(transaction)
-          guard transaction.changesCount == 1 else {
-            throw OrbitDatabaseRecordNotFoundError()
-          }
-        }
+      try await state.storage.write { transaction in
+        try Value.find(Value.PrimaryKey(queryOutput: primaryKey)).delete()
+          .executeOnExistingRow(transaction)
       }
     }
 
@@ -170,10 +143,8 @@
       _ mutation: @escaping @Sendable (inout Value) throws -> Result
     ) throws -> Result {
       let primaryKey = self.primaryKey
-      return try storage.writeBlocking { database in
-        try database.writeBlocking { transaction in
-          try Value.update(id: primaryKey, in: transaction, mutation)
-        }
+      return try state.storage.writeBlocking { transaction in
+        try Value.update(id: primaryKey, in: transaction, mutation)
       }
     }
 
@@ -183,12 +154,7 @@
     extension Row: DynamicProperty {
       /// Reconciles the property SwiftUI built for this render with the one that survived the last.
       public func update() {
-        storage.update(
-          declared: box,
-          database: environmentDatabase ?? defaultDatabase.currentIfConfigured,
-          fetchGeneration: fetchGeneration,
-          writeGeneration: writeGeneration
-        )
+        state.reconcile()
       }
     }
   #endif

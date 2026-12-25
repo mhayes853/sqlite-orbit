@@ -63,20 +63,11 @@
     }
 
     mutating func decode(_ columnType: Int.Type) throws(QueryDecodingError) -> Int? {
-      guard let value = try decode(Int64.self) else { return nil }
-      // `Int` is 32 bits wide on arm64_32, so a wider value is reported rather than trapped.
-      guard let value = Int(exactly: value) else {
-        throw QueryDecodingError.other(OrbitDatabaseIntegerOverflowError(value: value))
-      }
-      return value
+      try exactInteger(decode(Int64.self))
     }
 
     mutating func decode(_ columnType: UInt64.Type) throws(QueryDecodingError) -> UInt64? {
-      guard let value = try decode(Int64.self) else { return nil }
-      guard value >= 0 else {
-        throw QueryDecodingError.other(OrbitDatabaseIntegerOverflowError(value: value))
-      }
-      return UInt64(value)
+      try exactInteger(decode(Int64.self))
     }
 
     mutating func decode(_ columnType: Date.Type) throws(QueryDecodingError) -> Date? {

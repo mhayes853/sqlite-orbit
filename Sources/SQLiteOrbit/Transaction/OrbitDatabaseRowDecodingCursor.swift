@@ -7,7 +7,7 @@ public struct OrbitDatabaseRowDecodingCursor<
   Base: OrbitDatabaseRowCursor,
   Value: ConvertibleFromOrbitDatabaseRow
 >: OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The owned value produced for each row.
   public typealias Element = Value
 

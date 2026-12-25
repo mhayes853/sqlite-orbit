@@ -3,99 +3,12 @@ typealias SQLiteScalarFunctionBody =
 
 typealias SQLiteAggregateAccumulatorFactory = @Sendable () -> any SQLiteAggregateAccumulator
 
-func orbitInstallFunction(
-  _ name: String,
-  argumentCount: Int?,
-  flags: SQLiteFunctionFlags,
-  body: @escaping SQLiteScalarFunctionBody,
-  on connection: OpaquePointer?,
-  library: SQLiteLibrary
-) -> Int32 {
-  name.withCString { name in
-    library.scalarFunctions!
-      .register(
-        connection,
-        name,
-        Int32(argumentCount ?? -1),
-        (flags.rawValue & ~0x0f) | SQLiteFunctionFlags.utf8.rawValue,
-        Box.retain(body),
-        { context, argumentCount, arguments in
-          let library = SQLiteCurrentLibrary.current
-          let functions = library.pointee.scalarFunctions!
-          let body = Box<SQLiteScalarFunctionBody>
-            .value(in: functions.callbacks.context.userData(context))
-          let arguments = SQLiteFunctionArguments(
-            count: argumentCount,
-            values: arguments,
-            api: functions.callbacks.argument
-          )
-          do {
-            try body(arguments).result(context, using: functions.callbacks.result)
-          } catch {
-            orbitResultError(error, context, using: functions.callbacks.result)
-          }
-        },
-        nil,
-        nil,
-        { Box<SQLiteScalarFunctionBody>.release($0) }
-      )
-  }
-}
-
-func orbitInstallAggregateFunction(
-  _ name: String,
-  argumentCount: Int?,
-  flags: SQLiteFunctionFlags,
-  makeAccumulator: @escaping SQLiteAggregateAccumulatorFactory,
-  on connection: OpaquePointer?,
-  library: SQLiteLibrary
-) -> Int32 {
-  name.withCString { name in
-    library.aggregateFunctions!
-      .register(
-        connection,
-        name,
-        Int32(argumentCount ?? -1),
-        (flags.rawValue & ~0x0f) | SQLiteFunctionFlags.utf8.rawValue,
-        Box.retain(makeAccumulator),
-        nil,
-        { context, argumentCount, arguments in
-          let library = SQLiteCurrentLibrary.current
-          let functions = library.pointee.aggregateFunctions!
-          let arguments = SQLiteFunctionArguments(
-            count: argumentCount,
-            values: arguments,
-            api: functions.callbacks.argument
-          )
-          do {
-            try AggregateFunctionInvocation.current(in: context, library: library)
-              .accumulator.step(arguments)
-          } catch {
-            orbitResultError(error, context, using: functions.callbacks.result)
-          }
-        },
-        { context in
-          let library = SQLiteCurrentLibrary.current
-          let functions = library.pointee.aggregateFunctions!
-          let invocation = AggregateFunctionInvocation.current(in: context, library: library)
-          do {
-            try invocation.accumulator.finish().result(context, using: functions.callbacks.result)
-          } catch {
-            orbitResultError(error, context, using: functions.callbacks.result)
-          }
-          Unmanaged.passUnretained(invocation).release()
-        },
-        { Box<SQLiteAggregateAccumulatorFactory>.release($0) }
-      )
-  }
-}
-
-private func orbitResultError(
-  _ error: any Error,
-  _ context: OpaquePointer?,
-  using result: SQLiteLibrary.FunctionCallbacks.Result
+func orbitReportingErrors(
+  to context: OpaquePointer?,
+  using result: SQLiteLibrary.FunctionCallbacks.Result,
+  _ body: (SQLiteLibrary.FunctionCallbacks.Result) throws -> Void
 ) {
-  "\(error)".withCString { result.error(context, $0, -1) }
+  do { try body(result) } catch { "\(error)".withCString { result.error(context, $0, -1) } }
 }
 
 extension OrbitDatabaseValue {
@@ -104,14 +17,7 @@ extension OrbitDatabaseValue {
   func result(_ context: OpaquePointer?, using result: SQLiteLibrary.FunctionCallbacks.Result) {
     switch self {
     case .blob(let bytes):
-      bytes.withUnsafeBytes { buffer in
-        // SQLite interprets a null pointer as SQL NULL even when its byte count is zero.
-        guard let baseAddress = buffer.baseAddress else {
-          var empty: UInt8 = 0
-          return withUnsafeBytes(of: &empty) { result.blob(context, $0.baseAddress, 0) }
-        }
-        result.blob(context, baseAddress, Int32(buffer.count))
-      }
+      withSQLiteBlobPointer(bytes) { result.blob(context, $0, $1) }
     case .real(let double):
       result.double(context, double)
     case .integer(let integer):
@@ -145,7 +51,7 @@ final class Box<Value> {
   }
 }
 
-private final class AggregateFunctionInvocation {
+final class AggregateFunctionInvocation {
   // SQLite's callbacks are not generic, so the accumulator's type is erased.
   var accumulator: any SQLiteAggregateAccumulator
 

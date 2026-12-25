@@ -57,7 +57,7 @@ public protocol OrbitDatabaseRow: ~Copyable, ~Escapable {
   subscript(column name: String) -> OrbitDatabaseValue? { get }
 }
 
-extension OrbitDatabaseRow where Self: ~Copyable, Self: ~Escapable {
+extension OrbitDatabaseRow where Self: ~Copyable & ~Escapable {
   /// Finds the first column whose name matches byte for byte, or returns `nil`.
   public func columnIndex(named name: String) -> Int? {
     for index in 0..<columnCount where columnName(at: index).utf8.elementsEqual(name.utf8) {

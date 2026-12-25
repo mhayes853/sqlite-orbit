@@ -1,4 +1,5 @@
 #if canImport(Darwin) || os(Linux) || os(Android)
+  import _SQLiteOrbitPlatform
   /// An open file descriptor, closed exactly once, when the one value that owns it goes.
   ///
   /// It cannot be copied, so nothing can close it behind its owner's back or keep it open after.
@@ -19,7 +20,7 @@
     }
 
     deinit {
-      UnixPlatform.closeDescriptor(self.rawValue)
+      _ = close(self.rawValue)
     }
   }
 #endif

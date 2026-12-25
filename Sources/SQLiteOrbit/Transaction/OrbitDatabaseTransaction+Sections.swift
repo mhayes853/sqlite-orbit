@@ -1,4 +1,4 @@
-extension OrbitDatabaseReadTransaction where Self: ~Copyable, Self: ~Escapable {
+extension OrbitDatabaseReadTransaction where Self: ~Copyable & ~Escapable {
   /// Decodes and groups every row returned by raw SQL, without changing the query's ordering.
   ///
   /// Sections follow the first appearance of each decoded key, using its `Hashable` equality.

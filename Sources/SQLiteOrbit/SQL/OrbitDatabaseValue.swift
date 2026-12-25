@@ -197,8 +197,7 @@ extension OrbitDatabaseValue: CustomDebugStringConvertible {
     /// let dueDate = row[column: "due_date"]?.dateValue
     /// ```
     public var dateValue: Date? {
-      guard case .text(let text) = self else { return nil }
-      return try? Date(orbitISO8601String: text)
+      textValue.flatMap { try? Date(orbitISO8601String: $0) }
     }
 
     /// The UUID this text spells, in either case, or `nil` for anything else.
@@ -207,8 +206,7 @@ extension OrbitDatabaseValue: CustomDebugStringConvertible {
     /// let id = row[column: "id"]?.uuidValue
     /// ```
     public var uuidValue: UUID? {
-      guard case .text(let text) = self else { return nil }
-      return UUID(uuidString: text)
+      textValue.flatMap(UUID.init(uuidString:))
     }
 
     /// The bytes of this blob as `Data`, or `nil` for any other storage class.
@@ -217,8 +215,7 @@ extension OrbitDatabaseValue: CustomDebugStringConvertible {
     /// let thumbnail = row[column: "thumbnail"]?.dataValue
     /// ```
     public var dataValue: Data? {
-      guard case .blob(let bytes) = self else { return nil }
-      return Data(bytes)
+      blobValue.map { Data($0) }
     }
   }
 #endif

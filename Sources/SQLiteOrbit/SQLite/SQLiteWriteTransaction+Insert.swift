@@ -12,33 +12,19 @@
     /// ```swift
     /// try await database.write { transaction in
     ///   let id = try transaction.insert(Reminder.Draft(title: "Buy milk", listID: listID))
+    ///   try transaction.insert(reminder, onConflict: .replace)
     /// }
-    /// ```
-    ///
-    /// - Parameter row: The record or draft to insert.
-    /// - Returns: The new row's rowid.
-    /// - Throws: A ``SQLiteError`` when the insert fails.
-    @discardableResult
-    public borrowing func insert<Row: Table>(_ row: Row) throws -> Int64 {
-      try runInsert(SQLiteInsertPlans.records(Row.self, onConflict: nil), row)
-      return lastInsertedRowID
-    }
-
-    /// Inserts a record or draft, replacing any row it conflicts with, and returns its rowid.
-    ///
-    /// ```swift
-    /// try transaction.insert(reminder, onConflict: .replace)
     /// ```
     ///
     /// - Parameters:
     ///   - row: The record or draft to insert.
-    ///   - conflict: What to do with a row it conflicts with.
+    ///   - conflict: What to do with a row it conflicts with, or `nil` to fail on conflict.
     /// - Returns: The new row's rowid.
     /// - Throws: A ``SQLiteError`` when the insert fails.
     @discardableResult
     public borrowing func insert<Row: Table>(
       _ row: Row,
-      onConflict conflict: SQLiteInsertConflict
+      onConflict conflict: SQLiteInsertConflict? = nil
     ) throws -> Int64 {
       try runInsert(SQLiteInsertPlans.records(Row.self, onConflict: conflict), row)
       return lastInsertedRowID
@@ -62,7 +48,7 @@
       onConflict conflict: SQLiteUpsertConflict<Row>
     ) throws -> Int64? {
       let plan = try SQLiteInsertPlans.records(Row.self, onConflict: conflict)
-      return try sqliteInsertedRowID(on: base.connection, library: base.library) {
+      return try sqliteInsertedRowID(on: base.context.connection, library: base.context.library) {
         try runInsert(plan, row)
       }
     }
@@ -74,41 +60,22 @@
     ///
     /// ```swift
     /// try transaction.insert(contentsOf: reminders)
-    /// ```
-    ///
-    /// - Parameter rows: The records or drafts to insert.
-    /// - Returns: The number of rows inserted.
-    /// - Throws: A ``SQLiteError`` when an insert fails.
-    @inlinable
-    @discardableResult
-    public borrowing func insert<Row: Table>(contentsOf rows: some Sequence<Row>) throws -> Int {
-      // Inlined, so that the sequence is stepped, and its rows bound, in code specialized for
-      // them.
-      var iterator = rows.makeIterator()
-      var next = iterator.next()
-      return try insertEach(Row.self, onConflict: nil) {
-        try $0.bind(next: &next, from: &iterator)
-      }
-    }
-
-    /// Inserts records or drafts, replacing any rows they conflict with, all or none, and returns
-    /// how many it inserted.
-    ///
-    /// ```swift
     /// try transaction.insert(contentsOf: reminders, onConflict: .replace)
     /// ```
     ///
     /// - Parameters:
     ///   - rows: The records or drafts to insert.
-    ///   - conflict: What to do with a row one conflicts with.
+    ///   - conflict: What to do with a row one conflicts with, or `nil` to fail on conflict.
     /// - Returns: The number of rows inserted. A row deleted to make room is not counted.
     /// - Throws: A ``SQLiteError`` when an insert fails.
     @inlinable
     @discardableResult
     public borrowing func insert<Row: Table>(
       contentsOf rows: some Sequence<Row>,
-      onConflict conflict: SQLiteInsertConflict
+      onConflict conflict: SQLiteInsertConflict? = nil
     ) throws -> Int {
+      // Inlined, so that the sequence is stepped, and its rows bound, in code specialized for
+      // them.
       var iterator = rows.makeIterator()
       var next = iterator.next()
       return try insertEach(Row.self, onConflict: conflict) {
@@ -170,25 +137,19 @@
     // Runs a plan's statement once, straight from the connection's cache, without the prepared
     // statement a bulk insert runs, which a single row would pay to make and destroy.
     private borrowing func runInsert<Row>(_ plan: SQLiteInsertPlan, _ row: Row) throws {
-      try withOrbitCursor(
-        SQLiteRowCursor(
-          plan.query,
-          binding: { statement, library in
-            try withUnsafePointer(to: row) {
-              try SQLiteInsertArguments(plan: plan, library: library, statement: statement)
-                .bind(row: $0)
-            }
-          },
-          connection: base.connection,
-          library: base.library,
-          statements: base.statements,
-          authorizer: base.authorizer,
-          observations: base.observations,
-          connectionState: base.connectionState
-        )
-      ) { cursor in
-        while try cursor.next() != nil {}
-      }
+      try SQLiteRowCursor(
+        plan.query,
+        cached: true,
+        requiresReadOnly: false,
+        binding: { statement, library in
+          try withUnsafePointer(to: row) {
+            try SQLiteInsertArguments(plan: plan, library: library, statement: statement)
+              .bind(row: $0)
+          }
+        },
+        context: base.context
+      )
+      .runToCompletion()
     }
   }
 #endif

@@ -80,18 +80,17 @@ extension SQLiteConnection {
     _ policy: SQLiteBusyPolicy,
     perform body: () throws -> Result
   ) throws -> Result {
-    let previous = settings.pointee.busyPolicy
-    let isConfigured = settings.pointee.isBusyPolicyConfigured
+    let previous = settings.pointee.busyPolicyOverride
     try settings.pointee.setBusyPolicy(policy)
     return try withRestoredSQLiteSetting {
-      try settings.pointee.restoreBusyPolicy(previous, isConfigured: isConfigured)
+      try settings.pointee.setBusyPolicy(previous)
     } perform: {
       try body()
     }
   }
 }
 
-private func withRestoredSQLiteSetting<Result: ~Copyable>(
+func withRestoredSQLiteSetting<Result: ~Copyable>(
   restore: () throws -> Void,
   perform body: () throws -> Result
 ) throws -> Result {

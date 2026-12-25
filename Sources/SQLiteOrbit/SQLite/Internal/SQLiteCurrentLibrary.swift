@@ -6,25 +6,6 @@
 // The binding is taken once per transaction rather than per step, so it costs nothing on the paths
 // that matter.
 enum SQLiteCurrentLibrary {
-  #if !_runtime(_multithreaded)
-    // With one runtime thread, the callback binding can live in process storage.
-    nonisolated(unsafe) private static var binding: UnsafeMutableRawPointer?
-
-    static var current: UnsafePointer<SQLiteLibrary> {
-      guard let binding else { fatalError("A SQLite callback ran outside a statement.") }
-      return UnsafeRawPointer(binding).assumingMemoryBound(to: SQLiteLibrary.self)
-    }
-
-    static func bind(_ library: UnsafePointer<SQLiteLibrary>) -> UnsafeMutableRawPointer? {
-      let previous = binding
-      binding = UnsafeMutableRawPointer(mutating: library)
-      return previous
-    }
-
-    static func unbind(restoring previous: UnsafeMutableRawPointer?) {
-      binding = previous
-    }
-  #else
   private static let key = ThreadLocalKey(
     failureMessage: "Could not create the thread key a SQLite callback finds its build by."
   )
@@ -42,16 +23,15 @@ enum SQLiteCurrentLibrary {
     return UnsafeRawPointer(value).assumingMemoryBound(to: SQLiteLibrary.self)
   }
 
-  // The previous binding is returned rather than cleared, so that a nested statement — a setup
+  // The previous binding is restored rather than cleared, so that a nested statement — a setup
   // running SQL of its own, say — leaves the outer one intact once this one ends.
-  static func bind(_ library: UnsafePointer<SQLiteLibrary>) -> UnsafeMutableRawPointer? {
+  static func withLibrary<Result: ~Copyable>(
+    _ library: UnsafePointer<SQLiteLibrary>,
+    _ body: () throws -> Result
+  ) rethrows -> Result {
     let previous = key.value
     key.value = UnsafeMutableRawPointer(mutating: library)
-    return previous
+    defer { key.value = previous }
+    return try body()
   }
-
-  static func unbind(restoring previous: UnsafeMutableRawPointer?) {
-    key.value = previous
-  }
-  #endif
 }

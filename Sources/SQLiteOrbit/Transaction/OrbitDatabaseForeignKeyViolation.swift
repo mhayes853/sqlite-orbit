@@ -53,7 +53,7 @@ public struct OrbitDatabaseForeignKeyViolation: Hashable, Sendable {
   }
 }
 
-extension SQLiteTransaction where Self: ~Copyable, Self: ~Escapable {
+extension SQLiteTransaction where Self: ~Copyable & ~Escapable {
   /// Returns every row in the database whose foreign key refers to a row that does not exist.
   ///
   /// This runs `PRAGMA foreign_key_check`, which reads every table that has a foreign key, so it
@@ -74,7 +74,7 @@ extension SQLiteTransaction where Self: ~Copyable, Self: ~Escapable {
   ///   the library does not implement the check, or a ``SQLiteError`` when the check cannot run.
   public borrowing func foreignKeyViolations() throws -> [OrbitDatabaseForeignKeyViolation] {
     guard sqlite.isForeignKeyCheckAvailable else {
-      throw SQLiteFeatureUnavailableError(libraryName: sqlite.name, feature: .foreignKeyCheck)
+      throw sqlite.unavailable(.foreignKeyCheck)
     }
     return try fetchAll("PRAGMA foreign_key_check") { row in
       OrbitDatabaseForeignKeyViolation(

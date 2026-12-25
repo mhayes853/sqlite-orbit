@@ -1,14 +1,13 @@
 #if StructuredQueries
   import StructuredQueriesSQLite
 
-  struct OrbitFetchAllStatementRequest<QueryValue: QueryRepresentable>: OrbitFetchKeyRequest
-  where QueryValue.QueryOutput: Sendable {
-    let request: OrbitStatementRequest<[QueryValue.QueryOutput]>
+  struct OrbitFetchAllStatementRequest<Element: Sendable>: OrbitFetchKeyRequest {
+    let request: OrbitStatementRequest<[Element]>
 
-    init(statement: some Statement<QueryValue>) { request = statement.allRowsRequest() }
+    init(_ request: OrbitStatementRequest<[Element]>) { self.request = request }
 
     func fetch(_ transaction: borrowing SQLiteReadTransaction) throws
-      -> OrbitFetchSectionCollection<QueryValue.QueryOutput, String?>
+      -> OrbitFetchSectionCollection<Element, String?>
     {
       OrbitFetchSectionCollection(elements: try request.fetch(transaction), sectionName: nil)
     }

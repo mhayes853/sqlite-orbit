@@ -5,6 +5,11 @@
 /// small file database where one connection is plenty. ``SQLitePool`` is the choice when
 /// reads should run concurrently.
 ///
+/// Every access runs on the driver's one connection, one at a time. ``read(_:)`` and ``write(_:)``
+/// are ``readWithoutTransaction(_:)`` and ``writeWithoutTransaction(_:)`` with a transaction
+/// around their body. A blocking access made from inside another access on this driver waits for
+/// the connection the outer one still holds.
+///
 /// ```swift
 /// let driver = try SQLiteQueue(path: ":memory:")
 /// try await driver.write { transaction in
@@ -50,67 +55,6 @@ public final class SQLiteQueue: OrbitDatabaseWriter, OrbitObservableDatabase {
     )
   }
 
-  /// Runs `body` in a read transaction on the driver's one connection.
-  ///
-  /// - Parameter body: Receives the transaction.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, a ``SQLiteError``, or `CancellationError` when the task was
-  ///   cancelled.
-  public func read<Result: Sendable>(
-    _ body: sending (borrowing SQLiteReadTransaction) throws -> Result
-  ) async throws -> Result {
-    try await connection.withReadConnection { connection in
-      try connection.transaction(observer: transactionObservers, body)
-    }
-  }
-
-  /// Runs `body` in a write transaction, committing it when `body` returns and rolling it back
-  /// when `body` throws.
-  ///
-  /// - Parameter body: Receives the transaction.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, a ``SQLiteError``, or `CancellationError` when the task was
-  ///   cancelled.
-  public func write<Result: Sendable>(
-    _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
-  ) async throws -> Result {
-    try await connection.withWriteConnection { connection in
-      try connection.transaction(observer: transactionObservers, body)
-    }
-  }
-
-  /// Runs `body` in a read transaction, blocking the calling thread until it finishes.
-  ///
-  /// - Important: Never call this from a task, and never from inside another access on this
-  ///   driver — the nested access waits for a connection the outer one still holds.
-  ///
-  /// - Parameter body: Receives the transaction.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, or a ``SQLiteError``.
-  public func readBlocking<Result: Sendable>(
-    _ body: sending (borrowing SQLiteReadTransaction) throws -> Result
-  ) throws -> Result {
-    try connection.withReadConnectionBlocking { connection in
-      try connection.transaction(observer: transactionObservers, body)
-    }
-  }
-
-  /// Runs `body` in a write transaction, blocking the calling thread until it finishes.
-  ///
-  /// - Important: Never call this from a task, and never from inside another access on this
-  ///   driver.
-  ///
-  /// - Parameter body: Receives the transaction.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, or a ``SQLiteError``.
-  public func writeBlocking<Result: Sendable>(
-    _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
-  ) throws -> Result {
-    try connection.withWriteConnectionBlocking { connection in
-      try connection.transaction(observer: transactionObservers, body)
-    }
-  }
-
   /// Runs `body` with the driver's one connection, reading outside a transaction.
   ///
   /// ```swift
@@ -128,9 +72,7 @@ public final class SQLiteQueue: OrbitDatabaseWriter, OrbitObservableDatabase {
   public func readWithoutTransaction<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) async throws -> Result {
-    try await connection.withReadConnection { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try await connection.withReadConnection { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Runs `body` with the driver's one connection, writing outside a transaction.
@@ -150,16 +92,14 @@ public final class SQLiteQueue: OrbitDatabaseWriter, OrbitObservableDatabase {
   public func writeWithoutTransaction<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) async throws -> Result {
-    try await connection.withWriteConnection { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try await connection.withWriteConnection { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Runs `body` with the driver's one connection, reading outside a transaction and blocking the
   /// calling thread until it finishes.
   ///
   /// - Important: Never call this from a task, and never from inside another access on this
-  ///   driver.
+  ///   driver: the nested access waits for the connection the outer one still holds.
   ///
   /// ```swift
   /// let mode = try driver.readWithoutTransactionBlocking { connection in
@@ -175,16 +115,14 @@ public final class SQLiteQueue: OrbitDatabaseWriter, OrbitObservableDatabase {
   public func readWithoutTransactionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) throws -> Result {
-    try connection.withReadConnectionBlocking { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try connection.withReadConnectionBlocking { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Runs `body` with the driver's one connection, writing outside a transaction and blocking the
   /// calling thread until it finishes.
   ///
   /// - Important: Never call this from a task, and never from inside another access on this
-  ///   driver.
+  ///   driver: the nested access waits for the connection the outer one still holds.
   ///
   /// ```swift
   /// try driver.writeWithoutTransactionBlocking { connection in
@@ -201,9 +139,7 @@ public final class SQLiteQueue: OrbitDatabaseWriter, OrbitObservableDatabase {
   public func writeWithoutTransactionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) throws -> Result {
-    try connection.withWriteConnectionBlocking { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try connection.withWriteConnectionBlocking { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Registers an observer of the transactions this driver commits.

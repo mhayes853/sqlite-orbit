@@ -1,19 +1,10 @@
-/// Whether a subscriber is still subscribed, shared by every copy of it.
-///
-/// A publication takes its recipients from the registry and a scheduler can run their callbacks
-/// long afterwards, so cancellation has to be recognized again at the moment a callback would run.
-final class OrbitValueObservationSubscriberLifetime: Sendable {
-  private let isCancelled = Lock(false)
-
-  var isSubscribed: Bool { self.isCancelled.withLock { !$0 } }
-
-  func cancel() {
-    self.isCancelled.withLock { $0 = true }
-  }
-}
-
 struct OrbitValueObservationSubscriber<Value: Sendable>: Sendable {
-  let lifetime = OrbitValueObservationSubscriberLifetime()
+  /// Finished once the subscriber is unsubscribed, and shared by every copy of it.
+  ///
+  /// A publication takes its recipients from the registry and a scheduler can run their callbacks
+  /// long afterwards, so cancellation has to be recognized again at the moment a callback would
+  /// run.
+  let cancellation = OneShot<Void>()
   let scheduler: any OrbitValueObservationScheduler
   let onError: @Sendable (any Error) -> Void
   let onUpdate: @Sendable (OrbitValueObservationUpdate<Value>) -> Void
@@ -22,10 +13,10 @@ struct OrbitValueObservationSubscriber<Value: Sendable>: Sendable {
     _ event: OrbitValueObservationPublicationEvent<Value>,
     from isolation: isolated (any Actor)?
   ) {
-    guard self.lifetime.isSubscribed else { return }
+    guard self.cancellation.result == nil else { return }
     self.scheduler.schedule(from: isolation) {
-      [lifetime, onError, onUpdate] in
-      guard lifetime.isSubscribed else { return }
+      [cancellation, onError, onUpdate] in
+      guard cancellation.result == nil else { return }
       switch event {
       case .noEmission(let source):
         onUpdate(.noEmission(source: source))
@@ -57,97 +48,47 @@ struct OrbitValueObservationFetchRequest: Sendable {
 
 struct OrbitValueObservationReadCoordinator: Sendable {
   private(set) var initialFetchCompleted = false
-  private var revision: UInt64 = 0
-  private var readIsRequired = false
+  /// Counts the invalidations raised so far, so that a refetch controller's caller can tell
+  /// whether anything new arrived while the controller ran.
+  var revision: UInt64 = 0
   private var readIsInFlight = false
-  private var requiredSource = OrbitValueObservationSource.initial
+  private var requiredSource: OrbitValueObservationSource?
+
+  var hasPendingFetch: Bool { requiredSource != nil && !readIsInFlight }
 
   mutating func completeInitialFetch() {
     self.initialFetchCompleted = true
   }
 
-  mutating func requireInitialRead() -> OrbitValueObservationFetchRequest? {
-    guard
-      !self.initialFetchCompleted,
-      !self.readIsInFlight,
-      !self.readIsRequired
-    else { return nil }
-    self.readIsRequired = true
-    self.requiredSource = .initial
-    return self.takeRequestIfPossible()
+  mutating func requireInitial() -> Bool {
+    guard !initialFetchCompleted, !readIsInFlight, requiredSource == nil else { return false }
+    requiredSource = .initial
+    return true
   }
 
-  mutating func requireRead(source: OrbitValueObservationSource)
-    -> OrbitValueObservationFetchRequest?
-  {
-    self.revision &+= 1
-    self.readIsRequired = true
-    self.requiredSource = source
-    return self.takeRequestIfPossible()
-  }
-
-  mutating func discardInFlightRead() {
-    self.revision &+= 1
+  mutating func require(source: OrbitValueObservationSource) {
+    revision &+= 1
+    requiredSource = source
   }
 
   mutating func supersedePendingRead() {
     self.revision &+= 1
-    self.readIsRequired = false
-  }
-
-  mutating func completeRead(_ request: OrbitValueObservationFetchRequest) -> Bool {
-    self.readIsInFlight = false
-    return request.revision == self.revision
-  }
-
-  mutating func takeRequestIfPossible() -> OrbitValueObservationFetchRequest? {
-    guard self.readIsRequired, !self.readIsInFlight else { return nil }
-    self.readIsRequired = false
-    self.readIsInFlight = true
-    return OrbitValueObservationFetchRequest(revision: self.revision, source: self.requiredSource)
-  }
-}
-
-struct OrbitValueObservationRefetchCoordinator: Sendable {
-  private var revision: UInt64 = 0
-  private var isRequired = false
-  private var isFetchInFlight = false
-  private var source = OrbitValueObservationSource.observable
-
-  var hasPendingFetch: Bool { isRequired && !isFetchInFlight }
-
-  /// Counts the invalidations raised so far, so that a refetch controller's caller can tell
-  /// whether anything new arrived while the controller ran.
-  var invalidationRevision: UInt64 { revision }
-
-  mutating func require(source: OrbitValueObservationSource) {
-    revision &+= 1
-    isRequired = true
-    self.source = source
+    requiredSource = nil
   }
 
   mutating func beginFetch() -> OrbitValueObservationFetchRequest? {
-    guard isRequired, !isFetchInFlight else { return nil }
-    isFetchInFlight = true
-    return OrbitValueObservationFetchRequest(revision: revision, source: source)
+    guard let requiredSource, !readIsInFlight else { return nil }
+    readIsInFlight = true
+    return OrbitValueObservationFetchRequest(revision: revision, source: requiredSource)
   }
 
   func isCurrent(_ request: OrbitValueObservationFetchRequest) -> Bool {
     request.revision == revision
   }
 
-  mutating func finishSupersededFetch() {
-    isFetchInFlight = false
-  }
-
-  mutating func finishPublishedFetch() {
-    isFetchInFlight = false
-    isRequired = false
-  }
-
-  mutating func supersedePendingFetch() {
-    revision &+= 1
-    isRequired = false
+  mutating func finishFetch(published: Bool) {
+    readIsInFlight = false
+    if published { requiredSource = nil }
   }
 }
 
@@ -187,7 +128,7 @@ struct OrbitValueObservationSubscriberRegistry<Value: Sendable>: Sendable {
   /// - Returns: Whether that left the observation with no subscribers at all.
   mutating func remove(_ identifier: UInt64) -> Bool {
     guard let subscriber = self.subscribers.removeValue(identifier) else { return false }
-    subscriber.lifetime.cancel()
+    subscriber.cancellation.finish(.success(()))
     return self.subscribers.isEmpty
   }
 
@@ -212,23 +153,28 @@ struct OrbitValueObservationSubscriberRegistry<Value: Sendable>: Sendable {
   }
 }
 
-struct OrbitValueObservationDeliveryQueue<Value: Sendable>: Sendable {
-  private var publications = [OrbitValueObservationPublication<Value>]()
+typealias OrbitValueObservationDeliveryQueue<Value: Sendable> =
+  DeliveryQueue<OrbitValueObservationPublication<Value>>
+
+/// The first caller to enqueue starts delivery. It keeps that responsibility until the queue
+/// is empty, including items enqueued by a callback during delivery.
+struct DeliveryQueue<Element: Sendable>: Sendable {
+  private var pending: [Element] = []
   private var isDelivering = false
 
-  mutating func enqueue(_ publication: OrbitValueObservationPublication<Value>) -> Bool {
-    self.publications.append(publication)
-    guard !self.isDelivering else { return false }
-    self.isDelivering = true
+  mutating func enqueue(_ element: Element) -> Bool {
+    pending.append(element)
+    guard !isDelivering else { return false }
+    isDelivering = true
     return true
   }
 
-  mutating func next() -> OrbitValueObservationPublication<Value>? {
-    guard !self.publications.isEmpty else {
-      self.isDelivering = false
+  mutating func next() -> Element? {
+    guard !pending.isEmpty else {
+      isDelivering = false
       return nil
     }
-    return self.publications.removeFirst()
+    return pending.removeFirst()
   }
 }
 
@@ -241,8 +187,7 @@ struct OrbitValueObservationDeliveryQueue<Value: Sendable>: Sendable {
 /// moment, and one that widens it counts only once the database has applied it.
 struct OrbitValueObservationAdvertisement: Sendable {
   private(set) var region: OrbitDatabaseRegion
-  private var floors = [UInt64: OrbitDatabaseRegion]()
-  private var nextFetch: UInt64 = 0
+  private var floors = IdentifiedRegistry<OrbitDatabaseRegion>()
 
   init(region: OrbitDatabaseRegion) {
     self.region = region
@@ -250,23 +195,19 @@ struct OrbitValueObservationAdvertisement: Sendable {
 
   /// Starts tracking a fetch, which must happen before its snapshot.
   mutating func beginFetch() -> UInt64 {
-    defer { nextFetch &+= 1 }
-    floors[nextFetch] = region
-    return nextFetch
+    floors.insert(region)
   }
 
   /// Stops tracking a fetch, returning the region honored for all of its duration.
   mutating func endFetch(_ fetch: UInt64) -> OrbitDatabaseRegion {
-    floors.removeValue(forKey: fetch) ?? .empty
+    floors.removeValue(fetch) ?? .empty
   }
 
   /// Decides to register `target`, returning it, or `nil` if it is registered already.
   mutating func beginUpdate(to target: OrbitDatabaseRegion) -> OrbitDatabaseRegion? {
     guard target != region else { return nil }
     region.formIntersection(target)
-    for fetch in floors.keys {
-      floors[fetch]?.formIntersection(target)
-    }
+    floors.updateAll { $0.formIntersection(target) }
     return target
   }
 

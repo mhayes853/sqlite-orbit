@@ -70,27 +70,27 @@
 @dynamicMemberLookup
 @propertyWrapper
 public struct Fetch<Value: Sendable>: Sendable {
-  @OrbitFetchState private var storage: OrbitFetchStorage<Value>
+  private let state: OrbitFetchState<OrbitFetchStorage<Value>>
 
   private init(storage: OrbitFetchStorage<Value>) {
-    _storage = OrbitFetchState(wrappedValue: storage)
+    state = OrbitFetchState(storage)
   }
 
   /// The value the request or observation produced.
   public var wrappedValue: Value {
-    storage.value
+    state.storage.value
   }
 
   /// Returns this property wrapper, which is how its ``isLoading``, ``loadError``, ``load()``,
   /// and member readers are reached.
   public var projectedValue: Self {
     get { self }
-    nonmutating set { storage.adopt(from: newValue.storage) }
+    nonmutating set { state.storage.adopt(from: newValue.state.storage) }
   }
 
   /// A read-only view onto the value.
   public var reader: OrbitFetchReader<Value> {
-    OrbitFetchReader(storage)
+    OrbitFetchReader(state.storage)
   }
 
   /// Returns a reader of one member of the value.
@@ -105,14 +105,14 @@ public struct Fetch<Value: Sendable>: Sendable {
 
   /// Whether a read is in flight.
   public var isLoading: Bool {
-    storage.isLoading
+    state.storage.isLoading
   }
 
   /// The error the most recent read failed with, if it failed.
   ///
   /// A failed read leaves the value it last produced in place.
   public var loadError: (any Error)? {
-    storage.loadError
+    state.storage.loadError
   }
 
   /// The value as it stands, and every value the observation produces afterwards.
@@ -126,7 +126,7 @@ public struct Fetch<Value: Sendable>: Sendable {
   ///
   /// - Throws: Whatever the read throws, which also becomes ``loadError``.
   public func load() async throws {
-    try await storage.load()
+    try await state.storage.load()
   }
 
   /// Creates a property holding a value that no source keeps current.
@@ -231,7 +231,7 @@ public struct Fetch<Value: Sendable>: Sendable {
     database: (any OrbitObservableDatabase)? = nil,
     scheduler: some OrbitValueObservationScheduler = .immediate
   ) async throws -> OrbitFetchLoad {
-    try await storage.load(request: request, database: database, scheduler: scheduler)
+    try await state.storage.load(request: request, database: database, scheduler: scheduler)
   }
 
   /// Subscribes to a value observation from now on.
@@ -245,7 +245,7 @@ public struct Fetch<Value: Sendable>: Sendable {
     database: (any OrbitObservableDatabase)? = nil,
     scheduler: some OrbitValueObservationScheduler = .immediate
   ) async throws -> OrbitFetchLoad {
-    try await storage.load(
+    try await state.storage.load(
       observation: observation,
       identity: .intrinsic(observation.identity),
       database: database,
@@ -272,7 +272,7 @@ extension Fetch: Equatable where Value: Equatable {
   extension Fetch: DynamicProperty {
     /// Reconciles the property SwiftUI built for this render with the one that survived the last.
     public func update() {
-      _storage.reconcile()
+      state.reconcile()
     }
   }
 #endif

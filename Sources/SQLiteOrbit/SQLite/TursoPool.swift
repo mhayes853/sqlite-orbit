@@ -6,8 +6,14 @@
   /// writes use a separate fixed set of writable connections. ``concurrentWrite(_:)`` uses `BEGIN CONCURRENT`; reads and concurrent
   /// writes may overlap, and writes that modify distinct rows may commit concurrently. Turso
   /// reports a conflict between overlapping writes as a ``SQLiteError``; the driver rolls the
-  /// failed transaction back but does not replay its body. ``write(_:)`` is a barrier for every
-  /// access through this pool and uses `BEGIN IMMEDIATE`.
+  /// failed transaction back but does not replay its body.
+  ///
+  /// ``read(_:)`` runs a read transaction on one of the reader connections. It may overlap
+  /// concurrent writes already in flight and sees a consistent Turso snapshot; a read begun after
+  /// an awaited write completes observes that write. ``write(_:)`` is a barrier for every access
+  /// through this pool and uses `BEGIN IMMEDIATE`: it runs after every earlier pool access has
+  /// finished, and requests issued after it wait behind it until it completes. Use it for schema
+  /// work or another operation that must not overlap concurrent transactions.
   ///
   /// ```swift
   /// let driver = try TursoPool(path: .file(url))
@@ -75,37 +81,14 @@
       )
     }
 
-    /// Runs `body` in a read transaction on one of the pool's reader connections.
-    ///
-    /// The read may overlap concurrent writes already in flight and sees a consistent Turso
-    /// snapshot. A read begun after an awaited write completes observes that write.
-    public func read<Result: Sendable>(
-      _ body: sending (borrowing SQLiteReadTransaction) throws -> Result
-    ) async throws -> Result {
-      try await pool.withReadConnection { connection in
-        try connection.transaction(observer: transactionObservers, body)
-      }
-    }
-
     /// Runs `body` with one reader connection outside a transaction.
+    ///
+    /// The access may overlap concurrent writes already in flight. ``read(_:)`` is this access
+    /// with a read transaction around `body`.
     public func readWithoutTransaction<Result: Sendable>(
       _ body: sending (borrowing SQLiteReadConnection) throws -> Result
     ) async throws -> Result {
-      try await pool.withReadConnection { connection in
-        try connection.withObservation(transactionObservers) { try body(connection) }
-      }
-    }
-
-    /// Runs `body` in an immediate transaction after every earlier pool access has finished.
-    ///
-    /// Requests issued after this one wait behind it until it completes. Use this for schema work
-    /// or another operation that must not overlap concurrent transactions.
-    public func write<Result: Sendable>(
-      _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
-    ) async throws -> Result {
-      try await pool.withWriteConnection { connection in
-        try connection.transaction(observer: transactionObservers, body)
-      }
+      try await pool.withReadConnection { try $0.observed(by: transactionObservers, body) }
     }
 
     /// Runs `body` in a concurrent Turso write transaction.
@@ -115,58 +98,26 @@
     public func concurrentWrite<Result: Sendable>(
       _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
     ) async throws -> Result {
-      return try await pool.withConcurrentWriteConnection { connection in
-        let recorder = OrbitDatabaseRegionRecorder()
-        let result = try connection.transaction(mode: .concurrent, observer: recorder, body)
-        // Publish while this writer loan remains active, before captured cohorts can finish.
-        transactionObservers.databaseDidChange(in: recorder.committedRegion)
-        transactionObservers.databaseDidCommit(
-          .init(origin: .local, region: recorder.committedRegion)
-        )
-        return result
-      }
+      try await pool.withConcurrentWriteConnection { try runConcurrentWrite(on: $0, body) }
     }
 
     /// Runs `body` with one writer connection outside a transaction.
     ///
     /// The access is a barrier so a nested immediate transaction and schema-oriented statements
-    /// cannot overlap another pool access.
+    /// cannot overlap another pool access: it runs after every earlier pool access has finished,
+    /// and requests issued after it wait behind it until it completes. ``write(_:)`` is this
+    /// access with an immediate transaction around `body`.
     public func writeWithoutTransaction<Result: Sendable>(
       _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
     ) async throws -> Result {
-      try await pool.withWriteConnection { connection in
-        try connection.withObservation(transactionObservers) { try body(connection) }
-      }
-    }
-
-    /// Runs `body` in a read transaction, blocking the calling thread until it finishes.
-    ///
-    /// - Important: Never call this from a task. Blocking a thread of Swift's cooperative pool
-    ///   starves the machinery the rest of the database runs on.
-    public func readBlocking<Result: Sendable>(
-      _ body: sending (borrowing SQLiteReadTransaction) throws -> Result
-    ) throws -> Result {
-      try pool.withReadConnectionBlocking { connection in
-        try connection.transaction(observer: transactionObservers, body)
-      }
+      try await pool.withWriteConnection { try $0.observed(by: transactionObservers, body) }
     }
 
     /// Runs `body` with one reader connection outside a transaction, blocking the calling thread.
     public func readWithoutTransactionBlocking<Result: Sendable>(
       _ body: sending (borrowing SQLiteReadConnection) throws -> Result
     ) throws -> Result {
-      try pool.withReadConnectionBlocking { connection in
-        try connection.withObservation(transactionObservers) { try body(connection) }
-      }
-    }
-
-    /// Runs an immediate transaction as a barrier, blocking the calling thread until it finishes.
-    public func writeBlocking<Result: Sendable>(
-      _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
-    ) throws -> Result {
-      try pool.withWriteConnectionBlocking { connection in
-        try connection.transaction(observer: transactionObservers, body)
-      }
+      try pool.withReadConnectionBlocking { try $0.observed(by: transactionObservers, body) }
     }
 
     /// Runs `body` in a concurrent write transaction, blocking the calling thread.
@@ -176,26 +127,30 @@
     public func concurrentWriteBlocking<Result: Sendable>(
       _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
     ) throws -> Result {
-      return try pool.withConcurrentWriteConnectionBlocking { connection in
-        let recorder = OrbitDatabaseRegionRecorder()
-        let result = try connection.transaction(mode: .concurrent, observer: recorder, body)
-        // Publish while this writer loan remains active, before captured cohorts can finish.
-        transactionObservers.databaseDidChange(in: recorder.committedRegion)
-        transactionObservers.databaseDidCommit(
-          .init(origin: .local, region: recorder.committedRegion)
-        )
-        return result
-      }
+      try pool.withConcurrentWriteConnectionBlocking { try runConcurrentWrite(on: $0, body) }
+    }
+
+    private func runConcurrentWrite<Result: Sendable>(
+      on connection: borrowing SQLiteWriteConnection,
+      _ body: (borrowing SQLiteWriteTransaction) throws -> Result
+    ) throws -> Result {
+      let recorder = OrbitDatabaseRegionRecorder()
+      let result = try connection.transaction(mode: .concurrent, observer: recorder, body)
+      // Publish while this writer loan remains active, before captured cohorts can finish.
+      transactionObservers.databaseDidChange(in: recorder.committedRegion)
+      transactionObservers.databaseDidCommit(
+        .init(origin: .local, region: recorder.committedRegion)
+      )
+      return result
     }
 
     /// Runs `body` as a barrier with one writer connection outside a transaction, blocking the
-    /// calling thread.
+    /// calling thread. ``writeBlocking(_:)`` is this access with an immediate transaction around
+    /// `body`.
     public func writeWithoutTransactionBlocking<Result: Sendable>(
       _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
     ) throws -> Result {
-      try pool.withWriteConnectionBlocking { connection in
-        try connection.withObservation(transactionObservers) { try body(connection) }
-      }
+      try pool.withWriteConnectionBlocking { try $0.observed(by: transactionObservers, body) }
     }
 
     /// Registers an observer of reads and successfully committed writes.

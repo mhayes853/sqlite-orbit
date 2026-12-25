@@ -1,4 +1,4 @@
-extension OrbitDatabaseReadTransaction where Self: ~Copyable, Self: ~Escapable {
+extension OrbitDatabaseReadTransaction where Self: ~Copyable & ~Escapable {
   /// Returns a value initialized from each row SQL that only reads returns.
   ///
   /// A type that is ``ConvertibleFromOrbitDatabaseValue`` reads the first column of each row, and
@@ -80,7 +80,7 @@ extension OrbitDatabaseReadTransaction where Self: ~Copyable, Self: ~Escapable {
   }
 }
 
-extension OrbitDatabaseWriteTransaction where Self: ~Copyable, Self: ~Escapable {
+extension OrbitDatabaseWriteTransaction where Self: ~Copyable & ~Escapable {
   /// Creates a cursor that lazily initializes a value from each row SQL that may write returns,
   /// such as from a `RETURNING` clause.
   ///

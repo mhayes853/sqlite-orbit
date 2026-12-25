@@ -31,6 +31,18 @@ public struct OrbitStatementRequest<Value: Sendable>: OrbitFetchKeyRequest {
     self.read = read
   }
 
+  /// A request for what `request` reads, throwing when there is no first row.
+  fileprivate init(requiring request: OrbitStatementRequest<Value?>) {
+    self.sql = request.sql
+    self.mode = .requiredFirstRow
+    self.decodingType = request.decodingType
+    self.decodesRow = request.decodesRow
+    self.read = {
+      guard let value = try request.read($0) else { throw OrbitDatabaseRecordNotFoundError() }
+      return value
+    }
+  }
+
   /// Reads the statement's value in a transaction.
   public func fetch(_ transaction: borrowing SQLiteReadTransaction) throws -> Value {
     try read(transaction)
@@ -76,12 +88,7 @@ extension SQL {
   public func requiredFirstRowRequest<Value: ConvertibleFromOrbitDatabaseRow & Sendable>(
     as type: Value.Type
   ) -> OrbitStatementRequest<Value> {
-    OrbitStatementRequest(sql: self, mode: .requiredFirstRow, decoding: type, decodesRow: true) {
-      guard let value = try $0.fetchOne(self, as: type) else {
-        throw OrbitDatabaseRecordNotFoundError()
-      }
-      return value
-    }
+    OrbitStatementRequest(requiring: firstRowRequest(as: type))
   }
 }
 
@@ -105,13 +112,7 @@ extension SQL {
 
     /// A reusable request for the first row, throwing `OrbitDatabaseRecordNotFoundError` if absent.
     public func requiredFirstRowRequest() -> OrbitStatementRequest<QueryValue.QueryOutput> {
-      let sql = SQL(fragment: query)
-      return OrbitStatementRequest(sql: sql, mode: .requiredFirstRow, decoding: QueryValue.self) {
-        guard let value = try $0.fetchOne(sql, { try $0.decode(QueryValue.self) }) else {
-          throw OrbitDatabaseRecordNotFoundError()
-        }
-        return value
-      }
+      OrbitStatementRequest(requiring: firstRowRequest())
     }
   }
 
@@ -129,23 +130,24 @@ extension SQL {
     }
   }
 
+  extension SelectStatement where QueryValue == (), Joins == () {
+    var starSelect: Select<From, From, ()> { selectStar() }
+  }
+
   extension SelectStatement where QueryValue == (), Joins == (), From.QueryOutput: Sendable {
     /// A reusable request for every row of the selected table.
     public func allRowsRequest() -> OrbitStatementRequest<[From.QueryOutput]> {
-      let statement: Select<From, From, ()> = selectStar()
-      return statement.allRowsRequest()
+      starSelect.allRowsRequest()
     }
 
     /// A reusable request for the first selected table row, or `nil` when there is none.
     public func firstRowRequest() -> OrbitStatementRequest<From.QueryOutput?> {
-      let statement: Select<From, From, ()> = selectStar()
-      return statement.firstRowRequest()
+      starSelect.firstRowRequest()
     }
 
     /// A reusable request for the first table row, throwing when the result is empty.
     public func requiredFirstRowRequest() -> OrbitStatementRequest<From.QueryOutput> {
-      let statement: Select<From, From, ()> = selectStar()
-      return statement.requiredFirstRowRequest()
+      starSelect.requiredFirstRowRequest()
     }
   }
 
@@ -181,17 +183,7 @@ extension SQL {
     public func requiredFirstRowRequest<each Element: QueryRepresentable>()
       -> OrbitStatementRequest<(repeat (each Element).QueryOutput)>
     where QueryValue == (repeat each Element), repeat (each Element).QueryOutput: Sendable {
-      let sql = SQL(fragment: query)
-      return OrbitStatementRequest(
-        sql: sql,
-        mode: .requiredFirstRow,
-        decoding: (repeat each Element).self
-      ) {
-        guard let value = try $0.fetchOne(sql, { try $0.decode((repeat each Element).self) }) else {
-          throw OrbitDatabaseRecordNotFoundError()
-        }
-        return value
-      }
+      OrbitStatementRequest(requiring: firstRowRequest())
     }
   }
 #endif

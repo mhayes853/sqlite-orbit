@@ -17,7 +17,7 @@ extension SQLiteStatementSplit: Equatable {}
 extension SQLiteStatementSplit: Hashable {}
 extension SQLiteStatementSplit: Sendable where Remainder: Sendable {}
 
-extension SQLiteTransaction where Self: ~Copyable, Self: ~Escapable {
+extension SQLiteTransaction where Self: ~Copyable & ~Escapable {
   /// Splits the first statement SQLite would run off the front of `sql`, without running it.
   ///
   /// SQLite finds where the statement ends, so a semicolon inside a string, a comment or a
@@ -107,20 +107,10 @@ private func sqliteFirstStatementLength(
     let end = start + bytes.count
     var next = start
     while next < end {
-      var statement: OpaquePointer?
       var tail: UnsafePointer<CChar>?
-      let code = library.statements.preparation.prepare(
-        connection,
-        next,
-        Int32(end - next),
-        0,
-        &statement,
-        &tail
-      )
+      let statement =
+        try library.prepare(sql, at: next, count: end - next, on: connection, tail: &tail)
       if let statement { _ = library.statements.execution.finalize(statement) }
-      guard code == SQLiteResultCode.ok.rawValue else {
-        throw SQLiteError.reported(by: library, on: connection, code: code, sql: String(sql))
-      }
       // SQLite always moves past an empty statement, but stop rather than spin should it not.
       guard let tail, tail > next else { return nil }
       if statement != nil { return start.distance(to: tail) }

@@ -1,3 +1,5 @@
+import _SQLiteOrbitPlatform
+
 #if StructuredQueries
   public import StructuredQueriesSQLite
 #endif
@@ -586,23 +588,10 @@ extension String {
 }
 
 extension UnsafeRawBufferPointer {
-  // Eight bytes at a time: `elementsEqual` walks a buffer a byte at a time through the generic
-  // sequence machinery, which made comparing a statement's text cost more than hashing it.
   func hasSameBytes(as other: UnsafeRawBufferPointer) -> Bool {
     guard count == other.count else { return false }
-    var offset = 0
-    while offset + 8 <= count {
-      guard
-        loadUnaligned(fromByteOffset: offset, as: UInt64.self)
-          == other.loadUnaligned(fromByteOffset: offset, as: UInt64.self)
-      else { return false }
-      offset += 8
-    }
-    while offset < count {
-      guard self[offset] == other[offset] else { return false }
-      offset += 1
-    }
-    return true
+    guard count > 0, let lhs = baseAddress, let rhs = other.baseAddress else { return true }
+    return memcmp(lhs, rhs, count) == 0
   }
 }
 
@@ -689,10 +678,7 @@ func orbitQuoted(_ text: String, delimiter: Unicode.Scalar) -> String {
       case .text(let text):
         self = .text(text)
       case .uint(let integer):
-        guard integer <= UInt64(Int64.max) else {
-          throw OrbitDatabaseIntegerOverflowError(value: integer)
-        }
-        self = .integer(Int64(integer))
+        self = try integer.orbitDatabaseValue()
       case .uuid(let uuid):
         self.init(uuid)
       case .invalid(let error):

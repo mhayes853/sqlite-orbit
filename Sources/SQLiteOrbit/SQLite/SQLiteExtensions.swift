@@ -69,9 +69,7 @@ extension SQLiteLibrary {
   /// - Throws: ``SQLiteFeatureUnavailableError`` when automatic registration is unsupported, or
   ///   ``SQLiteError`` when registration fails.
   public func registerAutoExtension(_ initializer: SQLiteExtensionInitializer) throws {
-    guard let automatic = extensions?.autoExtensions else {
-      throw SQLiteFeatureUnavailableError(libraryName: name, feature: .autoExtensions)
-    }
+    let automatic = try require(extensions?.autoExtensions, for: .autoExtensions)
     // SQLite declares a void(void) pointer but calls it with the initializer's three arguments.
     let code = automatic.register(unsafeBitCast(initializer, to: (@convention(c) () -> Void).self))
     guard code == SQLiteResultCode.ok.rawValue else {
@@ -89,9 +87,7 @@ extension SQLiteLibrary {
   /// - Throws: ``SQLiteFeatureUnavailableError`` when automatic registration is unsupported.
   @discardableResult
   public func cancelAutoExtension(_ initializer: SQLiteExtensionInitializer) throws -> Bool {
-    guard let automatic = extensions?.autoExtensions else {
-      throw SQLiteFeatureUnavailableError(libraryName: name, feature: .autoExtensions)
-    }
+    let automatic = try require(extensions?.autoExtensions, for: .autoExtensions)
     return automatic.cancel(unsafeBitCast(initializer, to: (@convention(c) () -> Void).self)) != 0
   }
 }

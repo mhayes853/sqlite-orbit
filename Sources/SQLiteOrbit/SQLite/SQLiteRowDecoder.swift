@@ -14,14 +14,7 @@
     public mutating func decode<Value: QueryRepresentable>(
       _ type: Value.Type
     ) throws -> Value.QueryOutput {
-      var decoder = makeDecoder()
-      // Written back on the throwing path too, so a later decode starts where this one stopped.
-      defer { decodeIndex = decoder.currentIndex }
-      do {
-        return try Value(decoder: &decoder).queryOutput
-      } catch let error as QueryDecodingError {
-        throw decoder.describe(error)
-      }
+      try withDecoder { try Value(decoder: &$0).queryOutput }
     }
 
     /// Decodes the next columns of this row as a tuple, one column per value.
@@ -35,25 +28,27 @@
     public mutating func decode<each Value: QueryRepresentable>(
       _ type: (repeat each Value).Type
     ) throws -> (repeat (each Value).QueryOutput) {
-      var decoder = makeDecoder()
-      defer { decodeIndex = decoder.currentIndex }
-      do {
-        return try decoder.decodeColumns((repeat each Value).self)
-      } catch let error as QueryDecodingError {
-        throw decoder.describe(error)
-      }
+      try withDecoder { try $0.decodeColumns((repeat each Value).self) }
     }
 
-    // A decoder standing on the column the row decodes next. It lives only as long as one decode
-    // call, which writes its position back to the row.
     @inlinable
-    func makeDecoder() -> SQLiteRowDecoder {
-      SQLiteRowDecoder(
+    @_lifetime(self: copy self)
+    mutating func withDecoder<Result>(_ body: (inout SQLiteRowDecoder) throws -> Result) throws
+      -> Result
+    {
+      var decoder = SQLiteRowDecoder(
         library: library,
         statement: statement,
         reader: columnReader,
         currentIndex: decodeIndex
       )
+      // Written back on the throwing path too, so a later decode starts where this one stopped.
+      defer { decodeIndex = decoder.currentIndex }
+      do {
+        return try body(&decoder)
+      } catch let error as QueryDecodingError {
+        throw decoder.describe(error)
+      }
     }
   }
 
@@ -132,11 +127,7 @@
 
     @inlinable
     mutating func decode(_ columnType: UInt64.Type) throws(QueryDecodingError) -> UInt64? {
-      guard let value = try decode(Int64.self) else { return nil }
-      guard value >= 0 else {
-        throw QueryDecodingError.other(OrbitDatabaseIntegerOverflowError(value: value))
-      }
-      return UInt64(value)
+      try exactInteger(decode(Int64.self))
     }
 
     @inlinable
@@ -152,13 +143,7 @@
 
     @inlinable
     mutating func decode(_ columnType: Int.Type) throws(QueryDecodingError) -> Int? {
-      guard let value = try decode(Int64.self) else { return nil }
-      // `Int` is 32 bits wide on arm64_32, which is every Apple Watch this package supports, so a
-      // rowid past two billion would trap rather than be reported.
-      guard let value = Int(exactly: value) else {
-        throw QueryDecodingError.other(OrbitDatabaseIntegerOverflowError(value: value))
-      }
-      return value
+      try exactInteger(decode(Int64.self))
     }
 
     @inlinable
@@ -177,22 +162,28 @@
     @inlinable
     mutating func decode(_ columnType: UUID.Type) throws(QueryDecodingError) -> UUID? {
       guard let column = try column(.text, columnType) else { return nil }
-      guard let text = reader._withUnsafeGuaranteedRef({ $0.columns.text(statement, column) })
-      else {
-        throw QueryDecodingError.other(InvalidOrbitDatabaseUUIDError())
+      do {
+        return try reader._withUnsafeGuaranteedRef {
+          try $0.withUTF8(statement, at: column, UUID.init(orbitUUIDUTF8:))
+        }
+      } catch {
+        throw QueryDecodingError.other(error)
       }
-      let byteCount = Int(
-        reader._withUnsafeGuaranteedRef { $0.columns.byteCount(statement, column) }
-      )
-      let utf8 = UnsafeBufferPointer(start: text, count: byteCount)
-      if let uuid = UUID(orbitUTF8: utf8) {
-        return uuid
-      }
-      guard let uuid = UUID(uuidString: String(decoding: utf8, as: UTF8.self)) else {
-        throw QueryDecodingError.other(InvalidOrbitDatabaseUUIDError())
-      }
-      return uuid
     }
+  }
+
+  // Converts the 64-bit integer SQLite stores to the type a column is decoded as. `Int` is 32 bits
+  // wide on arm64_32, which is every Apple Watch this package supports, so a rowid past two billion
+  // is reported rather than trapped, as a negative value is for an unsigned type.
+  @inlinable
+  func exactInteger<Integer: FixedWidthInteger>(
+    _ value: Int64?
+  ) throws(QueryDecodingError) -> Integer? {
+    guard let value else { return nil }
+    guard let integer = Integer(exactly: value) else {
+      throw QueryDecodingError.other(OrbitDatabaseIntegerOverflowError(value: value))
+    }
+    return integer
   }
 
   extension SQLiteRowDecoder {

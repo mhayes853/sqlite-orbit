@@ -8,9 +8,10 @@ final class SQLiteConnectionEvents {
   init() {}
 
   func withObservation<Result: ~Copyable>(
-    _ observer: any OrbitDatabaseTransactionObserver,
+    _ observer: (any OrbitDatabaseTransactionObserver)?,
     perform operation: () throws -> Result
   ) rethrows -> Result {
+    guard let observer else { return try operation() }
     observers.append(observer)
     defer { observers.removeLast() }
     return try operation()

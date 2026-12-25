@@ -68,6 +68,9 @@ public final class OrbitIPCDatabase:
 
   private let writer: any OrbitMultiprocessDatabaseWriter & OrbitObservableDatabase
   private let transport: any OrbitIPCTransport
+  /// Tells the handles on one database in this process about each other's commits. Each writer is
+  /// a peer on it, so handles that share a writer, which reports to all of them, are not told twice.
+  private static let sameProcess = InMemoryIPCTransport.Network()
   private let delegateStorage: Lock<WeakDelegate>
 
   /// The delegate that receives important IPC database events.
@@ -181,7 +184,7 @@ public final class OrbitIPCDatabase:
     let (result, region) = try await writer.write { transaction in
       try transaction.recordingDatabaseRegion(body)
     }
-    await announce(region)
+    await scheduleAnnouncement(of: region).value
     return result
   }
 
@@ -207,7 +210,7 @@ public final class OrbitIPCDatabase:
     let (result, region) = try writer.writeBlocking { transaction in
       try transaction.recordingDatabaseRegion(body)
     }
-    announceWithoutWaiting(region)
+    scheduleAnnouncement(of: region)
     return result
   }
 
@@ -283,13 +286,13 @@ public final class OrbitIPCDatabase:
     do {
       outcome = .success(
         try await writer.writeWithoutTransaction { connection in
-          try connection.recordingDatabaseRegion(into: recorder, body)
+          try connection.withObservation(recorder) { try body(connection) }
         }
       )
     } catch {
       outcome = .failure(error)
     }
-    if recorder.hasCommitted { await announce(recorder.committedRegion) }
+    if recorder.hasCommitted { await scheduleAnnouncement(of: recorder.committedRegion).value }
     return try outcome.get()
   }
 
@@ -315,51 +318,30 @@ public final class OrbitIPCDatabase:
   ) throws -> Result {
     let recorder = OrbitDatabaseRegionRecorder()
     defer {
-      if recorder.hasCommitted { announceWithoutWaiting(recorder.committedRegion) }
+      if recorder.hasCommitted { scheduleAnnouncement(of: recorder.committedRegion) }
     }
     return try writer.writeWithoutTransactionBlocking { connection in
-      try connection.recordingDatabaseRegion(into: recorder, body)
+      try connection.withObservation(recorder) { try body(connection) }
     }
   }
 
-  /// Tells this process's other handles about a commit, and then this database's peers.
-  ///
-  /// The peer announcement runs in a task of its own because by the time there is anything to
-  /// announce the write is already durable, and cancelling the caller must not be able to leave a
-  /// committed write that no peer ever hears about.
-  private func announce(_ region: OrbitDatabaseRegion) async {
-    reportLocalCommit(in: region)
-    await Task { await self.announceCommittedTransaction(in: region) }.value
-  }
-
-  /// Announces a commit without waiting for its peers to be told.
-  ///
-  /// This is what a blocking write uses, since transports are asynchronous and it has no
-  /// suspension point to wait at.
-  private func announceWithoutWaiting(_ region: OrbitDatabaseRegion) {
-    reportLocalCommit(in: region)
-    Task { await self.announceCommittedTransaction(in: region) }
-  }
-
-  private func reportLocalCommit(in region: OrbitDatabaseRegion) {
-    OrbitDatabaseObservationHub.shared.didCommit(
-      databaseIdentifier: id,
-      writerIdentifier: ObjectIdentifier(writer),
-      region: region
-    )
-  }
-
-  private func announceCommittedTransaction(in region: OrbitDatabaseRegion) async {
+  /// Tells this process's other handles about a commit synchronously, and announces it to peers
+  /// in an independent task so cancelling a caller cannot drop a durable commit's announcement.
+  @discardableResult
+  private func scheduleAnnouncement(of region: OrbitDatabaseRegion) -> Task<Void, Never> {
     let message = OrbitIPCMessage.transactionDidCommit(
       OrbitDatabaseTransactionDidCommit(databaseIdentifier: id, region: region)
     )
-    let delegate = delegateStorage.withLock { $0.value }
-    delegate?.orbitIPCDatabase(self, willAnnounce: message)
-    do {
-      try await transport.send(message)
-      delegate?.orbitIPCDatabase(self, didSuccessfullyAnnounce: message)
-    } catch {
-      delegate?.orbitIPCDatabase(self, didFailToAnnounce: message, error: error)
+    Self.sameProcess.send(message, from: writer)
+    return Task {
+      let delegate = self.delegateStorage.withLock { $0.value }
+      delegate?.orbitIPCDatabase(self, willAnnounce: message)
+      do {
+        try await self.transport.send(message)
+        delegate?.orbitIPCDatabase(self, didSuccessfullyAnnounce: message)
+      } catch {
+        delegate?.orbitIPCDatabase(self, didFailToAnnounce: message, error: error)
+      }
     }
   }
 }
@@ -421,24 +403,20 @@ extension OrbitIPCDatabase: OrbitDatabaseWriter, OrbitObservableDatabase {
     transactionObserver: any OrbitDatabaseTransactionObserver,
     region: OrbitDatabaseRegion
   ) throws -> OrbitRegionSubscription {
-    let local = try writer.subscribe(transactionObserver: transactionObserver, region: region)
-    let sameProcess = OrbitDatabaseObservationHub.shared.subscribe(
-      to: id,
-      writerIdentifier: ObjectIdentifier(writer),
-      region: region
-    ) { region in
-      transactionObserver.databaseDidChange(in: region)
+    @Sendable func report(_ message: OrbitIPCMessage, origin: OrbitDatabaseTransactionOrigin) {
+      guard case .transactionDidCommit(let commit) = message else { return }
+      transactionObserver.databaseDidChange(in: commit.region)
       transactionObserver.databaseDidCommit(
-        OrbitDatabaseCommit(origin: .local, region: region)
+        OrbitDatabaseCommit(origin: origin, region: commit.region)
       )
     }
+    let local = try writer.subscribe(transactionObserver: transactionObserver, region: region)
+    let sameProcess = Self.sameProcess.subscribe(writer, to: id, region: region) {
+      report($0, origin: .local)
+    }
     do {
-      let external = try transport.subscribe(to: id, region: region) { message in
-        guard case .transactionDidCommit(let commit) = message else { return }
-        transactionObserver.databaseDidChange(in: commit.region)
-        transactionObserver.databaseDidCommit(
-          OrbitDatabaseCommit(origin: .external, region: commit.region)
-        )
+      let external = try transport.subscribe(to: id, region: region) {
+        report($0, origin: .external)
       }
       let subscriptions = [external, sameProcess, local]
       return OrbitRegionSubscription(region: region) { region in
@@ -470,54 +448,6 @@ extension OrbitIPCDatabase: OrbitMemoryReleasing {
   }
 }
 
-private final class OrbitDatabaseObservationHub: Sendable {
-  static let shared = OrbitDatabaseObservationHub()
-
-  private struct Registration: Sendable {
-    let writerIdentifier: ObjectIdentifier
-    var region: OrbitDatabaseRegion
-    let onCommit: @Sendable (OrbitDatabaseRegion) -> Void
-  }
-
-  private let registrations = Lock(KeyedHandlerRegistry<OrbitDatabaseIdentifier, Registration>())
-
-  func subscribe(
-    to databaseIdentifier: OrbitDatabaseIdentifier,
-    writerIdentifier: ObjectIdentifier,
-    region: OrbitDatabaseRegion,
-    onCommit: @escaping @Sendable (OrbitDatabaseRegion) -> Void
-  ) -> OrbitRegionSubscription {
-    let identifier = registrations.withLock {
-      $0.insert(
-        Registration(writerIdentifier: writerIdentifier, region: region, onCommit: onCommit),
-        for: databaseIdentifier
-      )
-      .identifier
-    }
-    // The hub is never released, so its registrations are captured strongly.
-    return OrbitRegionSubscription(region: region) { region in
-      _ = self.registrations.withLock {
-        $0.update(identifier, for: databaseIdentifier) { $0.region = region }
-      }
-    } onCancel: {
-      _ = self.registrations.withLock { $0.remove(identifier, for: databaseIdentifier) }
-    }
-  }
-
-  func didCommit(
-    databaseIdentifier: OrbitDatabaseIdentifier,
-    writerIdentifier: ObjectIdentifier,
-    region: OrbitDatabaseRegion
-  ) {
-    let callbacks = registrations.withLock { registrations in
-      registrations.handlers(for: databaseIdentifier)
-        .filter { $0.writerIdentifier != writerIdentifier && $0.region.admits(region) }
-        .map(\.onCommit)
-    }
-    for callback in callbacks { callback(region) }
-  }
-}
-
 extension SQLiteWriteTransaction {
   borrowing func recordingDatabaseRegion<Result: Sendable>(
     _ body: (borrowing SQLiteWriteTransaction) throws -> Result
@@ -527,16 +457,5 @@ extension SQLiteWriteTransaction {
       try body(self)
     }
     return (result, recorder.changedRegion)
-  }
-}
-
-extension SQLiteWriteConnection {
-  fileprivate borrowing func recordingDatabaseRegion<Result: Sendable>(
-    into recorder: OrbitDatabaseRegionRecorder,
-    _ body: (borrowing SQLiteWriteConnection) throws -> Result
-  ) rethrows -> Result {
-    try withObservation(recorder) {
-      try body(self)
-    }
   }
 }

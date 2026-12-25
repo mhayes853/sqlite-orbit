@@ -16,23 +16,29 @@
 ///
 /// The handle keeps this in storage of its own rather than inline, since the handle is only ever
 /// borrowed and the settings still have to change.
-struct SQLiteConnectionSettings: ~Copyable {
-  private let library: UnsafePointer<SQLiteLibrary>
-  private let connection: OpaquePointer
-  private let authorizer: SQLiteAuthorizerDispatcher
+struct SQLiteConnectionSettings {
+  private let selfAddress: UnsafeMutableRawPointer
   private let statements: SQLiteStatementCache
-  private let busyHandler = SQLiteBusyHandlerInstallation()
+
+  private static let busyCallback: SQLiteBusyCallback = { userData, attempt in
+    guard let userData else { return 0 }
+    let settings = userData.assumingMemoryBound(to: SQLiteConnectionSettings.self)
+    guard case .handler(let handler) = settings.pointee.busyPolicy else { return 0 }
+    // SQLite counts from zero, while the handler is documented in terms of attempts made.
+    return handler(Int(attempt) + 1) ? 1 : 0
+  }
 
   private let configuredBusyPolicy: SQLiteBusyPolicy
   private let configuredForeignKeys: Bool
 
-  /// The busy policy in effect on the connection.
-  private(set) var busyPolicy: SQLiteBusyPolicy
+  // Wraps every step the body of an access takes, for a driver whose writes can be suspended. The
+  // driver's to set, once its connection is open.
+  var stepInterceptor: SQLiteStatementStepInterceptor?
 
-  // A policy holds a closure, so whether the one in effect is the configured one is tracked rather
-  // than compared. Reapplying the configured policy when it is already in effect would replace a
-  // busy handler a connection setup installed, so it is only reapplied after a change.
-  private(set) var isBusyPolicyConfigured = true
+  // Only an explicit override needs restoring. Reinstalling the configured policy on every
+  // access would replace any busy handler installed by connection setup.
+  private(set) var busyPolicyOverride: SQLiteBusyPolicy?
+  var busyPolicy: SQLiteBusyPolicy { busyPolicyOverride ?? configuredBusyPolicy }
 
   private(set) var isForeignKeysEnabled: Bool
   // A pragma can change the native flag during preparation even if stepping later fails. If
@@ -46,57 +52,36 @@ struct SQLiteConnectionSettings: ~Copyable {
   private var isQueryOnly: Bool? = false
 
   init(
-    library: UnsafePointer<SQLiteLibrary>,
-    connection: OpaquePointer,
-    authorizer: SQLiteAuthorizerDispatcher,
+    selfAddress: UnsafeMutableRawPointer,
     statements: SQLiteStatementCache,
     configuration: SQLiteConfiguration
   ) {
-    self.library = library
-    self.connection = connection
-    self.authorizer = authorizer
+    self.selfAddress = selfAddress
     self.statements = statements
     self.configuredBusyPolicy = configuration.busyPolicy
     self.configuredForeignKeys = configuration.isForeignKeysEnabled
-    self.busyPolicy = configuration.busyPolicy
     self.isForeignKeysEnabled = configuration.isForeignKeysEnabled
   }
 
-  /// Applies the configured busy policy, as a connection does once when it is opened.
-  mutating func applyConfiguredBusyPolicy() throws {
-    try apply(configuredBusyPolicy)
-    isBusyPolicyConfigured = true
-  }
-
-  /// Applies `policy` until the access ends. The policy in effect is unchanged if applying fails.
-  mutating func setBusyPolicy(_ policy: SQLiteBusyPolicy) throws {
-    try apply(policy)
-    isBusyPolicyConfigured = false
-  }
-
-  /// Puts back a policy saved before a scoped change, along with whether it was the configured
-  /// one.
-  mutating func restoreBusyPolicy(_ policy: SQLiteBusyPolicy, isConfigured: Bool) throws {
-    try apply(policy)
-    isBusyPolicyConfigured = isConfigured
-  }
-
-  private mutating func apply(_ policy: SQLiteBusyPolicy) throws {
+  /// Passing nil reinstalls the configured policy. Keep the previous callback on failure.
+  mutating func setBusyPolicy(_ override: SQLiteBusyPolicy?) throws {
+    let library = statements.library
+    let connection = statements.connection
+    let policy = override ?? configuredBusyPolicy
+    let code: Int32
     switch policy {
-    case .handler(let handler):
-      try busyHandler.install(handler, on: connection, library: library)
+    case .handler:
+      let api = try library.pointee.require(library.pointee.busyHandler, for: .busyHandler)
+      code = api.install(connection, Self.busyCallback, selfAddress)
     case .timeout, .waitIndefinitely:
-      let milliseconds = policy.timeoutMilliseconds ?? 0
-      let code = library.pointee.connections.setBusyTimeout(connection, milliseconds)
-      guard code == SQLiteResultCode.ok.rawValue else {
-        throw SQLiteError.reported(by: library.pointee, on: connection, code: code, sql: nil)
-      }
+      code = library.pointee.connections.setBusyTimeout(connection, policy.timeoutMilliseconds ?? 0)
     }
-    busyPolicy = policy
+    try library.pointee.check(code, on: connection)
+    busyPolicyOverride = override
   }
 
   mutating func setForeignKeysEnabled(_ isEnabled: Bool) throws {
-    guard library.pointee.connections.isAutocommit(connection) != 0 else {
+    guard statements.library.pointee.connections.isAutocommit(statements.connection) != 0 else {
       throw SQLiteError(
         code: .misuse,
         message: "Foreign keys cannot be changed inside a transaction"
@@ -108,7 +93,7 @@ struct SQLiteConnectionSettings: ~Copyable {
       try executeForeignKeys(isEnabled)
     } catch {
       needsForeignKeysRestore = true
-      authorizer.withoutUserAuthorization { try? executeForeignKeys(previous) }
+      statements.authorizer.withoutUserAuthorization { try? executeForeignKeys(previous) }
       throw error
     }
   }
@@ -116,13 +101,10 @@ struct SQLiteConnectionSettings: ~Copyable {
   private mutating func executeForeignKeys(_ isEnabled: Bool) throws {
     // Numeric booleans are accepted by both SQLite and Turso. The statement runs the way one the
     // connection executes does, so cached statements compiled under the old setting are dropped.
-    try authorizer.requiringExecution {
+    try statements.authorizer.requiringExecution {
       try SQLiteConnection.executeScript(
         "PRAGMA foreign_keys = \(isEnabled ? 1 : 0)",
-        on: connection,
-        library: library,
-        authorizer: authorizer,
-        statements: statements
+        compiledBy: statements
       )
     }
     isForeignKeysEnabled = isEnabled
@@ -134,7 +116,7 @@ struct SQLiteConnectionSettings: ~Copyable {
   mutating func ensureQueryOnly(_ isQueryOnly: Bool) throws {
     guard self.isQueryOnly != isQueryOnly else { return }
     self.isQueryOnly = nil
-    try authorizer.requiringExecution {
+    try statements.authorizer.requiringExecution {
       try statements.execute(isQueryOnly ? .queryOnly : .writable)
     }
     self.isQueryOnly = isQueryOnly
@@ -149,7 +131,7 @@ struct SQLiteConnectionSettings: ~Copyable {
   /// can throw, and the next change sets it whatever it needs.
   mutating func ensureQueryOnlyForUncheckedAccess() {
     guard isQueryOnly != true else { return }
-    authorizer.withoutUserAuthorization { try? ensureQueryOnly(true) }
+    statements.authorizer.withoutUserAuthorization { try? ensureQueryOnly(true) }
   }
 
   /// Puts every changed setting back to its configured value, except `query_only`, which belongs
@@ -161,9 +143,9 @@ struct SQLiteConnectionSettings: ~Copyable {
   /// - Throws: The first failure.
   mutating func restore() throws {
     var failure: (any Error)?
-    if !isBusyPolicyConfigured {
+    if busyPolicyOverride != nil {
       do {
-        try applyConfiguredBusyPolicy()
+        try setBusyPolicy(nil)
       } catch {
         failure = error
       }

@@ -1,4 +1,5 @@
 #if canImport(Darwin) || os(Linux) || os(Android)
+  import _SQLiteOrbitPlatform
   /// An exclusive `flock` on a file that exists only while somebody holds it.
   ///
   /// The lock belongs to the open file, so the kernel lets go of it when the process holding it
@@ -44,7 +45,7 @@
       while true {
         // Each try opens the path afresh, so it never waits on a file its holder unlinked.
         let descriptor = try UnixDescriptor(
-          UnixPlatform.openCreatingFile(atPath: path),
+          open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o666),
           from: "open"
         )
         switch try Self.lock(descriptor.rawValue, openedFrom: path) {
@@ -87,10 +88,7 @@
     ///   lock is held, or the file cannot be opened.
     static func removeIfUnlocked(atPath path: String) -> Bool {
       guard
-        let descriptor = try? UnixDescriptor(
-          UnixPlatform.openExistingFile(atPath: path),
-          from: "open"
-        ),
+        let descriptor = try? UnixDescriptor(open(path, O_RDONLY | O_CLOEXEC), from: "open"),
         (try? Self.lock(descriptor.rawValue, openedFrom: path)) == .taken
       else { return false }
       // Closing the descriptor, when it goes, lets go of the lock, after the file is gone.
@@ -107,18 +105,18 @@
     /// - Throws: A ``UnixDatagramIPCTransport/SystemError`` if the lock cannot be tried, or the
     ///   file looked up.
     private static func lock(_ descriptor: Int32, openedFrom path: String) throws -> Attempt {
-      guard UnixPlatform.tryLockExclusively(descriptor) else {
-        let code = UnixPlatform.lastErrorCode
-        guard code == UnixPlatform.ErrorCode.wouldBlock else {
+      guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+        let code = errno
+        guard code == EWOULDBLOCK else {
           throw UnixDatagramIPCTransport.SystemError(operation: "flock", code: code)
         }
         return .held
       }
-      guard let locked = UnixPlatform.fileIdentity(ofDescriptor: descriptor) else {
+      guard let locked = UnixFileIdentity({ fstat(descriptor, &$0) }) else {
         throw UnixDatagramIPCTransport.SystemError.last("stat")
       }
       guard let current = UnixPlatform.fileIdentity(atPath: path) else {
-        guard UnixPlatform.lastErrorCode == UnixPlatform.ErrorCode.noSuchFile else {
+        guard errno == ENOENT else {
           throw UnixDatagramIPCTransport.SystemError.last("stat")
         }
         return .unlinked

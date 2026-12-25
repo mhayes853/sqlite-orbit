@@ -1,4 +1,5 @@
 #if canImport(Darwin) || os(Linux) || os(Android)
+  import _SQLiteOrbitPlatform
   /// The lock a process holds on a database while it opens it, one file per database in the
   /// coordination directory's `open-locks/`.
   ///
@@ -78,8 +79,14 @@
       return { attempt in
         let remaining = ContinuousClock.now.duration(to: deadline)
         guard remaining > .zero else { return false }
-        let delay = Duration.milliseconds(delays[min(attempt, delays.count) - 1])
-        CurrentThread.sleep(for: min(delay, remaining))
+        let sleepDuration = min(Duration.milliseconds(delays[min(attempt, delays.count) - 1]), remaining)
+        let (seconds, attoseconds) = sleepDuration.components
+        var request = timespec(
+          tv_sec: time_t(clamping: seconds),
+          tv_nsec: Int(attoseconds / 1_000_000_000)
+        )
+        var left = timespec()
+        while nanosleep(&request, &left) != 0, errno == EINTR { request = left }
         return true
       }
     }

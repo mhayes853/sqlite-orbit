@@ -27,21 +27,12 @@
           SQLiteSetup { connection in
             guard connection.sqlite.extensions?.isAppleSystemSQLite == true else { return }
             let code = sqliteVecInitializer(connection.sqliteConnection, nil, nil)
-            guard code == SQLiteResultCode.ok.rawValue else {
-              throw SQLiteError.reported(
-                by: connection.sqlite,
-                on: connection.sqliteConnection,
-                code: code,
-                sql: nil
-              )
-            }
+            try connection.sqlite.check(code, on: connection.sqliteConnection)
           },
           at: 0
         )
       } else {
-        guard library.extensions?.autoExtensions != nil else {
-          throw SQLiteFeatureUnavailableError(libraryName: library.name, feature: .sqliteVec)
-        }
+        _ = try library.require(library.extensions?.autoExtensions, for: .sqliteVec)
         try library.registerAutoExtension(sqliteVecInitializer)
       }
     }

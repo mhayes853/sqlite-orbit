@@ -95,16 +95,23 @@ public enum OrbitValueObservationFetchResult: Hashable, Sendable {
 /// support controllers that wait, inspect newly accumulated invalidations, and retry their own
 /// fetches.
 public struct OrbitValueObservationRefetchContext: ~Copyable, ~Escapable, Sendable {
-  private let operation: OrbitValueObservationRefetchOperation
+  private let driver: WeakRefetchDriver
 
-  @_lifetime(borrow operation)
-  init(operation: borrowing OrbitValueObservationRefetchOperation) {
-    self.operation = copy operation
+  @_lifetime(borrow driver)
+  init(driver: borrowing WeakRefetchDriver) {
+    self.driver = copy driver
   }
 
   /// Returns the observation's current invalidation state.
   public borrowing func snapshot() -> OrbitValueObservationRefetchSnapshot {
-    operation.snapshot()
+    driver.value?.refetchSnapshot()
+      ?? OrbitValueObservationRefetchSnapshot(
+        hasActiveWriters: false,
+        affectedRegion: nil,
+        trackedRegion: nil,
+        reasons: [],
+        commits: []
+      )
   }
 
   /// Waits for the finite cohort of writers currently represented by ``snapshot()``.
@@ -112,7 +119,7 @@ public struct OrbitValueObservationRefetchContext: ~Copyable, ~Escapable, Sendab
   /// Writers that begin later do not extend this wait. If their commits matter, a subsequent
   /// conditional fetch is superseded and the controller can decide whether to wait again.
   public borrowing func waitForActiveWriters() async {
-    await operation.waitForActiveWriters()
+    await driver.value?.waitForActiveWriters()
   }
 
   /// Fetches the observation and attempts to publish the result.
@@ -121,7 +128,8 @@ public struct OrbitValueObservationRefetchContext: ~Copyable, ~Escapable, Sendab
   public mutating func fetch(
     publishing behavior: OrbitValueObservationPublicationBehavior
   ) async -> OrbitValueObservationFetchResult {
-    await operation.fetch(publishing: behavior)
+    await driver.value?.performRefetch(publishing: behavior, isInitial: driver.isInitial)
+      ?? .cancelled
   }
 }
 
@@ -185,41 +193,16 @@ where Self == OrbitOnceValueObservationRefetchController {
   public static var once: Self { Self() }
 }
 
-final class OrbitValueObservationRefetchOperation: Sendable {
-  private let makeSnapshot: @Sendable () -> OrbitValueObservationRefetchSnapshot
-  private let wait: @Sendable () async -> Void
-  private let performFetch:
-    @Sendable (OrbitValueObservationPublicationBehavior) async -> OrbitValueObservationFetchResult
-  private let conclusion = Lock(false)
+protocol OrbitValueObservationRefetchDriver: AnyObject, Sendable {
+  func refetchSnapshot() -> OrbitValueObservationRefetchSnapshot
+  func waitForActiveWriters() async
+  func performRefetch(
+    publishing behavior: OrbitValueObservationPublicationBehavior,
+    isInitial: Bool
+  ) async -> OrbitValueObservationFetchResult
+}
 
-  init(
-    snapshot: @escaping @Sendable () -> OrbitValueObservationRefetchSnapshot,
-    wait: @escaping @Sendable () async -> Void,
-    fetch:
-      @escaping @Sendable (
-        OrbitValueObservationPublicationBehavior
-      ) async -> OrbitValueObservationFetchResult
-  ) {
-    self.makeSnapshot = snapshot
-    self.wait = wait
-    self.performFetch = fetch
-  }
-
-  var didConclude: Bool { conclusion.withLock { $0 } }
-
-  func snapshot() -> OrbitValueObservationRefetchSnapshot {
-    makeSnapshot()
-  }
-
-  func waitForActiveWriters() async {
-    await wait()
-  }
-
-  func fetch(
-    publishing behavior: OrbitValueObservationPublicationBehavior
-  ) async -> OrbitValueObservationFetchResult {
-    let result = await performFetch(behavior)
-    if result != .superseded { conclusion.withLock { $0 = true } }
-    return result
-  }
+struct WeakRefetchDriver: Sendable {
+  weak var value: (any OrbitValueObservationRefetchDriver)?
+  let isInitial: Bool
 }

@@ -24,31 +24,9 @@ extension OrbitDatabaseRegion {
     }
     let strings = names.sorted { $0.lexicographicallyPrecedes($1) }
     let indices = Dictionary(uniqueKeysWithValues: strings.enumerated().map { ($1, $0) })
-    let indexedTables =
-      tableRegions.map { table, region in
-        (
-          schema: indices[Array(table.schema.rawValue.utf8)]!,
-          name: indices[Array(table.name.utf8)]!,
-          region: region
-        )
-      }
-      .sorted { ($0.schema, $0.name) < ($1.schema, $1.name) }
-
     var bytes: [UInt8] = [0, 1, includesUnspecifiedTables ? 1 : 0]
-    OrbitRegionBinaryCoding.appendCount(strings.count, to: &bytes)
-    for string in strings {
-      OrbitRegionBinaryCoding.appendCount(string.count, to: &bytes)
-      bytes.append(contentsOf: string)
-    }
-    OrbitRegionBinaryCoding.appendCount(indexedTables.count, to: &bytes)
-    for table in indexedTables {
-      OrbitRegionBinaryCoding.appendCount(table.schema, to: &bytes)
-      OrbitRegionBinaryCoding.appendCount(table.name, to: &bytes)
-      bytes.append(table.region.includesUnspecifiedColumns ? 1 : 0)
-      let columns = table.region.exceptions.map { indices[Array($0.utf8)]! }.sorted()
-      OrbitRegionBinaryCoding.appendCount(columns.count, to: &bytes)
-      for column in columns { OrbitRegionBinaryCoding.appendCount(column, to: &bytes) }
-    }
+    OrbitRegionBinaryCoding.appendStringTable(strings, to: &bytes)
+    OrbitRegionBinaryCoding.appendTables(tableRegions, to: &bytes) { indices[Array($0.utf8)]! }
     return bytes
   }
 
@@ -67,47 +45,9 @@ extension OrbitDatabaseRegion {
     let version = UInt16(bytes[0]) << 8 | UInt16(bytes[1])
     guard version == 1 else { throw Coding.error("Unsupported region version: \(version)") }
     var offset = 2
-    let includesTables = try Coding.readFlag(bytes, at: &offset)
-    let stringCount = try Coding.readCount(bytes, at: &offset)
-    // Every string needs at least one length byte. Do not allocate from unchecked input counts.
-    guard stringCount <= bytes.count - offset else { throw Coding.error("Truncated string table") }
-    var strings: [String] = []
-    for _ in 0..<stringCount {
-      let length = try Coding.readCount(bytes, at: &offset)
-      guard length <= bytes.count - offset else { throw Coding.error("Truncated string") }
-      let string = try bytes.extracting(offset..<(offset + length))
-        .withUnsafeBufferPointer { buffer in
-          // This round trip validates UTF-8 on all supported deployment targets.
-          let string = String(decoding: buffer, as: UTF8.self)
-          guard string.utf8.elementsEqual(buffer) else {
-            throw Coding.error("Invalid UTF-8 identifier")
-          }
-          // Normalize each shared identifier once; later uses retain its string storage.
-          return string.asciiLowercased
-        }
-      strings.append(string)
-      offset += length
-    }
-
-    let tableCount = try Coding.readCount(bytes, at: &offset)
-    // Two indices, a flag, and a column count occupy at least four bytes per table.
-    guard tableCount <= (bytes.count - offset) / 4 else { throw Coding.error("Truncated tables") }
-    var tables: [TableIdentifier: TableRegion] = [:]
-    for _ in 0..<tableCount {
-      let schema = try Coding.readString(bytes, at: &offset, strings: strings)
-      let name = try Coding.readString(bytes, at: &offset, strings: strings)
-      let table = TableIdentifier(schema: SQLiteSchemaName(schema), name: name)
-      guard tables[table] == nil else { throw Coding.error("Duplicate table entry") }
-      let includesColumns = try Coding.readFlag(bytes, at: &offset)
-      let columnCount = try Coding.readCount(bytes, at: &offset)
-      guard columnCount <= bytes.count - offset else { throw Coding.error("Truncated columns") }
-      var columns = Set<String>()
-      for _ in 0..<columnCount {
-        let column = try Coding.readString(bytes, at: &offset, strings: strings)
-        guard columns.insert(column).inserted else { throw Coding.error("Duplicate column entry") }
-      }
-      tables[table] = TableRegion(includesUnspecifiedColumns: includesColumns, exceptions: columns)
-    }
+    let includesTables = try Coding.readFlag(from: bytes, at: &offset)
+    let strings = try Coding.readStringTable(from: bytes, at: &offset)
+    let tables = try Coding.readTables(from: bytes, at: &offset, in: strings)
     guard offset == bytes.count else { throw Coding.error("Trailing region bytes") }
     self.init(includesUnspecifiedTables: includesTables, tableRegions: tables)
   }
@@ -135,9 +75,13 @@ extension OrbitDatabaseRegion: Codable {
   }
 }
 
-private enum OrbitRegionBinaryCoding {
+private enum OrbitRegionBinaryCoding: OrbitRegionBinaryFormat {
   static func error(_ description: String) -> DecodingError {
     .dataCorrupted(.init(codingPath: [], debugDescription: description))
+  }
+
+  static func error(_ failure: OrbitRegionReadFailure) -> DecodingError {
+    error(failure.rawValue)
   }
 
   static func appendCount(_ count: Int, to bytes: inout [UInt8]) {
@@ -149,24 +93,10 @@ private enum OrbitRegionBinaryCoding {
     bytes.append(UInt8(value))
   }
 
-  static func readByte(_ bytes: Span<UInt8>, at offset: inout Int) throws -> UInt8 {
-    guard offset < bytes.count else { throw error("Truncated region") }
-    defer { offset += 1 }
-    return bytes[offset]
-  }
-
-  static func readFlag(_ bytes: Span<UInt8>, at offset: inout Int) throws -> Bool {
-    switch try readByte(bytes, at: &offset) {
-    case 0: false
-    case 1: true
-    default: throw error("Reserved region flag bits are set")
-    }
-  }
-
-  static func readCount(_ bytes: Span<UInt8>, at offset: inout Int) throws -> Int {
+  static func readCount(from bytes: Span<UInt8>, at offset: inout Int) throws -> Int {
     var value: UInt64 = 0
     for index in 0..<10 {
-      let byte = try readByte(bytes, at: &offset)
+      let byte = try readByte(from: bytes, at: &offset)
       guard index < 9 || byte <= 1 else { throw error("Overflowing region integer") }
       value |= UInt64(byte & 0x7F) << (index * 7)
       if byte & 0x80 == 0 {
@@ -178,15 +108,5 @@ private enum OrbitRegionBinaryCoding {
       }
     }
     throw error("Overflowing region integer")
-  }
-
-  static func readString(
-    _ bytes: Span<UInt8>,
-    at offset: inout Int,
-    strings: [String]
-  ) throws -> String {
-    let index = try readCount(bytes, at: &offset)
-    guard index < strings.count else { throw error("Region string index is out of range") }
-    return strings[index]
   }
 }

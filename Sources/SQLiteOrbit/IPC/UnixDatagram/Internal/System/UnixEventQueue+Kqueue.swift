@@ -8,29 +8,34 @@
     private static let wakeIdentifier: UInt = 1
 
     private let descriptor: UnixDescriptor
-    private let events: UnsafeMutableBufferPointer<kevent>
 
     init() throws {
-      self.descriptor = try UnixDescriptor(kqueue(), from: "kqueue")
-      self.events = .allocate(capacity: 64)
-      _ = fcntl(self.descriptor.rawValue, F_SETFD, FD_CLOEXEC)
-      try self.change(Self.wakeIdentifier, EVFILT_USER, EV_ADD | EV_CLEAR)
-    }
-
-    deinit {
-      self.events.deallocate()
+      self.descriptor = try .makeKqueue()
+      try self.descriptor.registerKevent(
+        identifier: Self.wakeIdentifier,
+        filter: EVFILT_USER,
+        flags: EV_ADD | EV_CLEAR
+      )
     }
 
     /// Starts reporting ``Event/readable(descriptor:)`` whenever `descriptor` has something to
     /// read.
     func watchReadable(_ descriptor: Int32) throws {
-      try self.change(UInt(descriptor), EVFILT_READ, EV_ADD)
+      try self.descriptor.registerKevent(
+        identifier: UInt(descriptor),
+        filter: EVFILT_READ,
+        flags: EV_ADD
+      )
     }
 
     /// Stops reporting a descriptor ``watchReadable(_:)`` was given, which must be done before it
     /// closes.
     func unwatchReadable(_ descriptor: Int32) {
-      try? self.change(UInt(descriptor), EVFILT_READ, EV_DELETE)
+      try? self.descriptor.registerKevent(
+        identifier: UInt(descriptor),
+        filter: EVFILT_READ,
+        flags: EV_DELETE
+      )
     }
 
     /// Always `false`: Darwin's write filter looks only at the sender's own buffer, which a Unix
@@ -44,7 +49,12 @@
 
     /// Ends the current or next ``wait(until:_:)`` early.
     func wake() {
-      try? self.change(Self.wakeIdentifier, EVFILT_USER, 0, NOTE_TRIGGER)
+      try? self.descriptor.registerKevent(
+        identifier: Self.wakeIdentifier,
+        filter: EVFILT_USER,
+        flags: 0,
+        filterFlags: UInt32(NOTE_TRIGGER)
+      )
     }
 
     /// Blocks until something is ready, the queue is woken, or `deadline` passes, then hands every
@@ -59,39 +69,22 @@
         tv_sec: Int(timeout?.seconds ?? 0),
         tv_nsec: Int((timeout?.attoseconds ?? 0) / 1_000_000_000)
       )
-      let count = withUnsafePointer(to: &interval) { interval in
-        systemKevent(
-          self.descriptor.rawValue,
-          nil,
-          0,
-          self.events.baseAddress,
-          Int32(self.events.count),
-          timeout == nil ? nil : interval
-        )
-      }
-      for event in self.events.prefix(Self.readyCount(count)) {
-        // The wake event only ends the wait, and nothing is watched for writability.
-        guard event.filter == Int16(EVFILT_READ) else { continue }
-        handle(.readable(descriptor: Int32(truncatingIfNeeded: event.ident)))
-      }
-    }
-
-    private func change(
-      _ identifier: UInt,
-      _ filter: Int32,
-      _ flags: Int32,
-      _ filterFlags: Int32 = 0
-    ) throws {
-      var change = kevent(
-        ident: identifier,
-        filter: Int16(filter),
-        flags: UInt16(flags),
-        fflags: UInt32(filterFlags),
-        data: 0,
-        udata: nil
-      )
-      guard systemKevent(self.descriptor.rawValue, &change, 1, nil, 0, nil) == 0 else {
-        throw UnixDatagramIPCTransport.SystemError.last("kevent")
+      withUnsafeTemporaryAllocation(of: kevent.self, capacity: 64) { events in
+        let count = withUnsafePointer(to: &interval) { interval in
+          systemKevent(
+            self.descriptor.rawValue,
+            nil,
+            0,
+            events.baseAddress,
+            Int32(events.count),
+            timeout == nil ? nil : interval
+          )
+        }
+        for event in events.prefix(Self.readyCount(count)) {
+          // The wake event only ends the wait, and nothing is watched for writability.
+          guard event.filter == Int16(EVFILT_READ) else { continue }
+          handle(.readable(descriptor: Int32(truncatingIfNeeded: event.ident)))
+        }
       }
     }
   }

@@ -208,12 +208,17 @@ public struct OrbitDatabaseMigrator: Sendable {
     foreignKeyChecks: ForeignKeyChecks = .deferred,
     migrate: @escaping @Sendable (borrowing SQLiteWriteTransaction) throws -> Void
   ) {
-    let policy: Migration.ForeignKeyPolicy =
+    let policy: ForeignKeyPolicy =
       switch foreignKeyChecks {
-      case .deferred: defersForeignKeyChecks ? .legacyDeferred : .disabled
+      case .deferred: defersForeignKeyChecks ? .validateBeforeCommit : .disabled
       case .immediate: .connection
       }
-    registerMigration(identifier, policy: policy, migrate: migrate)
+    registerMigration(
+      identifier,
+      policy: policy,
+      skipsValidationWhenInitiallyDisabled: foreignKeyChecks == .deferred,
+      migrate: migrate
+    )
   }
 
   /// Registers a migration with an explicit policy, independent of ``defersForeignKeyChecks``.
@@ -231,18 +236,18 @@ public struct OrbitDatabaseMigrator: Sendable {
     foreignKeyPolicy: ForeignKeyPolicy,
     migrate: @escaping @Sendable (borrowing SQLiteWriteTransaction) throws -> Void
   ) {
-    let policy: Migration.ForeignKeyPolicy =
-      switch foreignKeyPolicy {
-      case .connection: .connection
-      case .validateBeforeCommit: .validateBeforeCommit
-      case .disabled: .disabled
-      }
-    registerMigration(identifier, policy: policy, migrate: migrate)
+    registerMigration(
+      identifier,
+      policy: foreignKeyPolicy,
+      skipsValidationWhenInitiallyDisabled: false,
+      migrate: migrate
+    )
   }
 
   private mutating func registerMigration(
     _ identifier: String,
-    policy: Migration.ForeignKeyPolicy,
+    policy: ForeignKeyPolicy,
+    skipsValidationWhenInitiallyDisabled: Bool,
     migrate: @escaping @Sendable (borrowing SQLiteWriteTransaction) throws -> Void
   ) {
     precondition(
@@ -253,7 +258,12 @@ public struct OrbitDatabaseMigrator: Sendable {
       """
     )
     registeredMigrations.append(
-      Migration(identifier: identifier, foreignKeyPolicy: policy, migrate: migrate)
+      Migration(
+        identifier: identifier,
+        foreignKeyPolicy: policy,
+        skipsValidationWhenInitiallyDisabled: skipsValidationWhenInitiallyDisabled,
+        migrate: migrate
+      )
     )
   }
 
@@ -435,43 +445,39 @@ public struct OrbitDatabaseMigrator: Sendable {
     let disablesForeignKeys = wasForeignKeysEnabled && migration.foreignKeyPolicy != .connection
     let checksForeignKeys =
       migration.foreignKeyPolicy == .validateBeforeCommit
-      || (disablesForeignKeys && migration.foreignKeyPolicy == .legacyDeferred)
+      && (wasForeignKeysEnabled || !migration.skipsValidationWhenInitiallyDisabled)
     // A build that cannot check would let the migration commit whatever it left dangling. Failing
     // here, with the error the check itself throws, runs none of it and takes no write lock.
     if checksForeignKeys, !connection.sqlite.isForeignKeyCheckAvailable {
-      throw SQLiteFeatureUnavailableError(
-        libraryName: connection.sqlite.name,
-        feature: .foreignKeyCheck
-      )
+      throw connection.sqlite.unavailable(.foreignKeyCheck)
     }
-    try transaction(
-      on: connection,
-      foreignKeysEnabled: !disablesForeignKeys && wasForeignKeysEnabled
-    ) { transaction in
-      if try hasMigrationsTable(in: transaction) {
-        // Another process may have applied the migration since it was found pending. Holding the
-        // write lock is what makes this answer final.
-        guard try !isApplied(migration.identifier, in: transaction) else { return }
-      } else {
-        // Avoid the schema authorizations `IF NOT EXISTS` emits for an existing table: they would
-        // invalidate cached statements and report a full-database change for every migration.
-        try transaction.execute(
-          "CREATE TABLE \(quote: tableName) (identifier TEXT NOT NULL PRIMARY KEY)"
-        )
-      }
-      try migration.migrate(transaction)
-      if checksForeignKeys {
-        let violations = try transaction.foreignKeyViolations()
-        guard violations.isEmpty else {
-          throw OrbitDatabaseForeignKeyViolationError(
-            migration: migration.identifier,
-            violations: violations
+    try connection.withForeignKeysEnabled(!disablesForeignKeys && wasForeignKeysEnabled) {
+      try connection.transaction { transaction in
+        if try hasMigrationsTable(in: transaction) {
+          // Another process may have applied the migration since it was found pending. Holding the
+          // write lock is what makes this answer final.
+          guard try !isApplied(migration.identifier, in: transaction) else { return }
+        } else {
+          // Avoid the schema authorizations `IF NOT EXISTS` emits for an existing table: they would
+          // invalidate cached statements and report a full-database change for every migration.
+          try transaction.execute(
+            "CREATE TABLE \(quote: tableName) (identifier TEXT NOT NULL PRIMARY KEY)"
           )
         }
+        try migration.migrate(transaction)
+        if checksForeignKeys {
+          let violations = try transaction.foreignKeyViolations()
+          guard violations.isEmpty else {
+            throw OrbitDatabaseForeignKeyViolationError(
+              migration: migration.identifier,
+              violations: violations
+            )
+          }
+        }
+        try transaction.execute(
+          "INSERT INTO \(quote: tableName) (identifier) VALUES (\(migration.identifier))"
+        )
       }
-      try transaction.execute(
-        "INSERT INTO \(quote: tableName) (identifier) VALUES (\(migration.identifier))"
-      )
     }
   }
 
@@ -481,41 +487,32 @@ public struct OrbitDatabaseMigrator: Sendable {
   ) throws {
     // Dropping a table other tables refer to with foreign keys on would first delete its rows, and
     // fail on the rows that refer to them.
-    try transaction(on: connection, foreignKeysEnabled: false) { transaction in
-      // Another process may have migrated or erased the database since the first check.
-      guard try schemaChanges(transaction, reusing: &scratch) else { return }
-      // Dropping a table also drops its indexes and triggers, and a virtual table its shadow
-      // tables, so the schema is read again after each drop rather than once.
-      var dropped: (type: String, name: String)?
-      while let object = try firstDroppableObject(in: transaction) {
-        // An object a `DROP` reports having removed, yet which is still in the schema, would
-        // otherwise be read and dropped forever. A shadow table of a virtual table is the one
-        // SQLite is known to keep, and only while it is willing to compile the statement at all.
-        if let dropped, dropped == object {
-          throw SQLiteError(
-            code: .error,
-            message: """
-              The database cannot be erased: \(object.type) "\(object.name)" is still in the \
-              schema after being dropped.
-              """,
-            sql: "DROP \(object.type) \(object.name)"
-          )
+    try connection.withForeignKeysEnabled(false) {
+      try connection.transaction { transaction in
+        // Another process may have migrated or erased the database since the first check.
+        guard try schemaChanges(transaction, reusing: &scratch) else { return }
+        // Dropping a table also drops its indexes and triggers, and a virtual table its shadow
+        // tables, so the schema is read again after each drop rather than once.
+        var dropped: (type: String, name: String)?
+        while let object = try firstDroppableObject(in: transaction) {
+          // An object a `DROP` reports having removed, yet which is still in the schema, would
+          // otherwise be read and dropped forever. A shadow table of a virtual table is the one
+          // SQLite is known to keep, and only while it is willing to compile the statement at all.
+          if let dropped, dropped == object {
+            throw SQLiteError(
+              code: .error,
+              message: """
+                The database cannot be erased: \(object.type) "\(object.name)" is still in the \
+                schema after being dropped.
+                """,
+              sql: "DROP \(object.type) \(object.name)"
+            )
+          }
+          dropped = object
+          try transaction.execute("DROP \(raw: object.type) \(quote: object.name)")
         }
-        dropped = object
-        try transaction.execute("DROP \(raw: object.type) \(quote: object.name)")
+        try transaction.execute("PRAGMA user_version = 0")
       }
-      try transaction.execute("PRAGMA user_version = 0")
-    }
-  }
-
-  /// Restores the caller's enforcement immediately without masking a migration failure.
-  private func transaction(
-    on connection: borrowing SQLiteWriteConnection,
-    foreignKeysEnabled: Bool,
-    _ body: (borrowing SQLiteWriteTransaction) throws -> Void
-  ) throws {
-    try connection.withForeignKeysEnabled(foreignKeysEnabled) {
-      try connection.transaction(body)
     }
   }
 
@@ -574,19 +571,17 @@ public struct OrbitDatabaseMigrator: Sendable {
   ///   ``SQLiteFeatureUnavailableError`` when one is to be checked on a library that cannot check
   ///   foreign keys, or a ``SQLiteError`` when either database cannot be read or the temporary one
   ///   cannot be created or migrated.
-  public func hasSchemaChanges<Transaction>(
-    _ transaction: borrowing Transaction
-  ) throws -> Bool
-  where Transaction: SQLiteTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  public func hasSchemaChanges(
+    _ transaction: borrowing some SQLiteTransaction & ~Copyable & ~Escapable
+  ) throws -> Bool {
     var scratch: ScratchSchema?
     return try schemaChanges(transaction, reusing: &scratch)
   }
 
-  private func schemaChanges<Transaction>(
-    _ transaction: borrowing Transaction,
+  private func schemaChanges(
+    _ transaction: borrowing some SQLiteTransaction & ~Copyable & ~Escapable,
     reusing scratch: inout ScratchSchema?
-  ) throws -> Bool
-  where Transaction: SQLiteTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  ) throws -> Bool {
     let applied = try appliedIdentifiers(transaction)
     guard applied.isSubset(of: migrations) else { return true }
     guard let lastApplied = migrations.last(where: applied.contains) else { return false }
@@ -618,34 +613,25 @@ public struct OrbitDatabaseMigrator: Sendable {
         FileSystem.removeFile(atPath: FilePath(path.string + suffix))
       }
     }
-    // The connection has closed by the time this returns, before its files are deleted.
-    return try migratedSchema(at: path, upTo: target, configuration: configuration)
-  }
-
-  private func migratedSchema(
-    at path: FilePath,
-    upTo target: String,
-    configuration: SQLiteConfiguration
-  ) throws -> Set<SchemaObject> {
-    // The same build, key, functions, collations, and setups, so the migrations run as they ran
-    // on the database, and whatever data they seed is encrypted at rest as it is there. Nothing
-    // observes it, and it runs on the calling thread: each of its accesses binds its library to
-    // the thread and puts back the binding of the access this runs inside once it ends.
-    var handle = try SQLiteConnection(
-      path: OrbitDatabasePath(path.string),
-      configuration: configuration,
-      flags: [.readWrite, .create, .noMutex]
-    )
-    return try handle.withWriteConnection { connection in
-      try runMigrations(connection, upTo: target)
-      return try schema(of: connection)
+    // The connection closes when the `do` block ends, before `defer` deletes its files.
+    let objects: Set<SchemaObject>
+    do {
+      var handle = try SQLiteConnection(
+        path: OrbitDatabasePath(path.string),
+        configuration: configuration,
+        flags: [.readWrite, .create, .noMutex]
+      )
+      objects = try handle.withWriteConnection { connection in
+        try runMigrations(connection, upTo: target)
+        return try schema(of: connection)
+      }
     }
+    return objects
   }
 
-  private func schema<Transaction>(
-    of transaction: borrowing Transaction
-  ) throws -> Set<SchemaObject>
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  private func schema(
+    of transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> Set<SchemaObject> {
     // GRDB leaves out `pragma_` names as well, which SQLite's table-valued pragmas are called by.
     // The table of applied migrations is the migrator's own, compared through its identifiers
     // instead, and one GRDB created is spelled differently from one this migrator creates.
@@ -684,13 +670,12 @@ public struct OrbitDatabaseMigrator: Sendable {
   ///
   /// - Parameter transaction: A read or write transaction, or a connection.
   /// - Throws: A ``SQLiteError`` when the migration history cannot be read.
-  public func status<Transaction>(
-    in transaction: borrowing Transaction
-  ) throws -> OrbitDatabaseMigrationStatus
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  public func status(
+    in transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> OrbitDatabaseMigrationStatus {
     OrbitDatabaseMigrationStatus(
       registeredIdentifiers: migrations,
-      appliedIdentifiers: try readAppliedIdentifiers(transaction)
+      appliedIdentifiers: try appliedIdentifiers(transaction)
     )
   }
 
@@ -706,17 +691,9 @@ public struct OrbitDatabaseMigrator: Sendable {
   /// - Parameter transaction: A read or write transaction, or a connection.
   /// - Returns: Every recorded identifier.
   /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func appliedIdentifiers<Transaction>(
-    _ transaction: borrowing Transaction
-  ) throws -> Set<String>
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
-    try status(in: transaction).appliedIdentifiers
-  }
-
-  private func readAppliedIdentifiers<Transaction>(
-    _ transaction: borrowing Transaction
-  ) throws -> Set<String>
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  public func appliedIdentifiers(
+    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> Set<String> {
     // A read cannot create the table, so a missing one is read as nothing applied yet.
     guard try hasMigrationsTable(in: transaction) else { return [] }
     let identifiers = try transaction.fetchAll("SELECT identifier FROM \(quote: tableName)") {
@@ -734,10 +711,9 @@ public struct OrbitDatabaseMigrator: Sendable {
   /// - Parameter transaction: A read or write transaction, or a connection.
   /// - Returns: The identifiers of the registered migrations that have been applied.
   /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func appliedMigrations<Transaction>(
-    _ transaction: borrowing Transaction
-  ) throws -> [String]
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  public func appliedMigrations(
+    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> [String] {
     try status(in: transaction).appliedMigrations
   }
 
@@ -753,10 +729,9 @@ public struct OrbitDatabaseMigrator: Sendable {
   /// - Parameter transaction: A read or write transaction, or a connection.
   /// - Returns: The identifiers of the leading registered migrations that have all been applied.
   /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func completedMigrations<Transaction>(
-    _ transaction: borrowing Transaction
-  ) throws -> [String]
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  public func completedMigrations(
+    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> [String] {
     try status(in: transaction).completedMigrations
   }
 
@@ -769,10 +744,9 @@ public struct OrbitDatabaseMigrator: Sendable {
   /// - Parameter transaction: A read or write transaction, or a connection.
   /// - Returns: `true` when no registered migration is pending.
   /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func hasCompletedMigrations<Transaction>(
-    _ transaction: borrowing Transaction
-  ) throws -> Bool
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  public func hasCompletedMigrations(
+    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> Bool {
     try status(in: transaction).isComplete
   }
 
@@ -790,39 +764,28 @@ public struct OrbitDatabaseMigrator: Sendable {
   /// - Parameter transaction: A read or write transaction, or a connection.
   /// - Returns: `true` when an applied migration is not registered here.
   /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func hasBeenSuperseded<Transaction>(
-    _ transaction: borrowing Transaction
-  ) throws -> Bool
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  public func hasBeenSuperseded(
+    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> Bool {
     try status(in: transaction).isSuperseded
   }
 
-  private func hasMigrationsTable<Transaction>(
-    in transaction: borrowing Transaction
-  ) throws -> Bool
-  where Transaction: OrbitDatabaseReadTransaction, Transaction: ~Copyable, Transaction: ~Escapable {
+  private func hasMigrationsTable(
+    in transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
+  ) throws -> Bool {
     // SQLite resolves table names without regard to case, so the lookup does too.
-    return try transaction.fetchOne(
-      """
-      SELECT EXISTS (
-        SELECT 1 FROM sqlite_schema
-        WHERE type = 'table' AND name = \(tableName) COLLATE NOCASE
-      )
-      """
-    ) { $0[0].integerValue != 0 } ?? false
+    try transaction.fetchOne(
+      "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = \(tableName) COLLATE NOCASE"
+    ) { _ in true } ?? false
   }
 
   private func isApplied(
     _ identifier: String,
     in transaction: borrowing SQLiteWriteTransaction
   ) throws -> Bool {
-    return try transaction.fetchOne(
-      """
-      SELECT EXISTS (
-        SELECT 1 FROM \(quote: tableName) WHERE identifier = \(identifier)
-      )
-      """
-    ) { $0[0].integerValue != 0 } ?? false
+    try transaction.fetchOne(
+      "SELECT 1 FROM \(quote: tableName) WHERE identifier = \(identifier)"
+    ) { _ in true } ?? false
   }
 }
 
@@ -840,15 +803,9 @@ private struct SchemaObject: Hashable {
 }
 
 private struct Migration: Sendable {
-  enum ForeignKeyPolicy {
-    case connection
-    case validateBeforeCommit
-    // Preserves GRDB-compatible deferred behavior when enforcement began disabled.
-    case legacyDeferred
-    case disabled
-  }
-
   let identifier: String
-  let foreignKeyPolicy: ForeignKeyPolicy
+  let foreignKeyPolicy: OrbitDatabaseMigrator.ForeignKeyPolicy
+  // Preserves GRDB-compatible deferred behavior when enforcement began disabled.
+  let skipsValidationWhenInitiallyDisabled: Bool
   let migrate: @Sendable (borrowing SQLiteWriteTransaction) throws -> Void
 }

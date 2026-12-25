@@ -16,14 +16,11 @@
     private var directories: [Int32] = []
 
     init() throws {
-      self.queue = try UnixDescriptor(kqueue(), from: "kqueue")
-      _ = fcntl(self.queue.rawValue, F_SETFD, FD_CLOEXEC)
+      self.queue = try .makeKqueue()
     }
 
     deinit {
-      for directory in self.directories {
-        UnixPlatform.closeDescriptor(directory)
-      }
+      for directory in self.directories { _ = close(directory) }
     }
 
     /// A descriptor that is readable while a change is waiting to be drained, so a thread can
@@ -46,17 +43,15 @@
       // volume it is on from being unmounted.
       let directory = open(path, O_EVTONLY | O_DIRECTORY | O_CLOEXEC)
       guard directory >= 0 else { throw UnixDatagramIPCTransport.SystemError.last("open") }
-      var change = kevent(
-        ident: UInt(directory),
-        filter: Int16(EVFILT_VNODE),
-        flags: UInt16(EV_ADD | EV_CLEAR),
-        fflags: UInt32(NOTE_WRITE | NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE),
-        data: 0,
-        udata: nil
-      )
-      guard systemKevent(self.queue.rawValue, &change, 1, nil, 0, nil) == 0 else {
-        let error = UnixDatagramIPCTransport.SystemError.last("kevent")
-        UnixPlatform.closeDescriptor(directory)
+      do {
+        try self.queue.registerKevent(
+          identifier: UInt(directory),
+          filter: EVFILT_VNODE,
+          flags: EV_ADD | EV_CLEAR,
+          filterFlags: UInt32(NOTE_WRITE | NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE)
+        )
+      } catch {
+        _ = close(directory)
         throw error
       }
       self.directories.append(directory)
@@ -67,24 +62,21 @@
     /// - Returns: Whether anything changed since the last call. A queue that cannot be read counts
     ///   as a change, because it could be hiding one.
     func drainChanges() -> Bool {
-      var changed = false
-      var events: [kevent] = Array(
-        repeating: kevent(ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: nil),
-        count: 16
-      )
-      var timeout = timespec(tv_sec: 0, tv_nsec: 0)
-      while true {
-        let count = systemKevent(
-          self.queue.rawValue,
-          nil,
-          0,
-          &events,
-          Int32(events.count),
-          &timeout
-        )
-
-        guard count > 0 else { return changed || count < 0 }
-        changed = true
+      withUnsafeTemporaryAllocation(of: kevent.self, capacity: 16) { events in
+        var changed = false
+        var timeout = timespec()
+        while true {
+          let count = systemKevent(
+            self.queue.rawValue,
+            nil,
+            0,
+            events.baseAddress,
+            Int32(events.count),
+            &timeout
+          )
+          guard count > 0 else { return changed || count < 0 }
+          changed = true
+        }
       }
     }
   }

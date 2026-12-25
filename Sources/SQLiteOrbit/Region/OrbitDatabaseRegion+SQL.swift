@@ -35,23 +35,18 @@ extension SQLiteReadTransaction {
   fileprivate borrowing func databaseRegion(readBy query: SQL) throws
     -> OrbitDatabaseRegion
   {
-    let (statement, authorizations) = try authorizer.recordingAuthorizations {
-      try library.pointee.prepareStatement(query.text, on: connection)
+    let (statement, authorizations) = try context.authorizer.recordingAuthorizations {
+      try context.library.pointee.prepare(query.text, on: context.connection)
     }
     guard let statement else { return .empty }
-    defer { _ = library.pointee.statements.execution.finalize(statement) }
+    defer { _ = context.library.pointee.statements.execution.finalize(statement) }
 
-    guard library.pointee.statements.inspection.isReadOnly(statement) != 0 else {
+    guard context.library.pointee.statements.inspection.isReadOnly(statement) != 0 else {
       throw OrbitDatabaseRegionError.writableStatement
     }
 
     return sqliteDatabaseRegion(readBy: authorizations) { table in
-      sqliteResolvedSchema(
-        for: table,
-        on: connection,
-        library: library,
-        authorizer: authorizer
-      )
+      sqliteResolvedSchema(for: table, compiledBy: context.statements)
     }
   }
 }
@@ -68,7 +63,7 @@ func sqliteDatabaseRegion(
   // The tables read so far, with the columns read from each. The region is made from them once,
   // at the end, rather than by a union for every column, which builds a whole region each time.
   var tables: [OrbitDatabaseRegion.TableIdentifier: OrbitDatabaseRegion.TableRegion] = [:]
-  for (index, authorization) in authorizations.enumerated() {
+  for authorization in authorizations {
     // SQLite reports pragma access without the tables or schema state it may inspect.
     if authorization.action == .pragma { return .fullDatabase }
     guard authorization.action == .read else { continue }
@@ -82,18 +77,7 @@ func sqliteDatabaseRegion(
 
     let identifier = OrbitDatabaseRegion.TableIdentifier(schema: schema, name: table)
     if let column = authorization.secondArgument, !column.isEmpty {
-      let column = column.asciiLowercased
-      if let entry = tables.index(forKey: identifier) {
-        tables.values[entry].insert(column: column)
-      } else {
-        // The set is made big enough for every column the statement reads from the table, rather
-        // than grown one column at a time.
-        var columns = OrbitDatabaseRegion.TableRegion.columns(
-          capacity: readCount(of: table, in: authorizations[index...])
-        )
-        columns.insert(column: column)
-        tables[identifier] = columns
-      }
+      tables[identifier, default: .empty].insert(column: column.asciiLowercased)
     } else {
       tables[identifier] = .full
     }
@@ -101,28 +85,15 @@ func sqliteDatabaseRegion(
   return OrbitDatabaseRegion(includesUnspecifiedTables: false, tableRegions: tables)
 }
 
-private func readCount(
-  of table: String,
-  in authorizations: ArraySlice<SQLiteRawAuthorization>
-) -> Int {
-  var count = 0
-  for authorization in authorizations
-  where authorization.action == .read && authorization.firstArgument == table {
-    count += 1
-  }
-  return count
-}
-
 func sqliteResolvedSchema(
   for table: String,
-  on connection: OpaquePointer,
-  library: UnsafePointer<SQLiteLibrary>,
-  authorizer: SQLiteAuthorizerDispatcher
+  compiledBy statements: SQLiteStatementCache
 ) -> SQLiteSchemaName? {
+  let library = statements.library
   let query: SQL = "SELECT * FROM \(quote: table) LIMIT 0"
   guard
-    let prepared = try? authorizer.recordingAuthorizations(during: {
-      try library.pointee.prepare(query.text, on: connection)
+    let prepared = try? statements.authorizer.recordingAuthorizations(during: {
+      try library.pointee.prepare(query.text, on: statements.connection)
     }),
     let statement = prepared.result
   else { return nil }

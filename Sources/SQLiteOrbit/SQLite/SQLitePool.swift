@@ -25,9 +25,13 @@ public struct SQLitePoolUnavailableError: Error, CustomStringConvertible {
 /// An ``OrbitDatabaseWriter`` that runs reads concurrently against a pool of connections while
 /// serializing writes through one.
 ///
-/// Reads run alongside one another. A write waits for the reads in flight and holds off the reads
-/// queued behind it, so a read issued after a write observes it. The database runs in WAL mode so
-/// that other processes' readers are never blocked by this one's writer.
+/// Reads run alongside one another, each on one of the pool's readers, and writes run one at a
+/// time on its single writer. A read waits for any write that is running or already queued, so it
+/// observes every write issued before it. A write waits for the reads already in flight and holds
+/// off the reads queued behind it until it commits. ``read(_:)`` and ``write(_:)`` are
+/// ``readWithoutTransaction(_:)`` and ``writeWithoutTransaction(_:)`` with a transaction around
+/// their body, and wait the same way. The database runs in WAL mode so that other processes'
+/// readers are never blocked by this one's writer.
 ///
 /// ```swift
 /// let driver = try SQLitePool(path: .file(url))
@@ -102,75 +106,10 @@ public final class SQLitePool: OrbitMultiprocessDatabaseWriter, OrbitObservableD
     )
   }
 
-  /// Runs `body` in a read transaction on one of the pool's readers.
-  ///
-  /// The read waits for any write that is running or already queued, so it observes every write
-  /// issued before it.
-  ///
-  /// - Parameter body: Receives the transaction.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, a ``SQLiteError``, or `CancellationError` when the task was
-  ///   cancelled while waiting or running.
-  public func read<Result: Sendable>(
-    _ body: sending (borrowing SQLiteReadTransaction) throws -> Result
-  ) async throws -> Result {
-    try await pool.withReadConnection { connection in
-      try connection.transaction(observer: transactionObservers, body)
-    }
-  }
-
-  /// Runs `body` in a read transaction, blocking the calling thread until it finishes.
-  ///
-  /// - Important: Never call this from a task. Blocking a thread of Swift's cooperative pool
-  ///   starves the very machinery the rest of the pool runs on.
-  ///
-  /// - Parameter body: Receives the transaction.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, or a ``SQLiteError``.
-  public func readBlocking<Result: Sendable>(
-    _ body: sending (borrowing SQLiteReadTransaction) throws -> Result
-  ) throws -> Result {
-    try pool.withReadConnectionBlocking { connection in
-      try connection.transaction(observer: transactionObservers, body)
-    }
-  }
-
-  /// Runs `body` in a write transaction on the pool's single writer.
-  ///
-  /// The write waits for the reads already in flight, and holds off the reads queued behind it
-  /// until it commits.
-  ///
-  /// - Parameter body: Receives the transaction.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, a ``SQLiteError``, or `CancellationError` when the task was
-  ///   cancelled while waiting or running.
-  public func write<Result: Sendable>(
-    _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
-  ) async throws -> Result {
-    try await pool.withWriteConnection { connection in
-      try connection.transaction(observer: transactionObservers, body)
-    }
-  }
-
-  /// Runs `body` in a write transaction, blocking the calling thread until it finishes.
-  ///
-  /// - Important: Never call this from a task. Blocking a thread of Swift's cooperative pool
-  ///   starves the very machinery the rest of the pool runs on.
-  ///
-  /// - Parameter body: Receives the transaction.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, or a ``SQLiteError``.
-  public func writeBlocking<Result: Sendable>(
-    _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
-  ) throws -> Result {
-    try pool.withWriteConnectionBlocking { connection in
-      try connection.transaction(observer: transactionObservers, body)
-    }
-  }
-
   /// Runs `body` with one of the pool's readers, reading outside a transaction.
   ///
-  /// The access waits for any write that is running or already queued, like ``read(_:)``.
+  /// The access waits for any write that is running or already queued, so it observes every write
+  /// issued before it. ``read(_:)`` is this access with a read transaction around `body`.
   ///
   /// ```swift
   /// let mode = try await driver.readWithoutTransaction { connection in
@@ -187,9 +126,7 @@ public final class SQLitePool: OrbitMultiprocessDatabaseWriter, OrbitObservableD
   public func readWithoutTransaction<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) async throws -> Result {
-    try await pool.withReadConnection { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try await pool.withReadConnection { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Runs `body` with one of the pool's readers, reading outside a transaction and blocking the
@@ -212,16 +149,14 @@ public final class SQLitePool: OrbitMultiprocessDatabaseWriter, OrbitObservableD
   public func readWithoutTransactionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) throws -> Result {
-    try pool.withReadConnectionBlocking { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try pool.withReadConnectionBlocking { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Runs `body` with the pool's single writer, writing outside a transaction.
   ///
-  /// The access is admitted like ``write(_:)`` and holds the writer for its whole duration, so
-  /// this process's pool reads queued behind it wait until `body` returns, even between its
-  /// statements.
+  /// The access waits for the reads already in flight and holds the writer for its whole
+  /// duration, so this process's pool reads queued behind it wait until `body` returns, even
+  /// between its statements. ``write(_:)`` is this access with a write transaction around `body`.
   ///
   /// ```swift
   /// try await driver.writeWithoutTransaction { connection in
@@ -239,9 +174,7 @@ public final class SQLitePool: OrbitMultiprocessDatabaseWriter, OrbitObservableD
   public func writeWithoutTransaction<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) async throws -> Result {
-    try await pool.withWriteConnection { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try await pool.withWriteConnection { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Runs `body` with the pool's single writer, writing outside a transaction and blocking the
@@ -265,9 +198,7 @@ public final class SQLitePool: OrbitMultiprocessDatabaseWriter, OrbitObservableD
   public func writeWithoutTransactionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) throws -> Result {
-    try pool.withWriteConnectionBlocking { connection in
-      try connection.withObservation(transactionObservers) { try body(connection) }
-    }
+    try pool.withWriteConnectionBlocking { try $0.observed(by: transactionObservers, body) }
   }
 
   /// Whether this pool currently refuses statements that could retain its writer's lock.

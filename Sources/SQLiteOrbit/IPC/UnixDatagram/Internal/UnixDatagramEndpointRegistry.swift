@@ -4,8 +4,10 @@
     let socketPath: String
   }
 
-  /// An endpoint's place in the coordination directory endpoints find each other through, and the
-  /// endpoint itself.
+  typealias UnixDatagramEndpoint = UnixDatagramEndpointRegistry
+
+  /// An endpoint's place in the coordination directory endpoints find each other through, together
+  /// with its bound socket, connected peer sockets, and receive thread.
   ///
   /// Every endpoint binds a socket in `v1/s/`, and advertises its interest in a database with a
   /// marker in `v1/d/<coordination key>/`, named after the endpoint. A marker holds the region the
@@ -13,42 +15,43 @@
   /// temporary file over them, and a temporary file's name starts with a dot, which no endpoint
   /// name does, so a listing never mistakes one for a marker.
   ///
+  /// A send never waits. A peer whose receive queue is full is owed the message's region instead:
+  /// the regions of every commit it could not take are merged, one region per database, and a
+  /// later commit to a peer that is owed anything joins what it is owed without being attempted.
+  /// Once the peer has room, which Linux reports and Darwin polls for on a backoff, the thread
+  /// sends it one commit per database it is owed, in as few datagrams as fit them.
+  ///
   /// What peers advertise for the databases this endpoint sends to is read from their markers and
-  /// kept until a watch on the coordination directory reports a change. A send goes to the peers
-  /// whose markers the message concerns. A peer the endpoint finds dead, whether a send finds it or
-  /// the endpoint's thread does, is pruned from the directory: its socket's path, and its marker
-  /// and any temporary file it left in every database's directory, not only the ones it was found
-  /// in, so nothing of it is left for any endpoint to find. A database's directory is removed
-  /// once the last marker in it is.
+  /// kept until a watch on the coordination directory reports a change. A peer found dead is
+  /// pruned from the directory: its socket's path, and its marker and temporary file in every
+  /// database's directory. A database's directory is removed once the last marker in it is.
   ///
-  /// An endpoint's own files can be removed from under it while it runs: by a peer that took it
-  /// for dead because its socket's path was missing, or by the system, as macOS removes temporary
-  /// files nobody has used for three days. So once it is started, the endpoint keeps them. Its
-  /// thread waits on a directory watch of its own, apart from the one that keeps what peers
-  /// advertise, on the coordination directory, `v1/`, `v1/s/`, and the directory of every
-  /// database it advertises. On any change there, the registry checks that its socket's path
-  /// still names the socket it bound and that every marker it wrote is still there. If not, it
-  /// watches those directories afresh, creating whichever are missing, binds a new socket at the
-  /// same path and writes every missing marker again, with the region it last advertised. A peer
-  /// connected to the old socket goes on sending there, which the endpoint still reads, and one
-  /// that connects afterwards finds the new one. Repairing changes the watched directories
-  /// itself, but a repair drains what it changed before it checks its work, so it never sets off
-  /// another. Nothing waits on a timer: an endpoint whose files nothing touches costs nothing.
-  ///
-  /// While its files are missing, peers cannot tell the endpoint is there. A peer that finds no
-  /// marker does not send it the commit, and drops what it owed it for the database, and one that
-  /// finds nothing at the socket's path prunes it. So a repair that put anything back reports it,
-  /// on the endpoint's thread, once the files are back, and the endpoint's owner tells its
-  /// subscribers that every database it advertises may have changed entirely. After its files are
-  /// removed, an endpoint therefore never silently misses a commit: it either receives it, or its
-  /// subscribers are told the database may have changed, after peers can reach it again. A repair
-  /// that found every file in place, as most changes to the watched directories leave it,
-  /// reports nothing.
-  ///
-  /// To keep the system from removing its files in the first place, every send and every receive
-  /// touches the endpoint's socket, its markers and the directories they are in, if it has been
-  /// the configured refresh interval since it last did.
+  /// Once started, the endpoint's thread also watches the directories holding this endpoint's own
+  /// files. If any are removed from under it, the registry recreates missing directories, rebinds
+  /// the socket at the same path (while still reading the previous socket), rewrites missing
+  /// markers, and reports the repair so subscribers can treat advertised databases as changed.
   final class UnixDatagramEndpointRegistry: Sendable {
+    /// What became of a message at the peers it was sent to.
+    struct Delivery: Sendable {
+      /// How many peers the message was sent to.
+      var peerCount = 0
+
+      /// How many peers took the message.
+      var delivered = 0
+
+      /// How many peers had no room for the message, and are owed its region instead.
+      var deferred = 0
+
+      /// How many live peers the message could not be sent to at all.
+      var failed = 0
+
+      /// The peers that turned out to be dead, which are counted in none of the above.
+      var stale: [UnixDatagramPeer] = []
+    }
+
+    /// The longest a peer the queue cannot say has room waits between attempts.
+    static let maximumRetryDelay = Duration.seconds(1)
+
     private struct State {
       var watcher: UnixDirectoryWatcher?
       var peerRegions: [String: [String: OrbitDatabaseRegion]] = [:]
@@ -59,51 +62,79 @@
     /// Everything that writes or removes them does so under the lock that holds this, so a repair
     /// never writes back a marker older than the one being written, or one being withdrawn.
     private struct OwnFiles {
-      /// The region each marker this endpoint wrote advertises, by coordination key.
       var advertised: [String: OrbitDatabaseRegion] = [:]
-      /// Whether the endpoint's thread runs, which is what hears about changes to repair.
       var isStarted = false
       var isShutDown = false
-      /// The watch the endpoint's thread waits on, on the directories this endpoint's files are
-      /// in.
       var watcher: UnixDirectoryWatcher?
-      /// The directory at each path the watch was started on, when it was, by path. A directory
-      /// removed or replaced since is no longer watched.
       var watched: [FilePath: UnixFileIdentity] = [:]
-      /// How many files a repair has put back.
       var repairCount = 0
-      /// Whether a file was put back since the endpoint's thread last reported a repair.
       var hasRepaired = false
+    }
+
+    /// A peer this endpoint keeps a connected socket for.
+    ///
+    /// Only touched while holding `endpointState`.
+    private final class Peer: @unchecked Sendable {
+      let peer: UnixDatagramPeer
+      var socket: UnixDatagramSocket
+      var coordinationKeys: Set<String> = []
+      var owed: [OrbitDatabaseIdentifier: OrbitDatabaseRegion] = [:]
+      var isWatched = false
+      var retryAt: ContinuousClock.Instant?
+      var retryDelay = Duration.milliseconds(1)
+
+      init(peer: UnixDatagramPeer, socket: consuming UnixDatagramSocket) {
+        self.peer = peer
+        self.socket = socket
+      }
+
+      func addToOwed(_ message: OrbitIPCMessage) {
+        switch message {
+        case .transactionDidCommit(let commit):
+          self.owed[commit.databaseIdentifier, default: .empty].formUnion(commit.region)
+        }
+      }
+
+      func backOff() {
+        guard !self.isWatched else { return }
+        self.retryAt = .now.advanced(by: self.retryDelay)
+        self.retryDelay = min(self.retryDelay * 2, UnixDatagramEndpointRegistry.maximumRetryDelay)
+      }
+    }
+
+    /// A socket the endpoint receives on. Held as a reference so the receive thread can drain a
+    /// socket that `rebind()` retired without holding `endpointState`.
+    private final class BoundSocket: Sendable {
+      let socket: UnixDatagramSocket
+
+      init(_ socket: consuming UnixDatagramSocket) {
+        self.socket = socket
+      }
+    }
+
+    private struct EndpointState {
+      var isStopped = false
+      var peers: [String: Peer] = [:]
+      var socket: BoundSocket
+      var replaced: BoundSocket?
+      var retired: [BoundSocket] = []
     }
 
     let endpointName: String
     let socketPath: String
-    private let endpoint: UnixDatagramEndpoint
-    private let coordinationDirectory: FilePath
-    private let versionDirectory: FilePath
-    private let socketsDirectory: FilePath
-    private let databasesDirectory: FilePath
+    private let maximumDatagramByteCount: Int
+    private let receiveBufferByteCount: Int
+    private let queue: UnixEventQueue
+    private let endpointState: Lock<EndpointState>
+    private let directory: OrbitCoordinationDirectory
     private let watchesDirectories: Bool
     private let refreshInterval: Duration
-    /// When a send or a receive next touches this endpoint's files.
     private let nextRefresh: Lock<ContinuousClock.Instant>
     private let state = Lock(State())
-    private let own: Lock<OwnFiles>
+    private let own = Lock(OwnFiles())
 
     /// Creates the coordination directory's layout in `directory`, if it is not there yet, and
     /// binds this endpoint's socket in it.
-    ///
-    /// - Parameters:
-    ///   - directory: The coordination directory.
-    ///   - endpointName: The name this endpoint's socket and markers go by.
-    ///   - maximumDatagramByteCount: The longest datagram to send or accept.
-    ///   - receiveBufferByteCount: The size of the socket's receive buffer.
-    ///   - watchesDirectories: Whether to keep what peers advertise until a directory watch says
-    ///     it changed, rather than reading it again on every send.
-    ///   - refreshInterval: How long after this endpoint last touched its files a send or a
-    ///     receive touches them again.
-    /// - Throws: A ``UnixDatagramIPCTransport/SystemError`` if the directory cannot be created, or
-    ///   the socket cannot be created and bound.
     init(
       directory: OrbitCoordinationDirectory,
       endpointName: String,
@@ -112,103 +143,80 @@
       watchesDirectories: Bool = true,
       refreshInterval: Duration = UnixDatagramIPCTransport.Configuration.defaultRefreshInterval
     ) throws {
-      let socketsDirectory = directory.socketsDirectory
-      let databasesDirectory = directory.databasesDirectory
-      for directory in [socketsDirectory, databasesDirectory] {
+      for directory in [directory.socketsDirectory, directory.databasesDirectory] {
         try FileSystem.createDirectory(atPath: directory)
       }
-      let socketPath = socketsDirectory.appending("\(endpointName).sock").string
-      self.endpoint = try UnixDatagramEndpoint(
-        socketPath: socketPath,
-        maximumDatagramByteCount: maximumDatagramByteCount,
+      let socketPath = directory.socketsDirectory.appending("\(endpointName).sock").string
+      let socket = try UnixDatagramSocket.bind(
+        path: socketPath,
         receiveBufferByteCount: receiveBufferByteCount
       )
+      let queue: UnixEventQueue
+      do {
+        queue = try UnixEventQueue()
+        try queue.watchReadable(socket.descriptor.rawValue)
+      } catch {
+        FileSystem.removeFile(atPath: FilePath(socketPath))
+        throw error
+      }
       self.endpointName = endpointName
       self.socketPath = socketPath
-      self.coordinationDirectory = directory.path
-      self.versionDirectory = directory.versionDirectory
-      self.socketsDirectory = socketsDirectory
-      self.databasesDirectory = databasesDirectory
+      self.maximumDatagramByteCount = maximumDatagramByteCount
+      self.receiveBufferByteCount = receiveBufferByteCount
+      self.queue = queue
+      self.endpointState = Lock(EndpointState(socket: BoundSocket(socket)))
+      self.directory = directory
       self.watchesDirectories = watchesDirectories
       self.refreshInterval = refreshInterval
-      self.own = Lock(OwnFiles())
       self.nextRefresh = Lock(.now.advanced(by: refreshInterval))
     }
 
     /// Starts the endpoint's thread, which runs until ``shutdown()``, and from then on keeps this
     /// endpoint's files in the coordination directory, putting back any that are removed.
-    ///
-    /// - Parameters:
-    ///   - receive: Receives each datagram no longer than the maximum, on the endpoint's thread.
-    ///     The bytes are only valid for the duration of the call.
-    ///   - onRepair: Called on the endpoint's thread, without any lock held, after a repair put
-    ///     back any of this endpoint's files, on whichever thread the repair ran. Peers may have
-    ///     left out, while the files were missing, commits to any database this endpoint
-    ///     advertises. Repairs that run before it is called are reported by the one call.
     func start(
       receive: @escaping @Sendable (Span<UInt8>) -> Void,
       onRepair: @escaping @Sendable () -> Void = {}
     ) {
-      // Weakly, so that the thread, which the endpoint keeps until it is stopped, keeps nothing
-      // else alive.
-      self.endpoint.start(
-        receive: { [weak self] bytes in
-          self?.refreshIfDue()
-          receive(bytes)
-        },
-        onStalePeer: { [weak self] peer in
-          self?.prune(peer)
-        },
-        onChange: { [weak self] in
-          if self?.repairIfChanged() == true {
-            onRepair()
-          }
-        }
-      )
+      DetachedThread.spawn(name: "Orbit IPC") {
+        self.run(receive: receive, onRepair: onRepair)
+      }
       self.own.withLock { own in
         own.isStarted = true
         self.repair(&own)
       }
     }
 
-    /// Withdraws every marker this endpoint wrote and removes its socket's path, so a peer that
-    /// looks in the coordination directory afterwards finds nothing of it, then stops its thread.
-    ///
-    /// Nothing is put back once this has begun. The socket itself closes once the thread has
-    /// woken and let go of it, so this is safe to call from the thread itself.
+    /// Withdraws every marker this endpoint wrote and removes its socket's path, then stops its
+    /// thread. Safe to call from the thread itself.
     func shutdown() {
-      let watcher = self.own.withLock { own in
+      let watcher = self.own.withLock { own -> UnixDirectoryWatcher? in
         own.isShutDown = true
         for coordinationKey in own.advertised.keys {
           try? self.removeMarker(coordinationKey)
         }
         own.advertised.removeAll()
         FileSystem.removeFile(atPath: FilePath(self.socketPath))
+        // The thread stops waiting on the watch before it closes.
+        if let watcher = own.watcher {
+          self.queue.unwatchReadable(watcher.descriptor)
+        }
         return own.watcher.take()
       }
-      // The thread stops waiting on the watch before it closes.
-      withExtendedLifetime(watcher) {
-        try? self.endpoint.waitForChanges(on: nil)
-      }
-      self.endpoint.stop()
+      _ = watcher
+      self.endpointState.withLock { $0.isStopped = true }
+      self.queue.wake()
     }
 
     /// Advertises `region` for a database, replacing whatever this endpoint advertised for it.
-    ///
-    /// When this returns, a peer that lists the database's directory finds the new region. The
-    /// region it already advertises is not written again.
     func advertise(_ region: OrbitDatabaseRegion, coordinationKey: String) throws {
       try self.own.withLock { own in
         guard own.advertised[coordinationKey] != region else { return }
-        // A marker removed since it was written is put back here rather than by a repair, which
-        // must be reported all the same.
         let isMissing = own.advertised[coordinationKey] != nil && !self.hasMarker(coordinationKey)
         try self.writeMarker(region, coordinationKey: coordinationKey)
         if isMissing {
           self.notePutBack(&own)
         }
         guard own.advertised.updateValue(region, forKey: coordinationKey) == nil else { return }
-        // The database's directory holds a file of this endpoint's now, so it is watched too.
         self.repair(&own)
       }
     }
@@ -216,9 +224,6 @@
     /// Writes this endpoint's marker for a database.
     private func writeMarker(_ region: OrbitDatabaseRegion, coordinationKey: String) throws {
       let marker = UnixDatagramWireProtocol.encodeMarker(region)
-      // Another endpoint reclaims the database's directory once it is empty, which it is between
-      // being created here and the temporary file landing in it. Writing that file then fails for
-      // want of the directory, which the next attempt creates again.
       for attempt in 1...Self.maximumAdvertiseAttemptCount {
         do {
           // Renamed over the marker, so a peer never reads one half written.
@@ -240,8 +245,6 @@
       }
     }
 
-    /// How many times ``advertise(_:coordinationKey:)`` writes a marker whose directory keeps
-    /// disappearing before it gives up.
     private static let maximumAdvertiseAttemptCount = 3
 
     private static func isMissingFile(_ error: any Error) -> Bool {
@@ -254,26 +257,59 @@
         guard own.advertised[coordinationKey] != nil else { return }
         try self.removeMarker(coordinationKey)
         own.advertised[coordinationKey] = nil
-        // Its directory holds no file of this endpoint's any more, so it is no longer watched.
         self.repair(&own)
       }
     }
 
     /// Sends `entry` to every peer but this endpoint advertising a region its message concerns,
     /// without waiting for any of them, and prunes the peers that turn out to be dead.
-    ///
-    /// - Parameter entry: The message to send.
-    /// - Returns: How many peers the message was sent to, how many took it, how many are owed its
-    ///   region, and how many it could not be sent to at all.
-    /// - Throws: An error if the coordination directory cannot be read.
-    func send(_ entry: UnixDatagramWireEntry) throws -> UnixDatagramEndpoint.Delivery {
+    func send(_ entry: UnixDatagramWireEntry) throws -> Delivery {
       self.refreshIfDue()
       let advertisements = try self.peerRegions(for: entry.message.databaseIdentifier)
-      let delivery = self.endpoint.send(
-        entry,
-        to: self.peers(concernedWith: entry.message, in: advertisements),
-        advertisedBy: advertisements.keys
-      )
+      let peers = self.peers(concernedWith: entry.message, in: advertisements)
+      let coordinationKey = entry.message.databaseIdentifier.coordinationKey
+      let delivery = self.endpointState.withLock { state -> Delivery in
+        self.retain(advertisements.keys, advertising: coordinationKey, in: &state)
+        var delivery = Delivery(peerCount: peers.count)
+        for peer in peers {
+          let name = peer.endpointName
+          // A socket connected just now has already shown that something is bound at the path.
+          let isNew = state.peers[name] == nil
+          if isNew {
+            do {
+              guard let socket = try UnixDatagramSocket.connect(to: peer.socketPath) else {
+                delivery.stale.append(peer)
+                continue
+              }
+              state.peers[name] = Peer(peer: peer, socket: socket)
+            } catch {
+              delivery.failed += 1
+              continue
+            }
+          }
+          let known = state.peers[name]!
+          known.coordinationKeys.insert(coordinationKey)
+
+          let isOwed = !known.owed.isEmpty
+          known.addToOwed(entry.message)
+          guard !isOwed else {
+            delivery.deferred += 1
+            continue
+          }
+          switch self.flush(known, [entry], mayReconnect: !isNew) {
+          case .sent:
+            delivery.delivered += 1
+          case .full:
+            delivery.deferred += 1
+            self.queue.wake()
+          case .peerGone:
+            delivery.stale.append(self.forget(name, in: &state))
+          case .failed:
+            delivery.failed += 1
+          }
+        }
+        return delivery
+      }
       for peer in delivery.stale {
         self.prune(peer)
       }
@@ -282,7 +318,9 @@
 
     /// What each peer whose receive queue was full is owed, by endpoint name.
     var owedRegions: [String: [OrbitDatabaseIdentifier: OrbitDatabaseRegion]] {
-      self.endpoint.owedRegions
+      self.endpointState.withLock { state in
+        state.peers.compactMapValues { $0.owed.isEmpty ? nil : $0.owed }
+      }
     }
 
     /// The region this endpoint advertises for a database, or `nil` if it advertises nothing.
@@ -301,8 +339,6 @@
     }
 
     /// Creates the directory a database's markers go in, if it is not there yet.
-    ///
-    /// - Returns: The directory.
     func createDatabaseDirectory(coordinationKey: String) throws -> FilePath {
       let directory = self.databaseDirectory(coordinationKey)
       try FileSystem.createDirectory(atPath: directory)
@@ -310,26 +346,12 @@
     }
 
     /// What every endpoint advertising a database advertises now.
-    ///
-    /// The watch is drained on the sending thread, under the registry's lock, before what it kept
-    /// is used. A peer widening its region renames its new marker into place before it relies on
-    /// the wider region, so by the time any commit it must hear about can start, the kernel has
-    /// already queued that rename, and the send that commit makes cannot miss it. A watch drained
-    /// on some other thread could still be behind.
-    ///
-    /// Any change forgets everything read, watches included, so a database is read and watched
-    /// again from scratch by the next send to it, which re-creates its directory if it was removed.
-    /// A database whose directory cannot be watched is read on every send, which is slower and
-    /// always correct.
-    ///
-    /// - Returns: The region each endpoint's subscriptions cover, by endpoint name.
     func peerRegions(
       for databaseIdentifier: OrbitDatabaseIdentifier
     ) throws -> [String: OrbitDatabaseRegion] {
       let coordinationKey = databaseIdentifier.coordinationKey
       return try self.state.withLock { state in
         if state.watcher?.drainChanges() == true {
-          // What this endpoint advertises is its own, and no change of anyone else's affects it.
           state.watcher = nil
           state.peerRegions.removeAll()
         }
@@ -339,8 +361,6 @@
         if state.watcher == nil, self.watchesDirectories {
           state.watcher = try? UnixDirectoryWatcher()
         }
-        // Created up front so there is a directory to watch, and watched before it is read, so a
-        // change made while reading it is reported.
         let directory = try self.createDatabaseDirectory(coordinationKey: coordinationKey)
         let isWatched = (try? state.watcher?.watch(directory.string)) != nil
         let peerRegions = try self.advertisements(coordinationKey: coordinationKey)
@@ -354,29 +374,21 @@
     func peer(named endpointName: String) -> UnixDatagramPeer {
       UnixDatagramPeer(
         endpointName: endpointName,
-        socketPath: self.socketsDirectory.appending("\(endpointName).sock").string
+        socketPath: self.directory.socketsDirectory.appending("\(endpointName).sock").string
       )
     }
 
     /// Removes everything of a dead peer's from the coordination directory: its socket's path, and
     /// its marker and temporary file in every database's directory.
-    ///
-    /// Every database is looked in, not only the ones the peer was found advertising, because
-    /// nothing else would ever remove the markers for databases this endpoint does not send to.
-    /// The socket's path goes first, so if this is cut short, whatever marker is left still leads
-    /// the next endpoint to find the peer dead and prune it.
-    ///
-    /// - Parameter peer: The peer that turned out to be dead.
     func prune(_ peer: UnixDatagramPeer) {
       FileSystem.removeFile(atPath: FilePath(peer.socketPath))
       let coordinationKeys =
-        FileSystem.contentsOfDirectoryIfReadable(atPath: self.databasesDirectory)
+        FileSystem.contentsOfDirectoryIfReadable(atPath: self.directory.databasesDirectory)
       for coordinationKey in coordinationKeys {
         let directory = self.databaseDirectory(coordinationKey)
         let removedMarker = FileSystem.removeFile(
           atPath: directory.appending(peer.endpointName)
         )
-        // Left behind if the peer died between writing a marker and renaming it into place.
         let removedTemporary = FileSystem.removeFile(
           atPath: directory.appending(".\(peer.endpointName).tmp")
         )
@@ -386,12 +398,220 @@
       }
     }
 
-    /// Reads every marker for a database.
-    ///
-    /// A marker that cannot be read or decoded, or that is empty, advertises the full database,
-    /// which is never wrong: it only costs its endpoint messages it ignores.
-    ///
-    /// - Returns: The region each advertising endpoint's subscriptions cover, by endpoint name.
+    // MARK: - Sending & Peer Sockets
+
+    private func flush(
+      _ peer: Peer,
+      _ entries: [UnixDatagramWireEntry],
+      mayReconnect: Bool
+    ) -> UnixDatagramSocket.SendOutcome {
+      var entries = entries[...]
+      var mayReconnect = mayReconnect
+      var outcome = UnixDatagramSocket.SendOutcome.sent
+      while !entries.isEmpty {
+        var batch = UnixDatagramWireBatch()
+        for entry in entries {
+          guard batch.byteCount(appending: entry) <= self.maximumDatagramByteCount else { break }
+          batch.append(entry)
+        }
+
+        outcome = self.send(batch.encoded(), to: peer, mayReconnect: &mayReconnect)
+        switch outcome {
+        case .sent:
+          peer.retryDelay = .milliseconds(1)
+        case .full:
+          if !peer.isWatched {
+            peer.isWatched = self.queue.watchWritable(peer.socket.descriptor.rawValue)
+          }
+          peer.backOff()
+          return outcome
+        case .peerGone:
+          return outcome
+        case .failed:
+          break
+        }
+        for entry in batch.entries {
+          peer.owed[entry.message.databaseIdentifier] = nil
+        }
+        entries.removeFirst(batch.entries.count)
+      }
+      peer.owed.removeAll()
+      self.unwatch(peer)
+      return outcome
+    }
+
+    private func entries(owedTo peer: Peer) -> [UnixDatagramWireEntry] {
+      peer.owed
+        .sorted { $0.key.rawValue < $1.key.rawValue }
+        .compactMap { database, region in
+          try? UnixDatagramWireEntry(
+            .transactionDidCommit(.init(databaseIdentifier: database, region: region)),
+            fittingIn: self.maximumDatagramByteCount
+          )
+        }
+    }
+
+    private func send(
+      _ datagram: [UInt8],
+      to peer: Peer,
+      mayReconnect: inout Bool
+    ) -> UnixDatagramSocket.SendOutcome {
+      let outcome = peer.socket.send(datagram)
+      guard outcome == .peerGone, mayReconnect else { return outcome }
+      mayReconnect = false
+      do {
+        guard let socket = try UnixDatagramSocket.connect(to: peer.peer.socketPath) else {
+          return .peerGone
+        }
+        if peer.isWatched {
+          self.queue.unwatchWritable(peer.socket.descriptor.rawValue)
+        }
+        peer.socket = socket
+        if peer.isWatched {
+          peer.isWatched = self.queue.watchWritable(peer.socket.descriptor.rawValue)
+        }
+      } catch let error as UnixDatagramIPCTransport.SystemError {
+        return .failed(error)
+      } catch {
+        return .failed(.last("connect"))
+      }
+      return peer.socket.send(datagram)
+    }
+
+    private func unwatch(_ peer: Peer) {
+      if peer.isWatched {
+        self.queue.unwatchWritable(peer.socket.descriptor.rawValue)
+      }
+      peer.isWatched = false
+      peer.retryAt = nil
+      peer.retryDelay = .milliseconds(1)
+    }
+
+    private func forget(_ name: String, in state: inout EndpointState) -> UnixDatagramPeer {
+      let peer = state.peers.removeValue(forKey: name)!
+      self.unwatch(peer)
+      return peer.peer
+    }
+
+    private func retain(
+      _ advertisers: some Collection<String>,
+      advertising coordinationKey: String,
+      in state: inout EndpointState
+    ) {
+      let advertised = Set(advertisers)
+      for (name, peer) in state.peers
+      where peer.coordinationKeys.contains(coordinationKey) && !advertised.contains(name) {
+        peer.coordinationKeys.remove(coordinationKey)
+        peer.owed = peer.owed.filter { $0.key.coordinationKey != coordinationKey }
+        if peer.coordinationKeys.isEmpty {
+          _ = self.forget(name, in: &state)
+        } else if peer.owed.isEmpty {
+          self.unwatch(peer)
+        }
+      }
+    }
+
+    // MARK: - Receive Thread
+
+    private func run(
+      receive: (Span<UInt8>) -> Void,
+      onRepair: () -> Void
+    ) {
+      let buffer = UnsafeMutableBufferPointer<UInt8>.allocate(
+        capacity: self.maximumDatagramByteCount + 1
+      )
+      defer { buffer.deallocate() }
+      while true {
+        let (isStopped, deadline) = self.endpointState.withLock {
+          ($0.isStopped, $0.peers.values.lazy.compactMap(\.retryAt).min())
+        }
+        guard !isStopped else { return }
+        var writable: [Int32] = []
+        var changed = false
+        self.queue.wait(until: deadline) { event in
+          switch event {
+          case .readable(let descriptor):
+            let socket = self.endpointState.withLock { state -> BoundSocket? in
+              if state.socket.socket.descriptor.rawValue == descriptor { return state.socket }
+              if let replaced = state.replaced, replaced.socket.descriptor.rawValue == descriptor {
+                return replaced
+              }
+              return nil
+            }
+            if let socket {
+              self.drain(socket, into: buffer, receive: receive)
+            } else {
+              changed = true
+            }
+          case .writable(let descriptor):
+            writable.append(descriptor)
+          }
+        }
+        if self.repairIfChanged(directoryChanged: changed) {
+          onRepair()
+        }
+        let retired = self.endpointState.withLock { state in
+          defer { state.retired.removeAll() }
+          return state.retired
+        }
+        for socket in retired {
+          self.drain(socket, into: buffer, receive: receive)
+        }
+        let stale = self.endpointState.withLock { state in
+          let now = ContinuousClock.now
+          let due = state.peers.filter { _, peer in
+            writable.contains(peer.socket.descriptor.rawValue)
+              || peer.retryAt.map({ $0 <= now }) == true
+          }
+          return due.compactMap { name, peer in
+            let outcome = self.flush(peer, self.entries(owedTo: peer), mayReconnect: true)
+            return outcome == .peerGone ? self.forget(name, in: &state) : nil
+          }
+        }
+        for peer in stale {
+          self.prune(peer)
+        }
+      }
+    }
+
+    private func drain(
+      _ socket: BoundSocket,
+      into buffer: UnsafeMutableBufferPointer<UInt8>,
+      receive: (Span<UInt8>) -> Void
+    ) {
+      while !self.endpointState.withLock({ $0.isStopped }),
+        let count = socket.socket.receive(into: buffer)
+      {
+        guard count <= self.maximumDatagramByteCount else { continue }
+        self.refreshIfDue()
+        receive(Span(_unsafeElements: UnsafeBufferPointer(rebasing: buffer[..<count])))
+      }
+    }
+
+    private func rebind() throws {
+      let socket = BoundSocket(
+        try UnixDatagramSocket.bind(
+          path: self.socketPath,
+          receiveBufferByteCount: self.receiveBufferByteCount
+        )
+      )
+      try self.queue.watchReadable(socket.socket.descriptor.rawValue)
+      let retired = self.endpointState.withLock { state in
+        let retired = state.replaced
+        state.replaced = state.socket
+        state.socket = socket
+        if let retired {
+          state.retired.append(retired)
+        }
+        return retired
+      }
+      guard let retired else { return }
+      self.queue.unwatchReadable(retired.socket.descriptor.rawValue)
+      self.queue.wake()
+    }
+
+    // MARK: - Coordination Directory
+
     private func advertisements(coordinationKey: String) throws -> [String: OrbitDatabaseRegion] {
       let directory = self.databaseDirectory(coordinationKey)
       let names: [String]
@@ -406,7 +626,6 @@
         do {
           marker = try FileSystem.contentsOfFile(atPath: directory.appending(name))
         } catch let error where Self.isMissingFile(error) {
-          // Removed since the listing, by an endpoint that stopped advertising.
           continue
         } catch {
           marker = []
@@ -420,7 +639,6 @@
       return advertisements
     }
 
-    /// Every peer but this endpoint whose advertised region `message` concerns.
     private func peers(
       concernedWith message: OrbitIPCMessage,
       in advertisements: [String: OrbitDatabaseRegion]
@@ -435,32 +653,15 @@
       self.databaseDirectory(coordinationKey).appending(self.endpointName)
     }
 
-    /// Removes a database's directory if nothing is left in it, now that this endpoint has removed
-    /// a marker from it, so the coordination directory does not keep a directory for every
-    /// database any endpoint ever advertised.
-    ///
-    /// A directory that holds anything must be left alone, because what it holds may be a marker
-    /// another endpoint has just written, so this asks the system to remove it only if it is
-    /// empty, which it checks and does in one step. A directory that is not empty, or already
-    /// gone, stays as it is. An endpoint that finds the directory gone creates it again, both to
-    /// advertise and to send, and retries a marker whose directory this removed from under it.
     private func reclaimDatabaseDirectory(_ coordinationKey: String) {
       _ = FileSystem.removeDirectory(atPath: self.databaseDirectory(coordinationKey))
     }
 
     // MARK: - Keeping This Endpoint's Files
 
-    /// Repairs this endpoint's files if the watch the thread waits on reports a change, and any
-    /// of them is not as this endpoint left it.
-    ///
-    /// Most changes are other endpoints' files coming and going beside this one's, which only
-    /// cost a look at this endpoint's own.
-    ///
-    /// - Returns: Whether this, or a repair on another thread since the last call, put back any
-    ///   file.
-    private func repairIfChanged() -> Bool {
+    private func repairIfChanged(directoryChanged: Bool) -> Bool {
       self.own.withLock { own in
-        if own.watcher?.drainChanges() == true, !self.isIntact(own) {
+        if directoryChanged, own.watcher?.drainChanges() == true, !self.isIntact(own) {
           self.repair(&own)
         }
         defer { own.hasRepaired = false }
@@ -468,58 +669,43 @@
       }
     }
 
-    /// Counts a file put back, and has the endpoint's thread report it, which it does even if
-    /// this runs on some other thread.
     private func notePutBack(_ own: inout OwnFiles) {
       own.repairCount += 1
       own.hasRepaired = true
-      self.endpoint.requestChange()
+      self.queue.wake()
     }
 
-    /// Whether this endpoint's socket's path still names the socket it bound, every marker it
-    /// wrote is still there, and every directory its watch was started on is still the one it was
-    /// started on.
     private func isIntact(_ own: OwnFiles) -> Bool {
       self.isSocketInPlace && own.advertised.keys.allSatisfy(self.hasMarker)
         && own.watched.allSatisfy { UnixPlatform.fileIdentity(atPath: $0.key.string) == $0.value }
     }
 
-    /// Whether this endpoint's socket's path still names the socket it bound.
     private var isSocketInPlace: Bool {
-      UnixPlatform.fileIdentity(atPath: self.socketPath) == self.endpoint.boundFile
+      let boundFile = self.endpointState.withLock { $0.socket.socket.boundFile }
+      return UnixPlatform.fileIdentity(atPath: self.socketPath) == boundFile
     }
 
     private func hasMarker(_ coordinationKey: String) -> Bool {
       UnixPlatform.fileIdentity(atPath: self.marker(coordinationKey).string) != nil
     }
 
-    /// Starts a new watch on the directories this endpoint's files are in, creating whichever are
-    /// missing, then puts back whichever of its files is missing: its socket, bound again at the
-    /// same path, and each marker, with the region it last advertised.
-    ///
-    /// The watch starts first, so a change made while this runs is heard about. What this changes
-    /// itself is then drained from the watch, so a repair never sets off another, and the files
-    /// are checked once more: something that changed them meanwhile has this start over, a few
-    /// times at most, after which the next change the thread hears about tries again.
     private func repair(_ own: inout OwnFiles) {
       guard own.isStarted, !own.isShutDown else { return }
       for _ in 0..<Self.maximumRepairAttemptCount {
         let watcher = try? UnixDirectoryWatcher()
         var watched: [FilePath: UnixFileIdentity] = [:]
         let directories =
-          [self.coordinationDirectory, self.versionDirectory, self.socketsDirectory]
+          [self.directory.path, self.directory.versionDirectory, self.directory.socketsDirectory]
           + own.advertised.keys.sorted().map(self.databaseDirectory)
         for directory in directories {
           try? FileSystem.createDirectory(atPath: directory)
-          // Looked up before the watch starts, so a directory replaced in between is found
-          // replaced by the next check, rather than taken for the one watched.
           guard let watcher, let identity = UnixPlatform.fileIdentity(atPath: directory.string),
             (try? watcher.watch(directory.string)) != nil
           else { continue }
           watched[directory] = identity
         }
 
-        if !self.isSocketInPlace, (try? self.endpoint.rebind()) != nil {
+        if !self.isSocketInPlace, (try? self.rebind()) != nil {
           self.notePutBack(&own)
         }
         for (coordinationKey, region) in own.advertised where !self.hasMarker(coordinationKey) {
@@ -529,7 +715,11 @@
         }
 
         // The watch this replaces closes once the thread no longer waits on it.
-        if (try? self.endpoint.waitForChanges(on: watcher?.descriptor)) != nil {
+        let newDescriptor = watcher?.descriptor
+        if newDescriptor == nil || (try? self.queue.watchReadable(newDescriptor!)) != nil {
+          if let previous = own.watcher {
+            self.queue.unwatchReadable(previous.descriptor)
+          }
           own.watcher = watcher
           own.watched = watched
         }
@@ -538,20 +728,9 @@
       }
     }
 
-    /// How many times in a row ``repair(_:)`` starts over when this endpoint's files keep changing
-    /// under it.
     private static let maximumRepairAttemptCount = 3
 
-    /// Touches this endpoint's socket, its markers and the directories they are in, if it has
-    /// been ``refreshInterval`` since it last did, so a system that removes temporary files nobody
-    /// has used for a while leaves them alone for as long as the endpoint is in use.
-    ///
-    /// It is called on every send and every receive, and costs one look at the clock unless it
-    /// is due. A file that is gone is not created again here, which is left to the repair its
-    /// removal sets off.
     private func refreshIfDue() {
-      // Apart from the lock on this endpoint's files, so a send that is not due never waits
-      // behind a repair's filesystem work.
       let isDue = self.nextRefresh.withLock { next in
         let now = ContinuousClock.now
         guard now >= next else { return false }
@@ -560,7 +739,7 @@
       }
       guard isDue else { return }
       self.own.withLock { own in
-        var paths = [FilePath(self.socketPath), self.socketsDirectory]
+        var paths = [FilePath(self.socketPath), self.directory.socketsDirectory]
         for coordinationKey in own.advertised.keys {
           paths.append(self.marker(coordinationKey))
           paths.append(self.databaseDirectory(coordinationKey))
@@ -571,8 +750,6 @@
       }
     }
 
-    /// Removes this endpoint's marker for a database, if it is there, and then the database's
-    /// directory, if that leaves it empty.
     private func removeMarker(_ coordinationKey: String) throws {
       guard
         FileSystem.removeFile(atPath: self.marker(coordinationKey))
@@ -582,7 +759,7 @@
     }
 
     private func databaseDirectory(_ coordinationKey: String) -> FilePath {
-      self.databasesDirectory.appending(coordinationKey)
+      self.directory.databasesDirectory.appending(coordinationKey)
     }
   }
 #endif

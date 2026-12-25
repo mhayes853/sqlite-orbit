@@ -1,7 +1,6 @@
 #if os(Linux) || os(Android)
-  // Swift's Glibc module leaves out epoll and eventfd, so this backend imports them from the
-  // header-only module that declares them. Everything else goes through `UnixPlatform`.
   import CLinuxEvents
+  import _SQLiteOrbitPlatform
 
   /// The platform's readiness queue on Linux and Android: an epoll instance, which an eventfd
   /// wakes.
@@ -16,7 +15,6 @@
 
     private let descriptor: UnixDescriptor
     private let wakeDescriptor: UnixDescriptor
-    private let events: UnsafeMutableBufferPointer<epoll_event>
 
     init() throws {
       self.descriptor = try UnixDescriptor(epoll_create1(orbit_epoll_cloexec), from: "epoll")
@@ -24,12 +22,7 @@
         eventfd(0, orbit_efd_nonblock | orbit_efd_cloexec),
         from: "eventfd"
       )
-      self.events = .allocate(capacity: 64)
       try self.watch(self.wakeDescriptor.rawValue, orbit_epoll_in, .wake)
-    }
-
-    deinit {
-      self.events.deallocate()
     }
 
     /// Starts reporting ``Event/readable(descriptor:)`` whenever `descriptor` has something to
@@ -67,7 +60,7 @@
       // A full counter would fail this with `EAGAIN`, and a full counter already wakes the queue.
       let increment: UInt64 = 1
       _ = withUnsafeBytes(of: increment) {
-        UnixPlatform.writeBytes($0, to: self.wakeDescriptor.rawValue)
+        write(self.wakeDescriptor.rawValue, $0.baseAddress!, $0.count)
       }
     }
 
@@ -86,26 +79,28 @@
             + (timeout.attoseconds + 999_999_999_999_999) / 1_000_000_000_000_000
         )
       }
-      let count = epoll_wait(
-        self.descriptor.rawValue,
-        self.events.baseAddress!,
-        Int32(self.events.count),
-        milliseconds ?? -1
-      )
-      for event in self.events.prefix(Self.readyCount(count)) {
-        let descriptor = Int32(bitPattern: UInt32(truncatingIfNeeded: event.data.u64))
-        switch Registration(rawValue: event.data.u64 >> 32) {
-        case .wake:
-          var counter: UInt64 = 0
-          _ = withUnsafeMutableBytes(of: &counter) {
-            UnixPlatform.readBytes(from: self.wakeDescriptor.rawValue, into: $0)
+      withUnsafeTemporaryAllocation(of: epoll_event.self, capacity: 64) { events in
+        let count = epoll_wait(
+          self.descriptor.rawValue,
+          events.baseAddress!,
+          Int32(events.count),
+          milliseconds ?? -1
+        )
+        for event in events.prefix(Self.readyCount(count)) {
+          let descriptor = Int32(bitPattern: UInt32(truncatingIfNeeded: event.data.u64))
+          switch Registration(rawValue: event.data.u64 >> 32) {
+          case .wake:
+            var counter: UInt64 = 0
+            _ = withUnsafeMutableBytes(of: &counter) {
+              UnixPlatform.readBytes(from: self.wakeDescriptor.rawValue, into: $0)
+            }
+          case .readable:
+            handle(.readable(descriptor: descriptor))
+          case .writable:
+            handle(.writable(descriptor: descriptor))
+          case nil:
+            continue
           }
-        case .readable:
-          handle(.readable(descriptor: descriptor))
-        case .writable:
-          handle(.writable(descriptor: descriptor))
-        case nil:
-          continue
         }
       }
     }

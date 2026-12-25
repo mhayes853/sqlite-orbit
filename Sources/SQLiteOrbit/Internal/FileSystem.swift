@@ -1,16 +1,4 @@
-#if canImport(Darwin)
-  import Darwin
-#elseif canImport(Glibc)
-  import Glibc
-#elseif canImport(Musl)
-  import Musl
-#elseif canImport(Android)
-  import Android
-#elseif canImport(WASILibc)
-  import WASILibc
-#elseif os(Windows)
-  import WinSDK
-#endif
+import _SQLiteOrbitPlatform
 
 /// What the package needs to know of the file system and the process's place in it, asked of the
 /// C library rather than of Foundation's `FileManager`.
@@ -37,14 +25,8 @@ enum FileSystem {
       let length = confstr(_CS_DARWIN_USER_TEMP_DIR, nil, 0)
       if length > 0 {
         var buffer = [CChar](repeating: 0, count: length)
-        let path = buffer.withUnsafeMutableBufferPointer { buffer -> FilePath? in
-          guard confstr(_CS_DARWIN_USER_TEMP_DIR, buffer.baseAddress, buffer.count) > 0 else {
-            return nil
-          }
-          return FilePath(String(cString: buffer.baseAddress!))
-        }
-        if let path {
-          return path
+        if confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, length) > 0 {
+          return buffer.withUnsafeBufferPointer { FilePath(String(cString: $0.baseAddress!)) }
         }
       }
     #endif
@@ -81,26 +63,15 @@ enum FileSystem {
     }
   #endif
 
-  /// The process's current directory, or `nil` if it cannot be read.
-  static var currentDirectory: FilePath? {
-    #if os(Windows)
-      return wideString { GetCurrentDirectoryW($1, $0) }.map(FilePath.init(windowsPath:))
-    #else
-      var capacity = 1024
-      while true {
-        var buffer = [CChar](repeating: 0, count: capacity)
-        let path = buffer.withUnsafeMutableBufferPointer { buffer -> FilePath? in
-          guard getcwd(buffer.baseAddress, buffer.count) != nil else { return nil }
-          return FilePath(String(cString: buffer.baseAddress!))
-        }
-        if let path {
-          return path
-        }
-        guard errno == ERANGE else { return nil }
-        capacity *= 2
-      }
-    #endif
-  }
+  #if !os(Windows)
+    /// The process's current directory, or `nil` if it cannot be read.
+    static var currentDirectory: FilePath? {
+      // Every C library here allocates a buffer long enough when it is given none.
+      guard let path = getcwd(nil, 0) else { return nil }
+      defer { free(path) }
+      return FilePath(String(cString: path))
+    }
+  #endif
 
   // Darwin's and Windows' Foundation take a tilde at the start of a file path for an ordinary
   // component, where the others expand it, so only they need to know where a home directory is.
@@ -156,9 +127,7 @@ enum FileSystem {
         var entry = passwd()
         var result: UnsafeMutablePointer<passwd>?
         var buffer = [CChar](repeating: 0, count: 16 * 1024)
-        let status = buffer.withUnsafeMutableBufferPointer { buffer in
-          lookUp(&entry, buffer.baseAddress!, buffer.count, &result)
-        }
+        let status = lookUp(&entry, &buffer, buffer.count, &result)
         guard status == 0, result != nil else { return nil }
         // Bionic declares `pw_dir` as possibly null.
         let directory: UnsafeMutablePointer<CChar>? = entry.pw_dir
@@ -172,14 +141,12 @@ enum FileSystem {
     }
   #endif
 
-  /// Whether a file is at `path`, following a symbolic link to what it names.
-  static func fileExists(atPath path: FilePath) -> Bool {
-    #if os(Windows)
-      return withHandle(atPath: path) { _ in true } ?? false
-    #else
-      return status(atPath: path, followingSymbolicLink: true) != nil
-    #endif
-  }
+  #if !os(Windows)
+    /// Whether a file is at `path`, following a symbolic link to what it names.
+    static func fileExists(atPath path: FilePath) -> Bool {
+      status(atPath: path, followingSymbolicLink: true) != nil
+    }
+  #endif
 
   /// What is at a path itself, rather than what a symbolic link there names.
   enum Entry {
@@ -253,12 +220,22 @@ enum FileSystem {
   /// which also spells each component as the file system does, whatever case it was given in.
   static func resolvingSymbolicLinks(_ path: FilePath) -> FilePath? {
     #if os(Windows)
-      let resolved = withHandle(atPath: path) { handle in
-        wideString {
-          GetFinalPathNameByHandleW(handle, $0, $1, DWORD(FILE_NAME_NORMALIZED | VOLUME_NAME_DOS))
-        }
+      let handle = withWidePath(path) {
+        CreateFileW(
+          $0,
+          0,
+          DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE),
+          nil,
+          DWORD(OPEN_EXISTING),
+          DWORD(FILE_FLAG_BACKUP_SEMANTICS),
+          nil
+        )
       }
-      return resolved?.map(FilePath.init(windowsPath:))
+      guard let handle, handle != INVALID_HANDLE_VALUE else { return nil }
+      defer { CloseHandle(handle) }
+      return wideString {
+        GetFinalPathNameByHandleW(handle, $0, $1, DWORD(FILE_NAME_NORMALIZED | VOLUME_NAME_DOS))
+      }.map(FilePath.init(windowsPath:))
     #elseif canImport(Darwin)
       if path.isAbsolute, let fullPath = kernelFullPath(path) {
         return fullPath
@@ -371,30 +348,6 @@ enum FileSystem {
       path.string.withCString(encodedAs: UTF16.self, body)
     }
 
-    /// Calls `body` with a handle to what is at `path`, a directory included, following a
-    /// symbolic link at its end, or returns `nil` if it cannot be opened. The handle reads and
-    /// writes nothing, and shares the file with everyone else, so it never gets in their way.
-    private static func withHandle<Result>(
-      atPath path: FilePath,
-      _ body: (HANDLE) -> Result
-    ) -> Result? {
-      let handle = withWidePath(path) {
-        CreateFileW(
-          $0,
-          0,
-          DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE),
-          nil,
-          DWORD(OPEN_EXISTING),
-          // What lets a directory be opened at all.
-          DWORD(FILE_FLAG_BACKUP_SEMANTICS),
-          nil
-        )
-      }
-      guard let handle, handle != INVALID_HANDLE_VALUE else { return nil }
-      defer { CloseHandle(handle) }
-      return body(handle)
-    }
-
     /// The string a Win32 function writes into a buffer it is given, or `nil` if it fails.
     ///
     /// `fill` is handed a buffer and its capacity in UTF-16 units. It returns, as these functions
@@ -451,20 +404,13 @@ enum FileSystem {
     ///   something other than a directory is in the way, with `EEXIST`.
     static func createDirectory(atPath path: FilePath) throws {
       if mkdir(path.string, 0o777) == 0 { return }
-      switch errno {
-      case EEXIST:
-        break
-      case ENOENT:
-        let parent = path.removingLastComponent()
-        guard parent != path.removingTrailingSlashes(), !parent.isEmpty else {
-          throw UnixDatagramIPCTransport.SystemError.last("mkdir")
-        }
+      if errno == ENOENT, case let parent = path.removingLastComponent(),
+        parent != path.removingTrailingSlashes(), !parent.isEmpty
+      {
         try Self.createDirectory(atPath: parent)
         if mkdir(path.string, 0o777) == 0 { return }
-        guard errno == EEXIST else { throw UnixDatagramIPCTransport.SystemError.last("mkdir") }
-      default:
-        throw UnixDatagramIPCTransport.SystemError.last("mkdir")
       }
+      guard errno == EEXIST else { throw UnixDatagramIPCTransport.SystemError.last("mkdir") }
       guard let status = status(atPath: path, followingSymbolicLink: true) else {
         throw UnixDatagramIPCTransport.SystemError.last("stat")
       }
@@ -510,10 +456,7 @@ enum FileSystem {
     /// - Throws: A ``UnixDatagramIPCTransport/SystemError`` if it cannot be read, with `ENOENT` if
     ///   nothing is there.
     static func contentsOfFile(atPath path: FilePath) throws -> [UInt8] {
-      let descriptor = try UnixDescriptor(
-        UnixPlatform.openExistingFile(atPath: path.string),
-        from: "open"
-      )
+      let descriptor = try UnixDescriptor(open(path.string, O_RDONLY | O_CLOEXEC), from: "open")
       var contents: [UInt8] = []
       var buffer = [UInt8](repeating: 0, count: 4096)
       while true {
@@ -539,10 +482,7 @@ enum FileSystem {
       var written = 0
       while written < bytes.count {
         let count = bytes.withUnsafeBytes {
-          UnixPlatform.writeBytes(
-            UnsafeRawBufferPointer(rebasing: $0[written...]),
-            to: descriptor.rawValue
-          )
+          write(descriptor.rawValue, $0.baseAddress! + written, $0.count - written)
         }
         if count < 0 {
           guard errno == EINTR else { throw UnixDatagramIPCTransport.SystemError.last("write") }

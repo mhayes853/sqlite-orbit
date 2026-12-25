@@ -35,7 +35,7 @@ public protocol OrbitDatabaseRowCursor: ~Copyable, ~Escapable {
   mutating func forEach(_ body: (inout Row) throws -> Void) throws
 }
 
-extension OrbitDatabaseRowCursor where Self: ~Copyable, Self: ~Escapable {
+extension OrbitDatabaseRowCursor where Self: ~Copyable & ~Escapable {
   /// Calls `body` for every remaining row in the cursor.
   ///
   /// - Parameter body: Receives each row in turn.
@@ -46,6 +46,14 @@ extension OrbitDatabaseRowCursor where Self: ~Copyable, Self: ~Escapable {
     while var row = try next() {
       try body(&row)
     }
+  }
+
+  // Steps to the end, discarding every row, as a statement run only for its effect is.
+  // Inlined, so that a run made for every inserted row does not move its cursor to get here.
+  @inlinable
+  @inline(__always)
+  consuming func runToCompletion() throws {
+    while try next() != nil {}
   }
 }
 
@@ -96,7 +104,7 @@ public protocol OrbitDatabaseCursor<Element>: ~Copyable, ~Escapable {
   mutating func forEach(_ body: (inout Element) throws -> Void) throws
 }
 
-extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
+extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
   /// Calls `body` for every remaining value in the cursor.
   ///
   /// - Parameter body: Receives each value in turn.
@@ -119,7 +127,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
 /// ```
 public struct OrbitDatabaseMapCursor<Base: OrbitDatabaseCursor, Output>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = Output
 
@@ -155,7 +163,7 @@ where Base: ~Copyable, Base: ~Escapable {
 /// ```
 public struct OrbitDatabaseFilterCursor<Base: OrbitDatabaseCursor>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = Base.Element
 
@@ -195,7 +203,7 @@ where Base: ~Copyable, Base: ~Escapable {
 /// ```
 public struct OrbitDatabaseCompactMapCursor<Base: OrbitDatabaseCursor, Output>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = Output
 
@@ -235,7 +243,7 @@ where Base: ~Copyable, Base: ~Escapable {
 /// ```
 public struct OrbitDatabaseDropFirstCursor<Base: OrbitDatabaseCursor>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = Base.Element
 
@@ -276,7 +284,7 @@ where Base: ~Copyable, Base: ~Escapable {
 /// ```
 public struct OrbitDatabaseDropWhileCursor<Base: OrbitDatabaseCursor>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = Base.Element
 
@@ -324,7 +332,7 @@ where Base: ~Copyable, Base: ~Escapable {
 /// ```
 public struct OrbitDatabasePrefixCursor<Base: OrbitDatabaseCursor>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = Base.Element
 
@@ -364,7 +372,7 @@ where Base: ~Copyable, Base: ~Escapable {
 /// ```
 public struct OrbitDatabasePrefixWhileCursor<Base: OrbitDatabaseCursor>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = Base.Element
 
@@ -412,7 +420,7 @@ where Base: ~Copyable, Base: ~Escapable {
 /// ```
 public struct OrbitDatabaseEnumeratedCursor<Base: OrbitDatabaseCursor>:
   OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable, Base: ~Escapable {
+where Base: ~Copyable & ~Escapable {
   /// The value this cursor produces for each row.
   public typealias Element = (offset: Int, element: Base.Element)
 
@@ -436,7 +444,7 @@ where Base: ~Copyable, Base: ~Escapable {
   }
 }
 
-extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
+extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
   /// Lazily transforms each value in this cursor.
   ///
   /// Nothing is read from the database until the returned cursor is advanced.
@@ -588,11 +596,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
   public consuming func collect<C: RangeReplaceableCollection>(
     as type: C.Type
   ) throws -> C where C.Element == Element {
-    var collection = C()
-    try forEach { value in
-      collection.append(value)
-    }
-    return collection
+    try reduce(into: C()) { $0.append($1) }
   }
 
   /// Eagerly collects the remaining values into a set-algebra collection.
@@ -608,11 +612,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
   public consuming func collect<C: SetAlgebra>(
     as type: C.Type
   ) throws -> C where C.Element == Element {
-    var collection = C()
-    try forEach { value in
-      collection.insert(value)
-    }
-    return collection
+    try reduce(into: C()) { $0.insert($1) }
   }
 
   /// Returns whether the cursor has no remaining values.
@@ -699,13 +699,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
   public consuming func count(
     where predicate: (Element) throws -> Bool
   ) throws -> Int {
-    var result = 0
-    try forEach { value in
-      if try predicate(value) {
-        result += 1
-      }
-    }
-    return result
+    try reduce(into: 0) { if try predicate($1) { $0 += 1 } }
   }
 
   /// Reduces the remaining values into a single result.
@@ -724,11 +718,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
     _ initialResult: Result,
     _ nextPartialResult: (Result, Element) throws -> Result
   ) throws -> Result {
-    var result = initialResult
-    try forEach { value in
-      result = try nextPartialResult(result, value)
-    }
-    return result
+    try reduce(into: initialResult) { $0 = try nextPartialResult($0, $1) }
   }
 
   /// Reduces the remaining values into a mutable result.
@@ -840,16 +830,10 @@ extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
         result = (min: value, max: value)
         return
       }
-
-      var minimum = current.min
-      var maximum = current.max
-      if try areInIncreasingOrder(value, minimum) {
-        minimum = value
-      }
-      if try areInIncreasingOrder(maximum, value) {
-        maximum = value
-      }
-      result = (min: minimum, max: maximum)
+      result = (
+        min: try areInIncreasingOrder(value, current.min) ? value : current.min,
+        max: try areInIncreasingOrder(current.max, value) ? value : current.max
+      )
     }
     return result
   }
@@ -890,12 +874,11 @@ extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
     precondition(k >= 0, "Cannot take a negative number of top elements from a cursor")
     guard k > 0 else { return [] }
 
-    // A heap rooted at the smallest kept value: the root is what a larger newcomer displaces.
-    var heap = OrbitDatabaseCursorHeap<Element>(capacity: k)
+    var maximums: [Element] = []
     try forEach { value in
-      try heap.insert(value, by: areInIncreasingOrder)
+      try maximums.insert(value, keepingFirst: k, by: { try areInIncreasingOrder($1, $0) })
     }
-    return try heap.drain(by: areInIncreasingOrder)
+    return maximums
   }
 
   /// Returns the `k` smallest and the `k` largest remaining values.
@@ -939,18 +922,13 @@ extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
     precondition(k >= 0, "Cannot take a negative number of extreme elements from a cursor")
     guard k > 0 else { return (min: [], max: []) }
 
-    // The smallest values are kept by a heap rooted at the largest of them, so its ordering is the
-    // reverse of the one the largest values use.
-    var minimums = OrbitDatabaseCursorHeap<Element>(capacity: k)
-    var maximums = OrbitDatabaseCursorHeap<Element>(capacity: k)
+    var minimums: [Element] = []
+    var maximums: [Element] = []
     try forEach { value in
-      try minimums.insert(value, by: { try areInIncreasingOrder($1, $0) })
-      try maximums.insert(value, by: areInIncreasingOrder)
+      try minimums.insert(value, keepingFirst: k, by: areInIncreasingOrder)
+      try maximums.insert(value, keepingFirst: k, by: { try areInIncreasingOrder($1, $0) })
     }
-    return (
-      min: try minimums.drain(by: { try areInIncreasingOrder($1, $0) }),
-      max: try maximums.drain(by: areInIncreasingOrder)
-    )
+    return (min: minimums, max: maximums)
   }
 }
 
@@ -972,7 +950,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
   /// ```
   public struct OrbitDatabaseQueryCursor<Base: OrbitDatabaseRowCursor, Value: QueryRepresentable>:
     OrbitDatabaseCursor, ~Copyable, ~Escapable
-  where Base: ~Copyable, Base: ~Escapable, Base.Row: OrbitDatabaseStructuredRow {
+  where Base: ~Copyable & ~Escapable, Base.Row: OrbitDatabaseStructuredRow {
     /// The value this cursor produces for each row.
     public typealias Element = Value.QueryOutput
 
@@ -1012,7 +990,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable, Self: ~Escapable {
     each Value: QueryRepresentable
   >:
     OrbitDatabaseCursor, ~Copyable, ~Escapable
-  where Base: ~Copyable, Base: ~Escapable, Base.Row: OrbitDatabaseStructuredRow {
+  where Base: ~Copyable & ~Escapable, Base.Row: OrbitDatabaseStructuredRow {
     /// The value this cursor produces for each row.
     public typealias Element = (repeat (each Value).QueryOutput)
 

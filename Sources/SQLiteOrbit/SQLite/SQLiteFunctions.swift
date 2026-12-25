@@ -164,17 +164,28 @@ extension SQLiteConnectionAccess {
     flags: SQLiteFunctionFlags = [],
     _ body: @escaping @Sendable (borrowing SQLiteFunctionArguments) throws -> OrbitDatabaseValue
   ) throws {
-    try validateFunction(name, argumentCount: argumentCount)
-    try install(.scalarFunctions, providedBy: sqlite.scalarFunctions) {
-      orbitInstallFunction(
-        name,
-        argumentCount: argumentCount,
-        flags: flags,
-        body: body,
-        on: sqliteConnection,
-        library: sqlite
-      )
-    }
+    try registerSQLiteFunction(
+      .scalarFunctions,
+      register: sqlite.scalarFunctions?.register,
+      name: name,
+      argumentCount: argumentCount,
+      flags: flags,
+      userData: { Box<SQLiteScalarFunctionBody>.retain(body) },
+      xFunc: { context, argumentCount, arguments in
+        let functions = SQLiteCurrentLibrary.current.pointee.scalarFunctions!
+        let body = Box<SQLiteScalarFunctionBody>
+          .value(in: functions.callbacks.context.userData(context))
+        let arguments = SQLiteFunctionArguments(
+          count: argumentCount,
+          values: arguments,
+          api: functions.callbacks.argument
+        )
+        orbitReportingErrors(to: context, using: functions.callbacks.result) {
+          try body(arguments).result(context, using: $0)
+        }
+      },
+      xDestroy: { Box<SQLiteScalarFunctionBody>.release($0) }
+    )
   }
 
   /// Installs an aggregate function on this connection.
@@ -195,38 +206,71 @@ extension SQLiteConnectionAccess {
     flags: SQLiteFunctionFlags = [],
     _ makeAccumulator: @autoclosure @escaping @Sendable () -> Accumulator
   ) throws {
-    try validateFunction(name, argumentCount: argumentCount)
-    try install(.aggregateFunctions, providedBy: sqlite.aggregateFunctions) {
-      orbitInstallAggregateFunction(
-        name,
-        argumentCount: argumentCount,
-        flags: flags,
-        makeAccumulator: makeAccumulator,
-        on: sqliteConnection,
-        library: sqlite
-      )
-    }
+    let factory: SQLiteAggregateAccumulatorFactory = makeAccumulator
+    try registerSQLiteFunction(
+      .aggregateFunctions,
+      register: sqlite.aggregateFunctions?.register,
+      name: name,
+      argumentCount: argumentCount,
+      flags: flags,
+      userData: { Box.retain(factory) },
+      xStep: { context, argumentCount, arguments in
+        let library = SQLiteCurrentLibrary.current
+        let functions = library.pointee.aggregateFunctions!
+        let arguments = SQLiteFunctionArguments(
+          count: argumentCount,
+          values: arguments,
+          api: functions.callbacks.argument
+        )
+        orbitReportingErrors(to: context, using: functions.callbacks.result) { _ in
+          try AggregateFunctionInvocation.current(in: context, library: library)
+            .accumulator.step(arguments)
+        }
+      },
+      xFinal: { context in
+        let library = SQLiteCurrentLibrary.current
+        let functions = library.pointee.aggregateFunctions!
+        let invocation = AggregateFunctionInvocation.current(in: context, library: library)
+        orbitReportingErrors(to: context, using: functions.callbacks.result) {
+          try invocation.accumulator.finish().result(context, using: $0)
+        }
+        Unmanaged.passUnretained(invocation).release()
+      },
+      xDestroy: { Box<SQLiteAggregateAccumulatorFactory>.release($0) }
+    )
   }
 
-  private borrowing func validateFunction(_ name: String, argumentCount: Int?) throws {
+  private borrowing func registerSQLiteFunction(
+    _ feature: SQLiteLibraryFeature,
+    register: SQLiteFunctionRegistration?,
+    name: String,
+    argumentCount: Int?,
+    flags: SQLiteFunctionFlags,
+    userData: () -> UnsafeMutableRawPointer,
+    xFunc: (@convention(c) (OpaquePointer?, Int32, UnsafeMutablePointer<OpaquePointer?>?) -> Void)? = nil,
+    xStep: (@convention(c) (OpaquePointer?, Int32, UnsafeMutablePointer<OpaquePointer?>?) -> Void)? = nil,
+    xFinal: (@convention(c) (OpaquePointer?) -> Void)? = nil,
+    xDestroy: SQLiteDestructor
+  ) throws {
     guard !name.utf8.contains(0),
       argumentCount.map({ $0 >= 0 && Int32(exactly: $0) != nil }) ?? true
     else {
       throw SQLiteError(code: .misuse, message: "Invalid function name or argument count")
     }
-  }
-
-  borrowing func install<Group>(
-    _ feature: SQLiteLibraryFeature,
-    providedBy group: Group?,
-    _ body: () -> Int32
-  ) throws {
-    guard group != nil else {
-      throw SQLiteFeatureUnavailableError(libraryName: sqlite.name, feature: feature)
+    let register = try sqlite.require(register, for: feature)
+    let code = name.withCString { name in
+      register(
+        sqliteConnection,
+        name,
+        Int32(argumentCount ?? -1),
+        (flags.rawValue & ~0x0f) | SQLiteFunctionFlags.utf8.rawValue,
+        userData(),
+        xFunc,
+        xStep,
+        xFinal,
+        xDestroy
+      )
     }
-    let code = body()
-    guard code == SQLiteResultCode.ok.rawValue else {
-      throw SQLiteError.reported(by: sqlite, on: sqliteConnection, code: code, sql: nil)
-    }
+    try sqlite.check(code, on: sqliteConnection)
   }
 }

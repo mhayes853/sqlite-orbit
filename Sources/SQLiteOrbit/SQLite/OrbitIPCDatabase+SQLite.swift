@@ -43,10 +43,7 @@
       delegate: (any OrbitIPCDatabase.Delegate)? = nil
     ) throws {
       guard case .multipleProcesses = configuration.library.fileSharing else {
-        throw SQLiteFeatureUnavailableError(
-          libraryName: configuration.library.name,
-          feature: .multiprocessFileSharing
-        )
+        throw configuration.library.unavailable(.multiprocessFileSharing)
       }
       let identifier = identifier ?? .forDatabase(path: path)
       // Moving a new database into WAL briefly needs an exclusive lock of SQLite's own, so

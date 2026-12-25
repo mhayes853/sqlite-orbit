@@ -28,23 +28,19 @@ public struct SQLiteReadConnection: SQLiteTransaction, ~Copyable, ~Escapable {
   // SQLite gives it an implicit transaction of its own.
   let base: SQLiteReadTransaction
   let handle: UnsafePointer<SQLiteConnection>
-  let state: SQLiteConnectionState
 
   @_lifetime(borrow handle)
   init(
     handle: borrowing SQLiteConnection,
     at address: UnsafePointer<SQLiteConnection>,
-    observations: SQLiteConnectionEvents,
-    state: SQLiteConnectionState
+    observations: SQLiteConnectionEvents
   ) {
     self.base = SQLiteReadTransaction(
       handle: handle,
       observations: observations,
-      connectionState: state,
       queryOnlySettings: handle.queryOnlySettings
     )
     self.handle = address
-    self.state = state
   }
 
   /// The underlying `sqlite3 *`.
@@ -235,13 +231,11 @@ public struct SQLiteReadConnection: SQLiteTransaction, ~Copyable, ~Escapable {
     observer: (any OrbitDatabaseTransactionObserver)? = nil,
     _ body: (borrowing SQLiteReadTransaction) throws -> Result
   ) throws -> Result {
-    try state.inTransaction {
-      if let observer {
-        return try withObservation(observer) {
-          try handle.pointee.runRead(observations: base.observations, body)
-        }
+    try base.context.authorizer.inTransaction {
+      let observations = base.context.observations
+      return try observations.withObservation(observer) {
+        try handle.pointee.runRead(observations: observations, body)
       }
-      return try handle.pointee.runRead(observations: base.observations, body)
     }
   }
 }
@@ -284,22 +278,15 @@ public struct SQLiteWriteConnection: SQLiteTransaction, ~Copyable, ~Escapable {
   // SQLite commits it on its own as it finishes.
   let base: SQLiteWriteTransaction
   let handle: UnsafePointer<SQLiteConnection>
-  let state: SQLiteConnectionState
 
   @_lifetime(borrow handle)
   init(
     handle: borrowing SQLiteConnection,
     at address: UnsafePointer<SQLiteConnection>,
-    observations: SQLiteConnectionEvents,
-    state: SQLiteConnectionState
+    observations: SQLiteConnectionEvents
   ) {
-    self.base = SQLiteWriteTransaction(
-      handle: handle,
-      observations: observations,
-      connectionState: state
-    )
+    self.base = SQLiteWriteTransaction(handle: handle, observations: observations)
     self.handle = address
-    self.state = state
   }
 
   /// The underlying `sqlite3 *`.
@@ -462,8 +449,8 @@ public struct SQLiteWriteConnection: SQLiteTransaction, ~Copyable, ~Escapable {
     _ mode: SQLiteWALCheckpointMode = .passive,
     schema: SQLiteSchemaName? = nil
   ) throws -> SQLiteWALCheckpointResult {
-    let library = base.base.library
-    let connection = base.base.connection
+    let library = base.base.context.library
+    let connection = base.base.context.connection
     var logFrameCount: Int32 = -1
     var checkpointedFrameCount: Int32 = -1
     func runCheckpoint(_ name: UnsafePointer<CChar>?) -> Int32 {
@@ -476,9 +463,7 @@ public struct SQLiteWriteConnection: SQLiteTransaction, ~Copyable, ~Escapable {
       )
     }
     let code = schema.map { $0.rawValue.withCString(runCheckpoint) } ?? runCheckpoint(nil)
-    guard code == SQLiteResultCode.ok.rawValue else {
-      throw SQLiteError.reported(by: library.pointee, on: connection, code: code, sql: nil)
-    }
+    try library.pointee.check(code, on: connection)
     return SQLiteWALCheckpointResult(
       logFrameCount: Int(logFrameCount),
       checkpointedFrameCount: Int(checkpointedFrameCount)
@@ -667,42 +652,38 @@ public struct SQLiteWriteConnection: SQLiteTransaction, ~Copyable, ~Escapable {
     observer: (any OrbitDatabaseTransactionObserver)? = nil,
     _ body: (borrowing SQLiteWriteTransaction) throws -> Result
   ) throws -> Result {
-    return try state.inTransaction {
-      if let observer {
-        return try withObservation(observer) {
-          try handle.pointee.runWrite(mode: mode, observations: base.base.observations, body)
-        }
+    try base.base.context.authorizer.inTransaction {
+      let observations = base.base.context.observations
+      return try observations.withObservation(observer) {
+        try handle.pointee.runWrite(mode: mode, observations: observations, body)
       }
-      return try handle.pointee.runWrite(mode: mode, observations: base.base.observations, body)
     }
   }
 
   private borrowing func commitPendingChanges() {
     // Only a statement outside a transaction has committed by the time it finishes. One run while
     // a transaction is open is left for that transaction's own commit or rollback to settle.
-    guard !state.isInTransaction else { return }
-    base.base.observations.didCommitPendingChanges()
+    guard !base.base.context.authorizer.isInTransaction else { return }
+    base.base.context.observations.didCommitPendingChanges()
   }
 }
 
-/// Tracks whether a connection lent outside a transaction is inside its own `transaction` call.
-///
-/// The handle's authorizer and cursors consult this to refuse statements that begin or end a
-/// transaction anywhere else, including cached statements.
-final class SQLiteConnectionState {
-  private(set) var isInTransaction = false
+extension SQLiteReadConnection {
+  /// Lends this connection to `body` while `observer` watches it.
+  borrowing func observed<Result: ~Copyable>(
+    by observer: any OrbitDatabaseTransactionObserver,
+    _ body: (borrowing Self) throws -> Result
+  ) rethrows -> Result {
+    try withObservation(observer) { try body(self) }
+  }
+}
 
-  func inTransaction<Result: ~Copyable>(_ body: () throws -> Result) rethrows -> Result {
-    precondition(
-      !isInTransaction,
-      """
-      A connection's transaction cannot be nested inside another one: the inner BEGIN would fail \
-      and its rollback would end the outer transaction. Use a savepoint inside the transaction \
-      already in hand.
-      """
-    )
-    isInTransaction = true
-    defer { isInTransaction = false }
-    return try body()
+extension SQLiteWriteConnection {
+  /// Lends this connection to `body` while `observer` watches it.
+  borrowing func observed<Result: ~Copyable>(
+    by observer: any OrbitDatabaseTransactionObserver,
+    _ body: (borrowing Self) throws -> Result
+  ) rethrows -> Result {
+    try withObservation(observer) { try body(self) }
   }
 }

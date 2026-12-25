@@ -1,7 +1,6 @@
 #if os(Linux) || os(Android)
-  // inotify is imported from the same header-only module as epoll, for the same reason: Swift's
-  // Glibc module leaves it out. Everything else goes through `UnixPlatform`.
   import CLinuxEvents
+  import _SQLiteOrbitPlatform
 
   /// Watches directories for entries appearing, disappearing or being renamed, and says, without
   /// blocking, whether any of them has changed.
@@ -48,8 +47,7 @@
           UnixPlatform.readBytes(from: self.inotify.rawValue, into: $0)
         }
         guard count > 0 else {
-          return changed
-            || (count < 0 && UnixPlatform.lastErrorCode != UnixPlatform.ErrorCode.wouldBlock)
+          return changed || (count < 0 && errno != EWOULDBLOCK)
         }
         changed = true
       }

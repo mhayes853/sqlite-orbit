@@ -30,15 +30,8 @@ func bind(
   let code: Int32
   switch value {
   case .blob(let bytes):
-    code = bytes.withUnsafeBytes { buffer in
-      // A null pointer binds SQL NULL, so an empty blob needs a pointer that is merely unread.
-      guard let baseAddress = buffer.baseAddress else {
-        var empty: UInt8 = 0
-        return withUnsafeBytes(of: &empty) {
-          library.pointee.bindings.blob(statement, index, $0.baseAddress, 0)
-        }
-      }
-      return library.pointee.bindings.blob(statement, index, baseAddress, Int32(buffer.count))
+    code = withSQLiteBlobPointer(bytes) {
+      library.pointee.bindings.blob(statement, index, $0, $1)
     }
   case .real(let double):
     code = library.pointee.bindings.double(statement, index, double)
@@ -51,6 +44,21 @@ func bind(
   }
   guard code == SQLiteResultCode.ok.rawValue else {
     throw SQLiteError(code: SQLiteResultCode(rawValue: code), message: "could not bind parameter")
+  }
+}
+
+@inline(__always)
+func withSQLiteBlobPointer<Result>(
+  _ bytes: [UInt8],
+  _ body: (UnsafeRawPointer?, Int32) -> Result
+) -> Result {
+  bytes.withUnsafeBytes { buffer in
+    // SQLite interprets a null pointer as SQL NULL even when its byte count is zero.
+    guard let baseAddress = buffer.baseAddress else {
+      var empty: UInt8 = 0
+      return withUnsafeBytes(of: &empty) { body($0.baseAddress, 0) }
+    }
+    return body(baseAddress, Int32(buffer.count))
   }
 }
 

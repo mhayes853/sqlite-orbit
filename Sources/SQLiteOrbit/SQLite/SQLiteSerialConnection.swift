@@ -147,7 +147,7 @@ public final class SQLiteSerialConnection: Sendable {
   public nonisolated(nonsending) func withReadConnection<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) async throws -> Result {
-    try await connection.withReadConnection(body)
+    try await connection.perform { try $0.withReadConnection(cancellation: $1, body) }
   }
 
   /// Lends the connection for writing, once every access that arrived before this one is done.
@@ -169,7 +169,7 @@ public final class SQLiteSerialConnection: Sendable {
   public nonisolated(nonsending) func withWriteConnection<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) async throws -> Result {
-    try await connection.withWriteConnection(body)
+    try await connection.perform { try $0.withWriteConnection(cancellation: $1, body) }
   }
 
   /// Lends the connection for reading, blocking the calling thread until the access is done.
@@ -183,7 +183,7 @@ public final class SQLiteSerialConnection: Sendable {
   public func withReadConnectionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) throws -> Result {
-    try connection.withReadConnectionBlocking(body)
+    try connection.performBlocking { try $0.withReadConnection(cancellation: $1, body) }
   }
 
   /// Lends the connection for writing, blocking the calling thread until the access is done.
@@ -198,7 +198,7 @@ public final class SQLiteSerialConnection: Sendable {
   public func withWriteConnectionBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) throws -> Result {
-    try connection.withWriteConnectionBlocking(body)
+    try connection.performBlocking { try $0.withWriteConnection(cancellation: $1, body) }
   }
 }
 
@@ -219,8 +219,6 @@ actor SQLiteSerialConnectionActor {
   private nonisolated(unsafe) var handle: SQLiteConnection
   private let interrupt: @Sendable () -> Void
   private let suspension: SQLiteWriteSuspension?
-  // Made once rather than for every access, since it depends only on the connection.
-  private let suspensionInterceptor: SQLiteStatementStepInterceptor?
 
   #if _runtime(_multithreaded)
     private let executor: SQLiteConnectionExecutor
@@ -246,7 +244,8 @@ actor SQLiteSerialConnectionActor {
     // with the driver's privilege rather than the application's authorization. The interrupt
     // callback remains valid because this driver owns the connection for its lifetime.
     let authorizer = handle.authorizer
-    (self.interrupt, self.suspensionInterceptor) = try handle.withConnectionAccess { connection in
+    (self.interrupt, handle.settings.pointee.stepInterceptor) = try handle.withConnectionAccess {
+      connection in
       try authorizer.withoutUserAuthorization {
         try authorizer.requiringExecution {
           for setup in driverSetups { try setup(connection) }
@@ -270,83 +269,29 @@ actor SQLiteSerialConnectionActor {
     self.handle = handle
   }
 
-  func withReadConnection<Result: Sendable>(
-    _ body: sending (borrowing SQLiteReadConnection) throws -> Result
-  ) async throws -> Result {
-    try await perform { handle, cancellation in
-      try handle.withReadConnection(cancellation: cancellation) { connection in
-        try connection.withSuspension(self.suspensionInterceptor) {
-          try body(connection)
-        }
-      }
-    }
-  }
-
-  func withWriteConnection<Result: Sendable>(
-    _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
-  ) async throws -> Result {
-    try await perform { handle, cancellation in
-      try handle.withWriteConnection(cancellation: cancellation) { connection in
-        try connection.withSuspension(self.suspensionInterceptor) {
-          try body(connection)
-        }
-      }
-    }
-  }
-
-  nonisolated func withReadConnectionBlocking<Result: Sendable>(
-    _ body: sending (borrowing SQLiteReadConnection) throws -> Result
-  ) throws -> Result {
-    try performBlocking { handle, cancellation in
-      try handle.withReadConnection(cancellation: cancellation) { connection in
-        try connection.withSuspension(self.suspensionInterceptor) {
-          try body(connection)
-        }
-      }
-    }
-  }
-
-  nonisolated func withWriteConnectionBlocking<Result: Sendable>(
-    _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
-  ) throws -> Result {
-    try performBlocking { handle, cancellation in
-      try handle.withWriteConnection(cancellation: cancellation) { connection in
-        try connection.withSuspension(self.suspensionInterceptor) {
-          try body(connection)
-        }
-      }
-    }
-  }
-
   // Not an access: it runs no SQL, so it needs neither a cancellation token nor the suspension's
   // tracking. No blocking access can be under way while this runs on the actor.
   func releaseMemory() {
     handle.releaseMemory()
   }
 
-  private nonisolated func performBlocking<Result: Sendable>(
+  nonisolated func performBlocking<Result: Sendable>(
     _ work: sending (inout SQLiteConnection, SQLiteConnectionCancellation?) throws -> Result
   ) throws -> Result {
     #if _runtime(_multithreaded)
       // `sync` runs the work as this actor's executor. Hopping onto the actor is impossible for
       // a closure the caller only lent us.
-      return try executor.sync { try trackingSuspension { try work(&handle, nil) } }
+      return try executor.sync { try access(cancellation: nil, work) }
     #else
-      return try withConnectionAccess { try trackingSuspension { try work(&handle, nil) } }
+      return try access(cancellation: nil, work)
     #endif
   }
 
-  private nonisolated func trackingSuspension<Result>(
-    _ work: () throws -> Result
+  private nonisolated func access<Result>(
+    cancellation: SQLiteConnectionCancellation?,
+    _ work: (inout SQLiteConnection, SQLiteConnectionCancellation?) throws -> Result
   ) throws -> Result {
-    guard let suspension else { return try work() }
-    return try suspension.trackingAccess(interrupt: interrupt, work)
-  }
-
-  #if !_runtime(_multithreaded)
-    private nonisolated func withConnectionAccess<Result>(
-      _ work: () throws -> Result
-    ) rethrows -> Result {
+    #if !_runtime(_multithreaded)
       isAccessing.withLock { isAccessing in
         precondition(
           !isAccessing,
@@ -355,11 +300,12 @@ actor SQLiteSerialConnectionActor {
         isAccessing = true
       }
       defer { isAccessing.withLock { $0 = false } }
-      return try work()
-    }
-  #endif
+    #endif
+    guard let suspension else { return try work(&handle, cancellation) }
+    return try suspension.trackingAccess(interrupt: interrupt) { try work(&handle, cancellation) }
+  }
 
-  private func perform<Result: Sendable>(
+  func perform<Result: Sendable>(
     _ work: sending (inout SQLiteConnection, SQLiteConnectionCancellation?) throws -> Result
   ) async throws -> Result {
     let token = SQLiteConnectionCancellation()
@@ -367,11 +313,7 @@ actor SQLiteSerialConnectionActor {
       return try await withTaskCancellationHandler {
         // A task may have been cancelled while waiting to enter the actor.
         try Task.checkCancellation()
-        #if _runtime(_multithreaded)
-          return try trackingSuspension { try work(&handle, token) }
-        #else
-          return try withConnectionAccess { try trackingSuspension { try work(&handle, token) } }
-        #endif
+        return try access(cancellation: token, work)
       } onCancel: {
         token.cancel()
       }
@@ -400,25 +342,3 @@ actor SQLiteSerialConnectionActor {
     }
   }
 #endif
-
-// Driver policy composes only public connection capabilities.
-extension SQLiteReadConnection {
-  fileprivate borrowing func withSuspension<Result: ~Copyable>(
-    _ interceptor: SQLiteStatementStepInterceptor?,
-    _ body: () throws -> Result
-  ) rethrows -> Result {
-    guard let interceptor else { return try body() }
-    return try withStatementStepInterceptor(interceptor, perform: body)
-  }
-}
-
-// Driver policy composes only public connection capabilities.
-extension SQLiteWriteConnection {
-  fileprivate borrowing func withSuspension<Result: ~Copyable>(
-    _ interceptor: SQLiteStatementStepInterceptor?,
-    _ body: () throws -> Result
-  ) rethrows -> Result {
-    guard let interceptor else { return try body() }
-    return try withStatementStepInterceptor(interceptor, perform: body)
-  }
-}

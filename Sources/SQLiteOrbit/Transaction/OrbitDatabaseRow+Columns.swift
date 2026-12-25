@@ -1,6 +1,6 @@
 // MARK: - Nested Rows
 
-extension OrbitDatabaseRow where Self: ~Copyable, Self: ~Escapable {
+extension OrbitDatabaseRow where Self: ~Copyable & ~Escapable {
   /// Reads a nested row from the columns whose names start with a prefix.
   ///
   /// The nested value sees only those columns, under their names with the prefix removed, so a row

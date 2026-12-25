@@ -126,11 +126,7 @@ public struct OrbitRegionSubscription: Sendable {
     }
 
     func cancel() {
-      let action = self.state.withLock { state in
-        defer { state.onCancel = nil }
-        return state.onCancel
-      }
-      action?()
+      self.state.withLock { $0.onCancel.take() }?()
     }
   }
 }
