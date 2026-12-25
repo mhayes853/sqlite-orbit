@@ -24,26 +24,23 @@ protocol OrbitFetchStateStorage: AnyObject, Sendable {
 }
 
 /// Keeps the storage of a fetch property alive across the renders of a SwiftUI view.
-@propertyWrapper
 struct OrbitFetchState<Storage: OrbitFetchStateStorage>: Sendable {
   #if canImport(SwiftUI)
     private let declared: Storage
-    @State private var storage: Storage
+    @State private(set) var storage: Storage
     @State private var generation = 0
     @Environment(\.orbitDatabase) private var environmentDatabase
     private var defaultDatabase = OrbitDefaultDatabaseSource()
-
-    var wrappedValue: Storage { storage }
   #else
-    let wrappedValue: Storage
+    let storage: Storage
   #endif
 
-  init(wrappedValue: Storage) {
+  init(_ storage: Storage) {
     #if canImport(SwiftUI)
-      declared = wrappedValue
-      _storage = State(wrappedValue: wrappedValue)
+      declared = storage
+      _storage = State(wrappedValue: storage)
     #else
-      self.wrappedValue = wrappedValue
+      self.storage = storage
     #endif
   }
 }

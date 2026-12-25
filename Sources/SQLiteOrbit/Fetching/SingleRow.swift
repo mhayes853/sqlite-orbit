@@ -27,7 +27,7 @@
     Value: SingleRowTable & Sendable,
     Value.PrimaryKey.QueryOutput: Equatable & Sendable
   {
-    @OrbitFetchState private var storage: OrbitRowStorage<Value>
+    private let state: OrbitFetchState<OrbitRowStorage<Value>>
 
     /// Creates a property observing this table's singleton row.
     ///
@@ -50,33 +50,33 @@
           scheduler: scheduler
         )
       )
-      _storage = OrbitFetchState(wrappedValue: storage)
+      state = OrbitFetchState(storage)
     }
 
     /// The persisted singleton, or its default when no row has been persisted.
-    public var wrappedValue: Value { storage.value }
+    public var wrappedValue: Value { state.storage.value }
 
     /// Returns this property, which exposes its loading and saving operations and state.
     public var projectedValue: Self { self }
 
     /// A read-only view onto the value.
-    public var reader: OrbitFetchReader<Value> { storage.reader }
+    public var reader: OrbitFetchReader<Value> { state.storage.reader }
 
     /// Whether a read is in flight.
-    public var isLoading: Bool { storage.isLoading }
+    public var isLoading: Bool { state.storage.isLoading }
 
     /// The error the most recent read failed with, if it failed.
-    public var loadError: (any Error)? { storage.loadError }
+    public var loadError: (any Error)? { state.storage.loadError }
 
     /// Whether one or more saves are in flight.
-    public var isSaving: Bool { storage.isSaving }
+    public var isSaving: Bool { state.storage.isSaving }
 
     /// The error the most recent save failed with, if it failed.
-    public var saveError: (any Error)? { storage.saveError }
+    public var saveError: (any Error)? { state.storage.saveError }
 
     /// Reads the singleton again.
     public func load() async throws {
-      try await storage.load()
+      try await state.storage.load()
     }
 
     /// Persists a complete replacement for the singleton.
@@ -84,7 +84,7 @@
     /// - Throws: ``OrbitRowIdentityMismatchError`` when `value` does not have the default row's
     ///   primary key, or whatever opening or executing the transaction throws.
     public func save(_ value: Value) async throws {
-      try await storage.write { transaction in
+      try await state.storage.write { transaction in
         try value.save(in: transaction)
       }
     }
@@ -98,7 +98,7 @@
     public func update<Result: Sendable>(
       _ mutation: @escaping @Sendable (inout Value) throws -> Result
     ) async throws -> Result {
-      try await storage.write { transaction in
+      try await state.storage.write { transaction in
         try Value.update(in: transaction, mutation)
       }
     }
@@ -110,7 +110,7 @@
     /// a binding setter; use ``save(_:)`` from asynchronous code.
     @MainActor
     public func saveBlocking(_ value: Value) throws {
-      try storage.writeBlocking { transaction in
+      try state.storage.writeBlocking { transaction in
         try value.save(in: transaction)
       }
     }
@@ -125,7 +125,7 @@
     public func updateBlocking<Result: Sendable>(
       _ mutation: @escaping @Sendable (inout Value) throws -> Result
     ) throws -> Result {
-      try storage.writeBlocking { transaction in
+      try state.storage.writeBlocking { transaction in
         try Value.update(in: transaction, mutation)
       }
     }
@@ -145,7 +145,7 @@
     extension SingleRow: DynamicProperty {
       /// Reconciles the property SwiftUI built for this render with the one that survived the last.
       public func update() {
-        _storage.reconcile()
+        state.reconcile()
       }
     }
   #endif

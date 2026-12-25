@@ -30,7 +30,7 @@
   {
     private let primaryKey: Value.PrimaryKey.QueryOutput
 
-    @OrbitFetchState private var storage: OrbitRowStorage<Value?>
+    private let state: OrbitFetchState<OrbitRowStorage<Value?>>
 
     /// Creates a property observing the row with `primaryKey`.
     ///
@@ -57,33 +57,33 @@
           scheduler: scheduler
         )
       )
-      _storage = OrbitFetchState(wrappedValue: storage)
+      state = OrbitFetchState(storage)
     }
 
     /// The observed row, or `nil` when it does not exist.
-    public var wrappedValue: Value? { storage.value }
+    public var wrappedValue: Value? { state.storage.value }
 
     /// Returns this property, which exposes its loading and saving operations and state.
     public var projectedValue: Self { self }
 
     /// A read-only view onto the optional row.
-    public var reader: OrbitFetchReader<Value?> { storage.reader }
+    public var reader: OrbitFetchReader<Value?> { state.storage.reader }
 
     /// Whether a read is in flight.
-    public var isLoading: Bool { storage.isLoading }
+    public var isLoading: Bool { state.storage.isLoading }
 
     /// The error the most recent read failed with, if it failed.
-    public var loadError: (any Error)? { storage.loadError }
+    public var loadError: (any Error)? { state.storage.loadError }
 
     /// Whether one or more saves are in flight.
-    public var isSaving: Bool { storage.isSaving }
+    public var isSaving: Bool { state.storage.isSaving }
 
     /// The error the most recent save failed with, if it failed.
-    public var saveError: (any Error)? { storage.saveError }
+    public var saveError: (any Error)? { state.storage.saveError }
 
     /// Reads the row again.
     public func load() async throws {
-      try await storage.load()
+      try await state.storage.load()
     }
 
     /// Replaces the existing row.
@@ -98,10 +98,10 @@
       let primaryKey = self.primaryKey
       guard value.primaryKey == primaryKey else {
         let error = OrbitRowIdentityMismatchError()
-        storage.rejectWrite(error)
+        state.storage.rejectWrite(error)
         throw error
       }
-      try await storage.write { transaction in
+      try await state.storage.write { transaction in
         try Value.update(value).executeOnExistingRow(transaction)
       }
     }
@@ -115,7 +115,7 @@
       _ mutation: @escaping @Sendable (inout Value) throws -> Result
     ) async throws -> Result {
       let primaryKey = self.primaryKey
-      return try await storage.write { transaction in
+      return try await state.storage.write { transaction in
         try Value.update(id: primaryKey, in: transaction, mutation)
       }
     }
@@ -126,7 +126,7 @@
     ///   executing the transaction throws.
     public func delete() async throws {
       let primaryKey = self.primaryKey
-      try await storage.write { transaction in
+      try await state.storage.write { transaction in
         try Value.find(Value.PrimaryKey(queryOutput: primaryKey)).delete()
           .executeOnExistingRow(transaction)
       }
@@ -143,7 +143,7 @@
       _ mutation: @escaping @Sendable (inout Value) throws -> Result
     ) throws -> Result {
       let primaryKey = self.primaryKey
-      return try storage.writeBlocking { transaction in
+      return try state.storage.writeBlocking { transaction in
         try Value.update(id: primaryKey, in: transaction, mutation)
       }
     }
@@ -154,7 +154,7 @@
     extension Row: DynamicProperty {
       /// Reconciles the property SwiftUI built for this render with the one that survived the last.
       public func update() {
-        _storage.reconcile()
+        state.reconcile()
       }
     }
   #endif
