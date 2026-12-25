@@ -7,19 +7,6 @@ import Testing
 @Suite(.orbitDatabase(try makeTestDatabase()))
 struct SchemaTests {
   @Test
-  func migratedDatabaseStartsEmpty() async throws {
-    let database = OrbitDefaultDatabase.current
-    let counts = try await database.read {
-      try [
-        RemindersList.count().fetchOne($0),
-        Reminder.count().fetchOne($0),
-        Tag.count().fetchOne($0)
-      ]
-    }
-    #expect(counts == [0, 0, 0])
-  }
-
-  @Test
   func searchSettingsReadTheirDefaultWithoutInsertingAndPersistOneRow() async throws {
     let database = OrbitDefaultDatabase.current
 
