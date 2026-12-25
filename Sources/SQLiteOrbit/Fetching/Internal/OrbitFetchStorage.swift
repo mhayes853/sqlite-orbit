@@ -147,7 +147,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
       var subscription: OrbitSubscription?
       var firstResult: OneShot<Void>?
       // Set before subscribing, since an immediate delivery can reenter startIfNeeded().
-      var lifetime: OrbitFetchLoadLifetime?
+      var load: OrbitFetchLoad?
     }
 
     mutating func invalidateObservation() -> ActiveObservation {
@@ -194,7 +194,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
   deinit {
     let active = state.withLock { $0.active }
     active.subscription?.cancel()
-    active.lifetime?.finish(.success(()))
+    active.load?.finished.finish(.success(()))
   }
 
   // MARK: - Reading
@@ -278,7 +278,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
   @discardableResult
   func load(_ source: OrbitFetchSource<Value>) async throws -> OrbitFetchLoad {
     let signal = OneShot<Void>()
-    guard let lifetime = subscribe(to: source, signal: signal) else {
+    guard let load = subscribe(to: source, signal: signal) else {
       throw CancellationError()
     }
     try await withTaskCancellationHandler {
@@ -286,7 +286,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
     } onCancel: {
       signal.finish(.failure(CancellationError()))
     }
-    return OrbitFetchLoad(lifetime: lifetime)
+    return load
   }
 
   /// Stops observing, keeping the value the observation last produced.
@@ -377,7 +377,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
   private func finish(_ invalidated: State.ActiveObservation) {
     invalidated.subscription?.cancel()
     invalidated.firstResult?.finish(.failure(CancellationError()))
-    invalidated.lifetime?.finish(.success(()))
+    invalidated.load?.finished.finish(.success(()))
     publishChange()
   }
 
@@ -390,18 +390,18 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
   private func subscribe(
     to source: OrbitFetchSource<Value>? = nil,
     signal: OneShot<Void>? = nil
-  ) -> OrbitFetchLoadLifetime? {
+  ) -> OrbitFetchLoad? {
     let starting = state.withLock {
       state -> (
         source: OrbitFetchSource<Value>,
         generation: UInt64,
-        lifetime: OrbitFetchLoadLifetime,
+        load: OrbitFetchLoad,
         invalidated: State.ActiveObservation
       )? in
       if let source {
         state.observation = source.observation
         state.database = source.database
-      } else if state.active.lifetime != nil {
+      } else if state.active.load != nil {
         return nil
       }
       guard let source = state.currentSource else { return nil }
@@ -409,13 +409,11 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
       state.isLoading = true
       state.active.firstResult = signal
       let generation = state.generation
-      let lifetime = OrbitFetchLoadLifetime { [weak self] in
-        self?.detach(generation: generation)
-      }
-      state.active.lifetime = lifetime
-      return (source, generation, lifetime, invalidated)
+      let load = OrbitFetchLoad { [weak self] in self?.detach(generation: generation) }
+      state.active.load = load
+      return (source, generation, load, invalidated)
     }
-    guard let (source, generation, lifetime, invalidated) = starting else { return nil }
+    guard let (source, generation, load, invalidated) = starting else { return nil }
     finish(invalidated)
 
     // An explicit load awaits its first result, so its initial read must not block the caller.
@@ -449,7 +447,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
     } catch {
       receive(.failure(error), generation: generation)
     }
-    return lifetime
+    return load
   }
 
   /// Takes what the observation delivered: a value, an error that ended it, or `nil` for a
@@ -467,6 +465,8 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
           state.loadError = nil
         case .failure(let error):
           state.loadError = error
+          // The observation is over, so the load that started it has nothing left to detach.
+          state.generation &+= 1
         }
         state.isLoading = false
         defer { state.active.firstResult = nil }
@@ -476,7 +476,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
     guard let accepted else { return }
     let outcome = result.map { _ in () }
     accepted.firstResult?.finish(outcome)
-    if case .failure = outcome { accepted.lifetime?.finish(outcome) }
+    if case .failure = outcome { accepted.load?.finished.finish(outcome) }
     observers.notify()
   }
 

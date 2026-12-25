@@ -16,10 +16,14 @@
 /// }
 /// ```
 public struct OrbitFetchLoad: Sendable {
-  private let lifetime: OrbitFetchLoadLifetime
+  /// Finished by the property when this observation is cancelled, replaced, or fails, and when
+  /// the property is released.
+  let finished = OneShot<Void>()
+  /// Detaches the property from this observation, if it is still the one the property is running.
+  private let detach: @Sendable () -> Void
 
-  init(lifetime: OrbitFetchLoadLifetime) {
-    self.lifetime = lifetime
+  init(detach: @escaping @Sendable () -> Void) {
+    self.detach = detach
   }
 
   /// Waits until this observation is cancelled, replaced, or ends with an error.
@@ -32,7 +36,13 @@ public struct OrbitFetchLoad: Sendable {
   /// that caller. A newer observation the property has started is left running. The property
   /// keeps its last observed value.
   public func waitUntilFinished() async throws {
-    try await lifetime.waitUntilFinished()
+    try await withTaskCancellationHandler {
+      // Detaching finishes the observation, which is what wakes a cancelled waiter.
+      do { try await finished.wait() } catch { if !Task.isCancelled { throw error } }
+      try Task.checkCancellation()
+    } onCancel: {
+      detach()
+    }
   }
 
   /// Stops the observation, leaving the property with the value it last observed.
@@ -40,61 +50,6 @@ public struct OrbitFetchLoad: Sendable {
   /// Cancelling again has no effect. If the property has since loaded or adopted another
   /// observation, that observation is left running. Waiting callers return normally.
   public func cancel() {
-    lifetime.cancel()
-  }
-}
-
-/// Completion shared by a property's registration and every load returned for it.
-final class OrbitFetchLoadLifetime: Sendable {
-  private struct State {
-    var onCancel: (@Sendable () -> Void)?
-    var result: Result<Void, any Error>?
-    var waiters: [OneShot<Void>] = []
-  }
-
-  private let state: Lock<State>
-
-  init(onCancel: @escaping @Sendable () -> Void) {
-    self.state = Lock(State(onCancel: onCancel))
-  }
-
-  func finish(_ result: Result<Void, any Error>) {
-    let waiters = state.withLock { state -> [OneShot<Void>] in
-      guard state.result == nil else { return [] }
-      state.result = result
-      state.onCancel = nil
-      defer { state.waiters.removeAll() }
-      return state.waiters
-    }
-    for waiter in waiters { waiter.finish(result) }
-  }
-
-  func cancel() {
-    guard let action = state.withLock({ $0.onCancel.take() }) else { return }
-    action()
-    finish(.success(()))
-  }
-
-  func waitUntilFinished() async throws {
-    let signal = OneShot<Void>()
-    let result = state.withLock { state -> Result<Void, any Error>? in
-      if let result = state.result { return result }
-      state.waiters.append(signal)
-      return nil
-    }
-    if let result { signal.finish(result) }
-    try await withTaskCancellationHandler {
-      do {
-        try Task.checkCancellation()
-        try await signal.wait()
-        try Task.checkCancellation()
-      } catch {
-        if Task.isCancelled { throw CancellationError() }
-        throw error
-      }
-    } onCancel: {
-      signal.finish(.failure(CancellationError()))
-      cancel()
-    }
+    detach()
   }
 }
