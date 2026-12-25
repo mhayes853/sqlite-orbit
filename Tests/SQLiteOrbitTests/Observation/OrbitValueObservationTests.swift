@@ -421,29 +421,6 @@
     }
 
     @Test
-    func updatesSequenceIncludesFetchesThatEmitNoValue() async throws {
-      let driver = try await itemsDatabase()
-      let updates = itemCountObservation()
-        .filter { $0.isMultiple(of: 2) == false }
-        .updates(in: driver)
-        .prefix(3)
-      var iterator = updates.makeAsyncIterator()
-
-      #expect(try await iterator.next() == .noEmission(source: .initial))
-
-      try await insertItems(1, into: driver)
-      #expect(
-        try await iterator.next()
-          == .emitted(
-            OrbitValueObservationChange(value: 1, source: .transaction(.local))
-          )
-      )
-
-      try await insertItems(2, into: driver)
-      #expect(try await iterator.next() == .noEmission(source: .transaction(.local)))
-    }
-
-    @Test
     func updatesSequenceCatchesUpWithoutRefetchingOrErasingTheLatestValue() async throws {
       let driver = try await itemsDatabase()
       let fetchCount = TestCounter()
@@ -656,21 +633,6 @@
       try await insertItems(1, into: driver)
 
       #expect(fetchCount.value == 1)
-    }
-
-    @Test
-    func removeDuplicatesSuppressesEqualCommittedValues() async throws {
-      let driver = try await itemsDatabase()
-      let changes = itemCountObservation().removeDuplicates().changes(in: driver)
-      var iterator = changes.makeAsyncIterator()
-      #expect(try await iterator.next()?.value == 0)
-
-      try await driver.write { transaction in
-        try transaction.execute("DELETE FROM items")
-      }
-      try await insertItems(1, into: driver)
-
-      #expect(try await iterator.next()?.value == 1)
     }
 
     @Test

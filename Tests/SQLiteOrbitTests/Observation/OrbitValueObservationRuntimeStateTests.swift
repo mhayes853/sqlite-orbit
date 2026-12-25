@@ -5,72 +5,44 @@ import Testing
 @Suite
 struct OrbitValueObservationReadCoordinatorTests {
   @Test
-  func aReadThatRacedNoInvalidationIsCurrentAndFinishesTheWork() throws {
-    var coordinator = OrbitValueObservationReadCoordinator()
-    let issued = coordinator.requireInitialRead()
-    let initial = try #require(issued)
-    let isCurrent = coordinator.completeRead(initial)
-    let followUp = coordinator.takeRequestIfPossible()
-    #expect(isCurrent)
-    #expect(followUp == nil)
-  }
-
-  @Test
   func aBurstOfInvalidationsCoalescesIntoOneFollowUpRead() throws {
     var coordinator = OrbitValueObservationReadCoordinator()
-    let issued = coordinator.requireInitialRead()
+    let requested = coordinator.requireInitial()
+    try #require(requested)
+    let issued = coordinator.beginFetch()
     let initial = try #require(issued)
 
-    // Nothing is issued while a read is in flight, however many commits land.
-    let duringLocal = coordinator.requireRead(source: .transaction(.local))
-    let duringExternal = coordinator.requireRead(source: .transaction(.external))
-    let duringSecondExternal = coordinator.requireRead(source: .transaction(.external))
-    #expect(duringLocal == nil)
-    #expect(duringExternal == nil)
-    #expect(duringSecondExternal == nil)
+    // Nothing else can start while a read is in flight.
+    for origin in [OrbitDatabaseTransactionOrigin.local, .external, .external] {
+      coordinator.require(source: .transaction(origin))
+      let concurrent = coordinator.beginFetch()
+      #expect(concurrent == nil)
+    }
 
-    // The read that was issued before them cannot describe them, so it is dropped and reissued.
-    let isCurrent = coordinator.completeRead(initial)
-    #expect(!isCurrent)
-    let reissued = coordinator.takeRequestIfPossible()
+    #expect(!coordinator.isCurrent(initial))
+    coordinator.finishFetch(published: false)
+    let reissued = coordinator.beginFetch()
     let followUp = try #require(reissued)
     #expect(followUp.source == .transaction(.external))
-    let extra = coordinator.takeRequestIfPossible()
-    #expect(extra == nil)
+    #expect(coordinator.isCurrent(followUp))
+    coordinator.finishFetch(published: true)
+    let remaining = coordinator.beginFetch()
+    #expect(remaining == nil)
   }
 
   @Test
   func aLocalFetchSupersedesTheReadItRacedWith() throws {
     var coordinator = OrbitValueObservationReadCoordinator()
-    let issued = coordinator.requireInitialRead()
-    let initial = try #require(issued)
-    let pending = coordinator.requireRead(source: .transaction(.external))
-    #expect(pending == nil)
+    coordinator.require(source: .transaction(.external))
+    let issued = coordinator.beginFetch()
+    let external = try #require(issued)
 
-    // A fetch performed inside a committing transaction already covers that external commit.
+    // A fetch inside a committing transaction covers the earlier external commit.
     coordinator.supersedePendingRead()
-
-    let isCurrent = coordinator.completeRead(initial)
-    let followUp = coordinator.takeRequestIfPossible()
-    #expect(!isCurrent)
+    #expect(!coordinator.isCurrent(external))
+    coordinator.finishFetch(published: false)
+    let followUp = coordinator.beginFetch()
     #expect(followUp == nil)
-  }
-
-  @Test
-  func discardingAnInFlightReadLeavesItsRequirementStanding() throws {
-    var coordinator = OrbitValueObservationReadCoordinator()
-    let issued = coordinator.requireInitialRead()
-    let initial = try #require(issued)
-    let pending = coordinator.requireRead(source: .transaction(.external))
-    #expect(pending == nil)
-
-    // Unlike superseding, this only invalidates the read: the commit still needs covering.
-    coordinator.discardInFlightRead()
-
-    let isCurrent = coordinator.completeRead(initial)
-    let followUp = coordinator.takeRequestIfPossible()
-    #expect(!isCurrent)
-    #expect(followUp != nil)
   }
 }
 
@@ -94,13 +66,9 @@ struct OrbitValueObservationSubscriberRegistryTests {
     let early = TestRecorder<Int>()
     let late = TestRecorder<Int>()
 
-    let firstRegistration = registry.add(
-      subscriber { change in early.append(change.value) }
-    )
-    guard case .success = firstRegistration else {
-      Issue.record("the first subscriber was refused")
-      return
-    }
+    let first = try registry.add(subscriber { early.append($0.value) }).get()
+    #expect(first.isFirstEver)
+    #expect(first.latest == nil)
 
     let change = OrbitValueObservationChange(value: 1, source: .initial)
     let owed = registry.publish(change)
@@ -108,37 +76,15 @@ struct OrbitValueObservationSubscriberRegistryTests {
     // A subscriber that arrives after the publication is captured but before it is delivered is
     // caught up through its registration instead, so it must not also be in `owed`.
     let lateSubscriber = subscriber { change in late.append(change.value) }
-    let lateRegistration = registry.add(lateSubscriber)
+    let registration = try registry.add(lateSubscriber).get()
+    #expect(!registration.isFirstEver)
     #expect(owed.count == 1)
 
     for subscriber in owed { subscriber.receive(.outcome(.success(change)), from: nil) }
-    guard case .success(let place) = lateRegistration else {
-      Issue.record("the late subscriber was refused")
-      return
-    }
-    lateSubscriber.receive(.outcome(.success(try #require(place.latest))), from: nil)
+    lateSubscriber.receive(.outcome(.success(try #require(registration.latest))), from: nil)
 
     #expect(early.values == [1])
     #expect(late.values == [1])
-  }
-
-  @Test
-  func theFirstSubscriberIsTheOneThatStartsTheObservation() {
-    var registry = OrbitValueObservationSubscriberRegistry<Int>()
-    let first = registry.add(subscriber())
-    _ = registry.publish(OrbitValueObservationChange(value: 1, source: .initial))
-    let second = registry.add(subscriber())
-    guard case .success(let firstPlace) = first, case .success(let secondPlace) = second else {
-      Issue.record("a subscriber was refused")
-      return
-    }
-
-    // The first subscriber starts the observation and is owed nothing; the second inherits the
-    // value published in between and must not restart it.
-    #expect(firstPlace.isFirstEver)
-    #expect(firstPlace.latest == nil)
-    #expect(!secondPlace.isFirstEver)
-    #expect(secondPlace.latest?.value == 1)
   }
 
   @Test

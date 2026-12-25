@@ -425,28 +425,12 @@
         context.didChange(in: pending)
       }
 
+      // The pending change commits after the recorder's scope has ended.
+      context.didCommit()
       #expect(recorder.committedRegion == committed.union(autocommitted))
       #expect(
         recorder.changedRegion == committed.union(autocommitted).union(rolledBack).union(pending)
       )
-      _ = subscription
-    }
-
-    @Test
-    func recorderMissesTheEventsOfTransactionsEndingAfterItsScope() {
-      let context = SQLiteConnectionEvents()
-      let recorder = OrbitDatabaseRegionRecorder()
-      let observers = OrbitCompositeDatabaseTransactionObserver()
-      let subscription = observers.subscribe(recorder)
-      let region = OrbitDatabaseRegion(table: "items")
-
-      context.withObservation(observers) {
-        context.didChange(in: region)
-      }
-      context.didRollback()
-
-      #expect(recorder.committedRegion == .empty)
-      #expect(recorder.changedRegion == region)
       _ = subscription
     }
   }

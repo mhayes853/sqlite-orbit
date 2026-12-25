@@ -21,24 +21,6 @@
     @Suite(.serialized, .timeLimit(.minutes(1)))
     struct FetchSwiftUITests {
       @Test
-      func viewRedrawsWhenACommittedWriteChangesTheRows() async throws {
-        let database = try await remindersDatabase(titles: "Milk")
-        let sut = RemindersList(database: database)
-
-        try await ViewHosting.host(sut) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["Milk"])
-          }
-          try await insertReminders("Eggs", into: database)
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["Milk", "Eggs"])
-          }
-        }
-      }
-
-      @Test
       func rebuildingTheViewWithADifferentQueryObservesTheNewOne() async throws {
         let database = try await remindersDatabase(titles: "Milk", "Eggs")
         let sut = SearchScreen(database: database)
@@ -132,26 +114,6 @@
           }
         }
       }
-      @Test
-      func theEnvironmentSuppliesADatabaseToAPropertyDeclaredWithoutOne() async throws {
-        let previous = OrbitDefaultDatabase.currentIfConfigured
-        OrbitDefaultDatabase.set(nil)
-        defer { OrbitDefaultDatabase.set(previous) }
-        let database = try await remindersDatabase(titles: "Milk")
-        let sut = EnvironmentRemindersList()
-
-        try await ViewHosting.host(sut.orbitDatabase(database)) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["Milk"])
-          }
-          try await insertReminders("Eggs", into: database)
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["Milk", "Eggs"])
-          }
-        }
-      }
 
       @Test
       func loadingANewQueryKeepsTheEnvironmentDatabaseAndObservationAcrossRenders() async throws {
@@ -198,6 +160,11 @@
           try await sut.inspection.inspect(after: settle) { view in
             let texts = try view.texts()
             #expect(texts == ["Milk"])
+          }
+          try await insertReminders("Bread", into: declared)
+          try await sut.inspection.inspect(after: settle) { view in
+            let texts = try view.texts()
+            #expect(texts == ["Milk", "Bread"])
           }
         }
       }

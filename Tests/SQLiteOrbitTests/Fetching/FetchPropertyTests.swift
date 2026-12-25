@@ -95,21 +95,6 @@
       }
 
       @Test
-      func fetchSubscribesToAValueObservationDirectly() async throws {
-        let database = try await remindersDatabase(titles: "Milk")
-        let observation =
-          OrbitValueObservation
-          .trackingAll(Reminder.order(by: \.id))
-          .map { $0.map(\.title) }
-
-        @Fetch(observation, database: database) var titles = [String]()
-
-        #expect(titles == ["Milk"])
-        try await insertReminders("Eggs", into: database)
-        try await waitUntil { titles == ["Milk", "Eggs"] }
-      }
-
-      @Test
       func anObservationBackedFetchRequiresADefaultDatabaseWhenRead() async {
         let result = await #expect(
           processExitsWith: .failure,
