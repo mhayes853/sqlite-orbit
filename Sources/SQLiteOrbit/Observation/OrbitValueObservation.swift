@@ -474,6 +474,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
   #endif
 
   private func mapPipeline<Output: Sendable>(
+    refetchController: (any OrbitValueObservationRefetchController)? = nil,
     _ derive:
       @escaping @Sendable (OrbitValueObservationPipeline<Value>) -> OrbitValueObservationPipeline<
         Output
@@ -484,7 +485,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
       definition: OrbitValueObservationDefinition(
         regionSource: definition.regionSource,
         fetch: definition.fetch,
-        refetchController: definition.refetchController,
+        refetchController: refetchController ?? definition.refetchController,
         makePipeline: { derive(definition.makePipeline()) }
       )
     )
@@ -633,14 +634,7 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
   public func refetching<Controller: OrbitValueObservationRefetchController>(
     _ controller: Controller
   ) -> Self {
-    Self(
-      definition: OrbitValueObservationDefinition(
-        regionSource: definition.regionSource,
-        fetch: definition.fetch,
-        refetchController: controller,
-        makePipeline: definition.makePipeline
-      )
-    )
+    mapPipeline(refetchController: controller) { $0 }
   }
 
   /// Skips fetching after committed transactions for which `predicate` returns `false`, using the
