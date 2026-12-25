@@ -6,8 +6,14 @@
   /// writes use a separate fixed set of writable connections. ``concurrentWrite(_:)`` uses `BEGIN CONCURRENT`; reads and concurrent
   /// writes may overlap, and writes that modify distinct rows may commit concurrently. Turso
   /// reports a conflict between overlapping writes as a ``SQLiteError``; the driver rolls the
-  /// failed transaction back but does not replay its body. ``write(_:)`` is a barrier for every
-  /// access through this pool and uses `BEGIN IMMEDIATE`.
+  /// failed transaction back but does not replay its body.
+  ///
+  /// ``read(_:)`` runs a read transaction on one of the reader connections. It may overlap
+  /// concurrent writes already in flight and sees a consistent Turso snapshot; a read begun after
+  /// an awaited write completes observes that write. ``write(_:)`` is a barrier for every access
+  /// through this pool and uses `BEGIN IMMEDIATE`: it runs after every earlier pool access has
+  /// finished, and requests issued after it wait behind it until it completes. Use it for schema
+  /// work or another operation that must not overlap concurrent transactions.
   ///
   /// ```swift
   /// let driver = try TursoPool(path: .file(url))
@@ -76,6 +82,9 @@
     }
 
     /// Runs `body` with one reader connection outside a transaction.
+    ///
+    /// The access may overlap concurrent writes already in flight. ``read(_:)`` is this access
+    /// with a read transaction around `body`.
     public func readWithoutTransaction<Result: Sendable>(
       _ body: sending (borrowing SQLiteReadConnection) throws -> Result
     ) async throws -> Result {
@@ -95,7 +104,9 @@
     /// Runs `body` with one writer connection outside a transaction.
     ///
     /// The access is a barrier so a nested immediate transaction and schema-oriented statements
-    /// cannot overlap another pool access.
+    /// cannot overlap another pool access: it runs after every earlier pool access has finished,
+    /// and requests issued after it wait behind it until it completes. ``write(_:)`` is this
+    /// access with an immediate transaction around `body`.
     public func writeWithoutTransaction<Result: Sendable>(
       _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
     ) async throws -> Result {
@@ -134,7 +145,8 @@
     }
 
     /// Runs `body` as a barrier with one writer connection outside a transaction, blocking the
-    /// calling thread.
+    /// calling thread. ``writeBlocking(_:)`` is this access with an immediate transaction around
+    /// `body`.
     public func writeWithoutTransactionBlocking<Result: Sendable>(
       _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
     ) throws -> Result {

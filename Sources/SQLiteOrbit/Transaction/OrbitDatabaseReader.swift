@@ -13,19 +13,27 @@
 public protocol OrbitDatabaseReader: Sendable {
   /// Runs `body` in a read transaction.
   ///
-  /// The transaction sees one consistent snapshot for its whole duration.
+  /// The transaction sees one consistent snapshot for its whole duration. Which writes that
+  /// snapshot includes, and what the read waits for, is the conforming type's to document. The
+  /// default implementation is ``readWithoutTransaction(_:)`` with a transaction around `body`, so
+  /// the read is admitted the way the type documents for that method.
   ///
   /// - Parameter body: Receives the transaction. It cannot escape the call.
   /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, or a ``SQLiteError`` when the transaction cannot be opened.
+  /// - Throws: Whatever `body` threw, a ``SQLiteError`` when the transaction cannot be opened, or
+  ///   `CancellationError` when the task was cancelled while waiting or running.
   func read<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadTransaction) throws -> Result
   ) async throws -> Result
 
   /// Runs `body` in a read transaction, blocking the calling thread until it finishes.
   ///
-  /// - Important: Never call this from a task. Blocking a thread of Swift's cooperative pool
-  ///   starves the machinery the rest of the database runs on.
+  /// The default implementation is ``readWithoutTransactionBlocking(_:)`` with a transaction
+  /// around `body`, so the read is admitted the way the conforming type documents for that method.
+  ///
+  /// - Important: Never call this from a task, and never from inside another access on this
+  ///   database: the nested access may wait for a connection the outer one still holds. Blocking a
+  ///   thread of Swift's cooperative pool starves the machinery the rest of the database runs on.
   ///
   /// - Parameter body: Receives the transaction. It cannot escape the call.
   /// - Returns: Whatever `body` returned.
@@ -50,7 +58,8 @@ public protocol OrbitDatabaseReader: Sendable {
   ///
   /// - Parameter body: Receives the connection. It cannot escape the call.
   /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, or a ``SQLiteError`` when a statement fails.
+  /// - Throws: Whatever `body` threw, a ``SQLiteError`` when a statement fails, or
+  ///   `CancellationError` when the task was cancelled while waiting or running.
   func readWithoutTransaction<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadConnection) throws -> Result
   ) async throws -> Result
@@ -58,8 +67,9 @@ public protocol OrbitDatabaseReader: Sendable {
   /// Runs `body` with a connection that reads outside a transaction, blocking the calling thread
   /// until it finishes.
   ///
-  /// - Important: Never call this from a task. Blocking a thread of Swift's cooperative pool
-  ///   starves the machinery the rest of the database runs on.
+  /// - Important: Never call this from a task, and never from inside another access on this
+  ///   database: the nested access may wait for a connection the outer one still holds. Blocking a
+  ///   thread of Swift's cooperative pool starves the machinery the rest of the database runs on.
   ///
   /// ```swift
   /// let integrity = try database.readWithoutTransactionBlocking { connection in
@@ -76,28 +86,14 @@ public protocol OrbitDatabaseReader: Sendable {
 }
 
 extension OrbitDatabaseReader {
-  /// Runs `body` in a read transaction, which sees one consistent snapshot for its whole
-  /// duration.
-  ///
-  /// - Parameter body: Receives the transaction. It cannot escape the call.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, a ``SQLiteError``, or `CancellationError` when the task was
-  ///   cancelled while waiting or running.
+  // A transactional access is the non-transactional one with a transaction around `body`, so a
+  // conforming type decides how accesses are admitted in one place.
   public func read<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadTransaction) throws -> Result
   ) async throws -> Result {
     try await readWithoutTransaction { try $0.transaction(body) }
   }
 
-  /// Runs `body` in a read transaction, blocking the calling thread until it finishes.
-  ///
-  /// - Important: Never call this from a task, and never from inside another access on this
-  ///   database: the nested access may wait for a connection the outer one still holds. Blocking a
-  ///   thread of Swift's cooperative pool starves the machinery the rest of the database runs on.
-  ///
-  /// - Parameter body: Receives the transaction. It cannot escape the call.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, or a ``SQLiteError``.
   public func readBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteReadTransaction) throws -> Result
   ) throws -> Result {
@@ -119,20 +115,27 @@ public protocol OrbitDatabaseWriter: OrbitDatabaseReader {
   ///
   /// A `body` that throws rolls the transaction back, so nothing it wrote is kept.
   /// The write waits for earlier accesses through this database writer to finish and prevents
-  /// later accesses through it from beginning until the transaction completes.
+  /// later accesses through it from beginning until the transaction completes. The default
+  /// implementation is ``writeWithoutTransaction(_:)`` with a transaction around `body`, so the
+  /// write is admitted the way the conforming type documents for that method.
   ///
   /// - Parameter body: Receives the transaction. It cannot escape the call.
   /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, or a ``SQLiteError`` when the transaction cannot be opened
-  ///   or committed.
+  /// - Throws: Whatever `body` threw, a ``SQLiteError`` when the transaction cannot be opened or
+  ///   committed, or `CancellationError` when the task was cancelled while waiting or running.
   func write<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
   ) async throws -> Result
 
   /// Runs `body` in a barrier write transaction, blocking the calling thread until it finishes.
   ///
-  /// - Important: Never call this from a task. Blocking a thread of Swift's cooperative pool
-  ///   starves the machinery the rest of the database runs on.
+  /// The default implementation is ``writeWithoutTransactionBlocking(_:)`` with a transaction
+  /// around `body`, so the write is admitted the way the conforming type documents for that
+  /// method.
+  ///
+  /// - Important: Never call this from a task, and never from inside another access on this
+  ///   database: the nested access may wait for a connection the outer one still holds. Blocking a
+  ///   thread of Swift's cooperative pool starves the machinery the rest of the database runs on.
   ///
   /// - Parameter body: Receives the transaction. It cannot escape the call.
   /// - Returns: Whatever `body` returned.
@@ -165,7 +168,8 @@ public protocol OrbitDatabaseWriter: OrbitDatabaseReader {
   ///
   /// - Parameter body: Receives the connection. It cannot escape the call.
   /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, or a ``SQLiteError`` when a statement fails.
+  /// - Throws: Whatever `body` threw, a ``SQLiteError`` when a statement fails, or
+  ///   `CancellationError` when the task was cancelled while waiting or running.
   func writeWithoutTransaction<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteConnection) throws -> Result
   ) async throws -> Result
@@ -178,8 +182,9 @@ public protocol OrbitDatabaseWriter: OrbitDatabaseReader {
   /// any other pragma that `body` changes stays changed on the connection, so restore it before
   /// returning. The access is a barrier like ``writeBlocking(_:)``.
   ///
-  /// - Important: Never call this from a task. Blocking a thread of Swift's cooperative pool
-  ///   starves the machinery the rest of the database runs on.
+  /// - Important: Never call this from a task, and never from inside another access on this
+  ///   database: the nested access may wait for a connection the outer one still holds. Blocking a
+  ///   thread of Swift's cooperative pool starves the machinery the rest of the database runs on.
   ///
   /// ```swift
   /// try database.writeWithoutTransactionBlocking { connection in
@@ -196,28 +201,12 @@ public protocol OrbitDatabaseWriter: OrbitDatabaseReader {
 }
 
 extension OrbitDatabaseWriter {
-  /// Runs `body` in a write transaction as a barrier, committing it when `body` returns and
-  /// rolling it back when `body` throws.
-  ///
-  /// - Parameter body: Receives the transaction. It cannot escape the call.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, a ``SQLiteError``, or `CancellationError` when the task was
-  ///   cancelled while waiting or running.
   public func write<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
   ) async throws -> Result {
     try await writeWithoutTransaction { try $0.transaction(body) }
   }
 
-  /// Runs `body` in a write transaction, blocking the calling thread until it finishes.
-  ///
-  /// - Important: Never call this from a task, and never from inside another access on this
-  ///   database: the nested access may wait for a connection the outer one still holds. Blocking a
-  ///   thread of Swift's cooperative pool starves the machinery the rest of the database runs on.
-  ///
-  /// - Parameter body: Receives the transaction. It cannot escape the call.
-  /// - Returns: Whatever `body` returned.
-  /// - Throws: Whatever `body` threw, or a ``SQLiteError``.
   public func writeBlocking<Result: Sendable>(
     _ body: sending (borrowing SQLiteWriteTransaction) throws -> Result
   ) throws -> Result {

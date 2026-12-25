@@ -5,6 +5,11 @@
 /// small file database where one connection is plenty. ``SQLitePool`` is the choice when
 /// reads should run concurrently.
 ///
+/// Every access runs on the driver's one connection, one at a time. ``read(_:)`` and ``write(_:)``
+/// are ``readWithoutTransaction(_:)`` and ``writeWithoutTransaction(_:)`` with a transaction
+/// around their body. A blocking access made from inside another access on this driver waits for
+/// the connection the outer one still holds.
+///
 /// ```swift
 /// let driver = try SQLiteQueue(path: ":memory:")
 /// try await driver.write { transaction in
@@ -94,7 +99,7 @@ public final class SQLiteQueue: OrbitDatabaseWriter, OrbitObservableDatabase {
   /// calling thread until it finishes.
   ///
   /// - Important: Never call this from a task, and never from inside another access on this
-  ///   driver.
+  ///   driver: the nested access waits for the connection the outer one still holds.
   ///
   /// ```swift
   /// let mode = try driver.readWithoutTransactionBlocking { connection in
@@ -117,7 +122,7 @@ public final class SQLiteQueue: OrbitDatabaseWriter, OrbitObservableDatabase {
   /// calling thread until it finishes.
   ///
   /// - Important: Never call this from a task, and never from inside another access on this
-  ///   driver.
+  ///   driver: the nested access waits for the connection the outer one still holds.
   ///
   /// ```swift
   /// try driver.writeWithoutTransactionBlocking { connection in
