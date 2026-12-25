@@ -1110,32 +1110,18 @@ private final class OrbitValueObservationDefinition<Value: Sendable>: Sendable {
     for database: any OrbitObservableDatabase
   ) throws -> OrbitValueObservationRuntime<Value> {
     let identifier = ObjectIdentifier(database)
-    if let existing = activeRuntime(for: identifier) { return existing }
+    if let existing = runtimes.withLock({ $0[identifier]?.active }) { return existing }
 
     let candidate = OrbitValueObservationRuntime(definition: self, database: database)
     try candidate.install()
 
     let selected = runtimes.withLock { runtimes in
-      if let existing = runtimes[identifier]?.value, existing.isActive {
-        return existing
-      }
+      if let existing = runtimes[identifier]?.active { return existing }
       runtimes[identifier] = WeakRuntime(value: candidate)
       return candidate
     }
     if selected !== candidate { candidate.stop() }
     return selected
-  }
-
-  private func activeRuntime(
-    for identifier: ObjectIdentifier
-  ) -> OrbitValueObservationRuntime<Value>? {
-    runtimes.withLock { runtimes in
-      guard let runtime = runtimes[identifier]?.value, runtime.isActive else {
-        runtimes.removeValue(forKey: identifier)
-        return nil
-      }
-      return runtime
-    }
   }
 }
 
@@ -1187,12 +1173,10 @@ private final class OrbitValueObservationRuntime<Value: Sendable>:
   }
 
   private let database: any OrbitObservableDatabase
-  private let regionSource: OrbitValueObservationRegionSource
+  private let definition: OrbitValueObservationDefinition<Value>
   /// The region every fetch reads, once it is known. It belongs to the runtime rather than to the
   /// observation, because the same observation subscribed to two databases is two schemas.
   private let constantRegion: Lock<OrbitDatabaseRegion?>
-  private let fetchPayload: OrbitValueObservationFetch
-  private let refetchController: any OrbitValueObservationRefetchController
   private let pipeline: OrbitValueObservationPipeline<Value>
   private var events: [OrbitValueObservationEventHandler] { pipeline.events }
   private let state: Lock<State>
@@ -1207,10 +1191,8 @@ private final class OrbitValueObservationRuntime<Value: Sendable>:
     database: any OrbitObservableDatabase
   ) {
     self.database = database
-    self.regionSource = definition.regionSource
+    self.definition = definition
     self.constantRegion = Lock(definition.regionSource.region)
-    self.fetchPayload = definition.fetch
-    self.refetchController = definition.refetchController
     self.pipeline = definition.makePipeline()
     self.state = Lock(State(observedRegion: definition.regionSource.region))
   }
@@ -1220,14 +1202,16 @@ private final class OrbitValueObservationRuntime<Value: Sendable>:
   ) throws -> OrbitValueObservationFetchOutput {
     try externalTracking.capture {
       var constantRegion = self.constantRegion.withLock { $0 }
-      if constantRegion == nil, let resolve = regionSource.resolve {
+      if constantRegion == nil, let resolve = definition.regionSource.resolve {
         constantRegion = try resolve(transaction)
         self.constantRegion.withLock { [constantRegion] in $0 = $0 ?? constantRegion }
       }
-      if let constantRegion { return (try fetchPayload(transaction), constantRegion) }
+      if let constantRegion { return (try definition.fetch(transaction), constantRegion) }
       let recorder = OrbitDatabaseRegionRecorder()
-      let payload = try transaction.withObservation(recorder) { try fetchPayload(transaction) }
-      if regionSource.isConstant {
+      let payload = try transaction.withObservation(recorder) {
+        try definition.fetch(transaction)
+      }
+      if definition.regionSource.isConstant {
         self.constantRegion.withLock { $0 = $0 ?? recorder.readRegion }
       }
       return (payload, recorder.readRegion)
@@ -1468,7 +1452,8 @@ private final class OrbitValueObservationRuntime<Value: Sendable>:
     guard let (invalidationRevision, isInitial) = start else { return }
     let driver = WeakRefetchDriver(value: self, isInitial: isInitial)
     let controller: any OrbitValueObservationRefetchController =
-      isInitial ? OrbitImmediateValueObservationRefetchController.immediate : refetchController
+      isInitial
+      ? OrbitImmediateValueObservationRefetchController.immediate : definition.refetchController
     Task { [weak self] in
       let context = OrbitValueObservationRefetchContext(driver: driver)
       await controller.refetch(using: consume context)
@@ -1761,6 +1746,10 @@ private final class OrbitValueObservationRuntime<Value: Sendable>:
 
 private struct WeakRuntime<Value: Sendable>: OrbitDatabaseTransactionObserver {
   weak var value: OrbitValueObservationRuntime<Value>?
+
+  var active: OrbitValueObservationRuntime<Value>? {
+    value.flatMap { $0.isActive ? $0 : nil }
+  }
 
   func databaseDidChange(in region: OrbitDatabaseRegion) {
     value?.databaseDidChange(in: region)
