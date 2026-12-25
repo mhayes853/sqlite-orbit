@@ -61,10 +61,6 @@ final class SQLiteStatementCache {
   // as an empty query. A statement that may write is refused when `requiresReadOnly` is set, before
   // anything is derived from it.
 
-  func prepare(_ sql: String, requiresReadOnly: Bool) throws -> SQLiteCompiledStatement? {
-    try prepare(sql, flags: 0, requiresReadOnly: requiresReadOnly)
-  }
-
   // Also returns the loan the statement is checked back in under, which carries the SQL's text: a
   // statement found in the cache brings its text along with it, so reusing a statement never joins
   // the query's text anew.
@@ -148,9 +144,9 @@ final class SQLiteStatementCache {
     return (statement, loan)
   }
 
-  private func prepare(
+  func prepare(
     _ sql: String,
-    flags: UInt32,
+    flags: UInt32 = 0,
     requiresReadOnly: Bool
   ) throws -> SQLiteCompiledStatement? {
     let (statement, authorizations) = try authorizer.recordingAuthorizations {
@@ -181,7 +177,7 @@ final class SQLiteStatementCache {
   }
 
   func refreshedMetadata(for statement: OpaquePointer, sql: String) -> SQLiteCompiledStatement? {
-    guard var probe = try? prepare(sql, flags: 0, requiresReadOnly: false) else { return nil }
+    guard var probe = try? prepare(sql, requiresReadOnly: false) else { return nil }
     _ = library.pointee.statements.execution.finalize(probe.pointer)
     probe.pointer = statement
     return probe
@@ -220,13 +216,7 @@ final class SQLiteStatementCache {
   private func evictLeastRecentlyUsed() {
     guard
       let oldest = idle.indices.min(by: { idle[$0].value.lastUse < idle[$1].value.lastUse })
-    else {
-      if let hot {
-        _ = library.pointee.statements.execution.finalize(hot.entry.statement.pointer)
-        self.hot = nil
-      }
-      return
-    }
+    else { return finalizeIdle() }
     let (_, evicted) = idle.remove(at: oldest)
     _ = library.pointee.statements.execution.finalize(evicted.statement.pointer)
   }
@@ -345,13 +335,11 @@ final class SQLiteStatementCache {
     // that copy until a statement steps into the schema cookie that changed. Stepping one here
     // means the statements the cache compiles next, and the regions derived from queries, see the
     // schema this transaction reads rather than the one the connection last loaded.
-    let statement = try? library.pointee.prepare(
+    try? SQLiteConnection.execute(
       "SELECT 1 FROM sqlite_schema LIMIT 0",
-      on: connection
+      on: connection,
+      library: library
     )
-    guard let statement else { return }
-    defer { _ = library.pointee.statements.execution.finalize(statement) }
-    _ = library.pointee.statements.execution.step(statement)
   }
 
   func changedRegion(after authorizations: [SQLiteRawAuthorization]) -> OrbitDatabaseRegion {
@@ -480,10 +468,7 @@ enum SQLiteControlStatement: Int, CaseIterable {
   }
 
   var isFlagPragma: Bool {
-    switch self {
-    case .queryOnly, .writable: true
-    default: false
-    }
+    self == .queryOnly || self == .writable
   }
 }
 
