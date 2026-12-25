@@ -36,8 +36,9 @@ extension OrbitFetchSource {
   }
 }
 
-/// The identity of an observation declaration, either the observation's definition or an explicit
-/// value supplied by a caller whose declaration rebuilds the observation.
+/// The identity of an observation declaration: the observation's definition, or a value that stands
+/// for it. A request is such a value, and so is the explicit one a caller supplies when its
+/// declaration rebuilds the observation.
 enum OrbitFetchObservationIdentity: Hashable, Sendable {
   case intrinsic(OrbitValueObservationIdentity)
   case explicit(type: ObjectIdentifier, value: OrbitAnyHashableSendable)
@@ -58,30 +59,16 @@ enum OrbitFetchObservationIdentity: Hashable, Sendable {
 /// describes the same read delivered differently, which the storage handles by swapping the
 /// scheduler in rather than by observing again.
 struct OrbitFetchSourceID: Hashable, Sendable {
-  private enum Input: Hashable, Sendable {
-    case request(OrbitFetchRequestID)
-    case observation(OrbitFetchObservationIdentity)
-  }
-
   private let database: ObjectIdentifier?
-  private let input: Input
-
-  var requestID: OrbitFetchRequestID? {
-    guard case .request(let id) = input else { return nil }
-    return id
-  }
-
-  private init(input: Input, database: (any OrbitObservableDatabase)?) {
-    self.database = database.map { ObjectIdentifier($0) }
-    self.input = input
-  }
+  let identity: OrbitFetchObservationIdentity
 
   init(request: some OrbitFetchKeyRequest, database: (any OrbitObservableDatabase)?) {
-    self.init(input: .request(OrbitFetchRequestID(request)), database: database)
+    self.init(observation: OrbitFetchObservationIdentity(request), database: database)
   }
 
   init(observation: OrbitFetchObservationIdentity, database: (any OrbitObservableDatabase)?) {
-    self.init(input: .observation(observation), database: database)
+    self.database = database.map { ObjectIdentifier($0) }
+    self.identity = observation
   }
 }
 
