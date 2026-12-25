@@ -1,19 +1,10 @@
-/// Whether a subscriber is still subscribed, shared by every copy of it.
-///
-/// A publication takes its recipients from the registry and a scheduler can run their callbacks
-/// long afterwards, so cancellation has to be recognized again at the moment a callback would run.
-final class OrbitValueObservationSubscriberLifetime: Sendable {
-  private let isCancelled = Lock(false)
-
-  var isSubscribed: Bool { self.isCancelled.withLock { !$0 } }
-
-  func cancel() {
-    self.isCancelled.withLock { $0 = true }
-  }
-}
-
 struct OrbitValueObservationSubscriber<Value: Sendable>: Sendable {
-  let lifetime = OrbitValueObservationSubscriberLifetime()
+  /// Finished once the subscriber is unsubscribed, and shared by every copy of it.
+  ///
+  /// A publication takes its recipients from the registry and a scheduler can run their callbacks
+  /// long afterwards, so cancellation has to be recognized again at the moment a callback would
+  /// run.
+  let cancellation = OneShot<Void>()
   let scheduler: any OrbitValueObservationScheduler
   let onError: @Sendable (any Error) -> Void
   let onUpdate: @Sendable (OrbitValueObservationUpdate<Value>) -> Void
@@ -22,10 +13,10 @@ struct OrbitValueObservationSubscriber<Value: Sendable>: Sendable {
     _ event: OrbitValueObservationPublicationEvent<Value>,
     from isolation: isolated (any Actor)?
   ) {
-    guard self.lifetime.isSubscribed else { return }
+    guard self.cancellation.result == nil else { return }
     self.scheduler.schedule(from: isolation) {
-      [lifetime, onError, onUpdate] in
-      guard lifetime.isSubscribed else { return }
+      [cancellation, onError, onUpdate] in
+      guard cancellation.result == nil else { return }
       switch event {
       case .noEmission(let source):
         onUpdate(.noEmission(source: source))
@@ -163,7 +154,7 @@ struct OrbitValueObservationSubscriberRegistry<Value: Sendable>: Sendable {
   /// - Returns: Whether that left the observation with no subscribers at all.
   mutating func remove(_ identifier: UInt64) -> Bool {
     guard let subscriber = self.subscribers.removeValue(identifier) else { return false }
-    subscriber.lifetime.cancel()
+    subscriber.cancellation.finish(.success(()))
     return self.subscribers.isEmpty
   }
 
