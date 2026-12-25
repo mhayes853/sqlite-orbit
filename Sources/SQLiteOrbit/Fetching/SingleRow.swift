@@ -54,19 +54,19 @@
     }
 
     /// The persisted singleton, or its default when no row has been persisted.
-    public var wrappedValue: Value { state.storage.value }
+    public var wrappedValue: Value { state.storage.fetch.value }
 
     /// Returns this property, which exposes its loading and saving operations and state.
     public var projectedValue: Self { self }
 
     /// A read-only view onto the value.
-    public var reader: OrbitFetchReader<Value> { state.storage.reader }
+    public var reader: OrbitFetchReader<Value> { OrbitFetchReader(state.storage.fetch) }
 
     /// Whether a read is in flight.
-    public var isLoading: Bool { state.storage.isLoading }
+    public var isLoading: Bool { state.storage.fetch.isLoading }
 
     /// The error the most recent read failed with, if it failed.
-    public var loadError: (any Error)? { state.storage.loadError }
+    public var loadError: (any Error)? { state.storage.fetch.loadError }
 
     /// Whether one or more saves are in flight.
     public var isSaving: Bool { state.storage.isSaving }
@@ -76,7 +76,7 @@
 
     /// Reads the singleton again.
     public func load() async throws {
-      try await state.storage.load()
+      try await state.storage.fetch.load()
     }
 
     /// Persists a complete replacement for the singleton.

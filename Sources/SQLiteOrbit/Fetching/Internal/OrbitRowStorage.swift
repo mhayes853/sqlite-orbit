@@ -26,11 +26,6 @@
       self.fetch = fetch
     }
 
-    var value: Value { fetch.value }
-    var reader: OrbitFetchReader<Value> { OrbitFetchReader(fetch) }
-    var isLoading: Bool { fetch.isLoading }
-    var loadError: (any Error)? { fetch.loadError }
-
     var isSaving: Bool {
       writeObservers.access()
       return writes.withLock { $0.savesInFlight != 0 }
@@ -39,10 +34,6 @@
     var saveError: (any Error)? {
       writeObservers.access()
       return writes.withLock { $0.saveError }
-    }
-
-    func load() async throws {
-      try await fetch.load()
     }
 
     /// Runs one write against the same database the fetch side resolved.
