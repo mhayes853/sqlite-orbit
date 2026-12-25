@@ -279,15 +279,13 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
   /// Stops observing, keeping the value the observation last produced.
   /// A load token may only detach the generation that it started.
   func detach(generation: UInt64? = nil) {
-    let invalidated = state.withLock { state -> State.ActiveObservation? in
-      guard generation == nil || state.generation == generation else { return nil }
+    replaceObservation { state in
+      guard generation == nil || state.generation == generation else { return false }
       state.observation = nil
       state.database = nil
       state.isDatabaseExplicit = false
-      return state.invalidateObservation()
+      return true
     }
-    guard let invalidated else { return }
-    finish(invalidated)
   }
 
   /// Why one storage is taking over another's source.
@@ -365,7 +363,9 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
     invalidated.subscription?.cancel()
     invalidated.firstResult?.finish(.failure(CancellationError()))
     invalidated.load?.finished.finish(.success(()))
-    publishChange()
+    // Nothing was fetched, so the change is reported here rather than by a delivery.
+    observers.withMutation {}
+    observers.notify()
   }
 
   func startIfNeeded() {
@@ -464,12 +464,6 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
     let outcome = result.map { _ in () }
     accepted.firstResult?.finish(outcome)
     if case .failure = outcome { accepted.load?.finished.finish(outcome) }
-    observers.notify()
-  }
-
-  /// Reports a change that was made directly to the storage rather than delivered by a fetch.
-  private func publishChange() {
-    observers.withMutation {}
     observers.notify()
   }
 }
