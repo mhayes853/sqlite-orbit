@@ -774,27 +774,18 @@ public struct OrbitDatabaseMigrator: Sendable {
     in transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
   ) throws -> Bool {
     // SQLite resolves table names without regard to case, so the lookup does too.
-    return try transaction.fetchOne(
-      """
-      SELECT EXISTS (
-        SELECT 1 FROM sqlite_schema
-        WHERE type = 'table' AND name = \(tableName) COLLATE NOCASE
-      )
-      """
-    ) { $0[0].integerValue != 0 } ?? false
+    try transaction.fetchOne(
+      "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = \(tableName) COLLATE NOCASE"
+    ) { _ in true } ?? false
   }
 
   private func isApplied(
     _ identifier: String,
     in transaction: borrowing SQLiteWriteTransaction
   ) throws -> Bool {
-    return try transaction.fetchOne(
-      """
-      SELECT EXISTS (
-        SELECT 1 FROM \(quote: tableName) WHERE identifier = \(identifier)
-      )
-      """
-    ) { $0[0].integerValue != 0 } ?? false
+    try transaction.fetchOne(
+      "SELECT 1 FROM \(quote: tableName) WHERE identifier = \(identifier)"
+    ) { _ in true } ?? false
   }
 }
 
