@@ -404,20 +404,13 @@ enum FileSystem {
     ///   something other than a directory is in the way, with `EEXIST`.
     static func createDirectory(atPath path: FilePath) throws {
       if mkdir(path.string, 0o777) == 0 { return }
-      switch errno {
-      case EEXIST:
-        break
-      case ENOENT:
-        let parent = path.removingLastComponent()
-        guard parent != path.removingTrailingSlashes(), !parent.isEmpty else {
-          throw UnixDatagramIPCTransport.SystemError.last("mkdir")
-        }
+      if errno == ENOENT, case let parent = path.removingLastComponent(),
+        parent != path.removingTrailingSlashes(), !parent.isEmpty
+      {
         try Self.createDirectory(atPath: parent)
         if mkdir(path.string, 0o777) == 0 { return }
-        guard errno == EEXIST else { throw UnixDatagramIPCTransport.SystemError.last("mkdir") }
-      default:
-        throw UnixDatagramIPCTransport.SystemError.last("mkdir")
       }
+      guard errno == EEXIST else { throw UnixDatagramIPCTransport.SystemError.last("mkdir") }
       guard let status = status(atPath: path, followingSymbolicLink: true) else {
         throw UnixDatagramIPCTransport.SystemError.last("stat")
       }
