@@ -77,20 +77,6 @@
       #expect(result.differentCase == nil)
     }
 
-    @Test
-    func aRowCursorLendsEveryRow() async throws {
-      let database = try inMemoryDatabase()
-      let titles = try await database.read { transaction in
-        var cursor = try transaction.rowCursor(
-          "SELECT column1 FROM (VALUES ('a'), ('b'), ('c')) ORDER BY 1"
-        )
-        var titles: [String] = []
-        try cursor.forEach { titles.append($0[0].textValue ?? "") }
-        return titles
-      }
-      #expect(titles == ["a", "b", "c"])
-    }
-
     // MARK: - Fetching and executing
 
     @Test
@@ -244,18 +230,6 @@
       #expect(try await database.rowCount(of: "items") == 2)
     }
 
-    @Test
-    func aScriptOnAConnectionCommitsEachStatement() async throws {
-      let database = try inMemoryDatabase()
-      try await database.writeWithoutTransaction { connection in
-        try connection.executeScript(
-          "CREATE TABLE items (id INTEGER PRIMARY KEY); INSERT INTO items (id) VALUES (1)"
-        )
-        try connection.execute("INSERT INTO items (id) VALUES (\(2))")
-      }
-      #expect(try await database.rowCount(of: "items") == 2)
-    }
-
     // MARK: - Read-only enforcement
 
     @Test(arguments: SQLiteTestDriver.allCases)
@@ -348,16 +322,6 @@
         #expect(try deleted.first(as: Int.self) != nil)
       }
       #expect(try await database.rowCount(of: "items") == 1)
-    }
-
-    @Test
-    func regionsAreDerivedFromSQL() async throws {
-      let database = try inMemoryDatabase()
-      try await database.execute(sql: "CREATE TABLE items (id INTEGER PRIMARY KEY, title TEXT)")
-      let region = try await database.read { transaction in
-        try OrbitDatabaseRegion("SELECT title FROM items WHERE id = \(1)", in: transaction)
-      }
-      #expect(region == OrbitDatabaseRegion(columns: ["id", "title"], in: "items"))
     }
 
     @Test

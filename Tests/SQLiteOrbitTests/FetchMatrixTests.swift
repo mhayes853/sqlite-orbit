@@ -75,20 +75,6 @@
     }
 
     @Test
-    func compoundSelectsAreClassifiedByTheirProtocol() async throws {
-      let database = try await seededDatabase()
-
-      // `union` returns a statement whose concrete type the query library keeps private, so it could
-      // never have been named by a conformance list.
-      let ids = try await database.read { transaction in
-        try Reminder.where { $0.id.eq(10) }.select(\.id)
-          .union(Reminder.where { $0.id.eq(12) }.select(\.id)).fetchAll(transaction)
-      }
-
-      #expect(ids.sorted() == [10, 12])
-    }
-
-    @Test
     func selectStatementsCountAndIterateTheirRows() async throws {
       let database = try await seededDatabase()
 

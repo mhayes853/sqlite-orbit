@@ -61,6 +61,8 @@ struct OrbitDatabaseValueConvertibleTests {
         return false
       }
     }
+    // Unlike conversion to Double, the numeric accessor also accepts integers.
+    #expect(value.realValue == (value == .real(1) || value == .integer(1) ? 1 : nil))
     #expect(reads(Int.self) == (value.integerValue != nil))
     #expect(reads(UInt8.self) == (value.integerValue != nil))
     #expect(reads(Bool.self) == (value.integerValue != nil))
