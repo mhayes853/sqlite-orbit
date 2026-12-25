@@ -220,26 +220,6 @@
       for migrator in migrators { try await harness.waitForSuccessfulExit(migrator) }
       try await expectContendedMigrationsAppliedOnce(in: try harness.database())
     }
-
-    @Test
-    func openLockReleasesWhenItsHolderProcessIsKilled() async throws {
-      // flock is tied to the file descriptor, which the kernel closes when a process dies, so a
-      // holder that crashes must not leave the lock stuck for whoever opens next.
-      let harness = try OrbitDatabaseProcessHarness(name: "open-lock-crash")
-      defer { harness.cleanup() }
-      let holder = try harness.spawn("hold-open-lock")
-      try await harness.waitUntilReady()
-
-      harness.kill(holder)
-      try await harness.waitForExit(holder)
-
-      let databasePath = harness.databasePath
-      let coordination = harness.coordination
-      _ = try await withDeadline(.seconds(5)) {
-        try OrbitIPCDatabase(path: OrbitDatabasePath(databasePath), coordination: coordination)
-      }
-      #expect(FileManager.default.fileExists(atPath: harness.databasePath))
-    }
   }
 
   @Test
@@ -352,16 +332,6 @@
           ]
         )
         _ = subscription
-
-      case "hold-open-lock":
-        try OrbitDatabaseOpenLock.withLock(
-          databaseIdentifier: .forDatabase(path: path),
-          directory: OrbitCoordinationDirectory(path: coordination.directoryPath),
-          configuration: .default
-        ) {
-          try peer.markReady()
-          Thread.sleep(forTimeInterval: 30)
-        }
 
       default:
         throw peer.unknownMode

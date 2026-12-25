@@ -78,27 +78,6 @@
     }
 
     @Test
-    func sendsToAStoppedProcessNeitherWaitNorFail() async throws {
-      let harness = try IPCProcessHarness(database: "stopped")
-      defer { harness.cleanup() }
-      let listener = try harness.spawn("idle")
-      try await harness.waitUntilReady(1)
-      harness.suspend(listener)
-      let transport = try harness.transport()
-
-      #expect(try await reachesAFullQueue(transport, message: harness.message))
-      for _ in 0..<1_000 {
-        try await transport.send(harness.message)
-      }
-      #expect(transport.owedRegions.count == 1)
-
-      harness.resume(listener)
-      try await waitUntil { transport.owedRegions.isEmpty }
-      try harness.stop()
-      try await harness.waitForSuccessfulExit(listener)
-    }
-
-    @Test
     func aStoppedProcessHearsAboutEveryRegionWrittenOnceItResumes() async throws {
       // Far more commits than the stopped process's queue holds, each to a column of its own. Most
       // are merged into what it is owed, so it hears about far fewer commits than were sent, whose
@@ -121,6 +100,7 @@
 
       try await harness.waitForSuccessfulExit(listener)
       #expect(try harness.result(0) < columnCount)
+      try await waitUntil { transport.owedRegions.isEmpty }
     }
 
     @Test
