@@ -10,31 +10,7 @@
 
   @Suite(.libraryHooks)
   struct OrbitDatabaseMigratorTests {
-    // MARK: - Order
-
-    @Test(arguments: SQLiteTestDriver.allCases, [false, true])
-    func migrationsRunOnceInRegistrationOrder(
-      _ kind: SQLiteTestDriver,
-      isBlocking: Bool
-    ) async throws {
-      try await kind.withDatabase { driver in
-        let migrator = loggingMigrator(["one", "two", "three"])
-        #expect(migrator.migrations == ["one", "two", "three"])
-
-        for _ in 0..<2 {
-          if isBlocking {
-            try migrator.migrateBlocking(driver)
-          } else {
-            try await migrator.migrate(driver)
-          }
-        }
-
-        #expect(try await log(in: driver) == ["one", "two", "three"])
-        #expect(
-          try await driver.read { try migrator.appliedMigrations($0) } == ["one", "two", "three"]
-        )
-      }
-    }
+    // MARK: - Registration and repeated migrations
 
     @Test(arguments: SQLiteTestDriver.allCases, [false, true])
     func migratingAnUpToDateDatabaseWritesAndAnnouncesNothing(
@@ -101,7 +77,7 @@
     // MARK: - Targets
 
     @Test(arguments: SQLiteTestDriver.allCases, [false, true])
-    func migratingUpToATargetStopsAfterIt(
+    func migrationsRunOnceInOrderUpToTheRequestedTarget(
       _ kind: SQLiteTestDriver,
       isBlocking: Bool
     ) async throws {
@@ -133,6 +109,9 @@
 
         try await migrate()
         #expect(try await log(in: driver) == ["one", "two", "three"])
+        #expect(
+          try await driver.read { try migrator.appliedMigrations($0) } == ["one", "two", "three"]
+        )
       }
     }
 
@@ -887,6 +866,7 @@
       try await kind.withDatabase { driver in
         let migrator = loggingMigrator(["one", "two"])
 
+        #expect(try await driver.read { try migrator.hasSchemaChanges($0) } == false)
         let fromRead = try await driver.read { try inspectedStatus(of: migrator, in: $0) }
         let fromConnection = try await driver.readWithoutTransaction { connection in
           try inspectedStatus(of: migrator, in: connection)
@@ -980,22 +960,6 @@
 
     // MARK: hasSchemaChanges
 
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func hasSchemaChangesIsFalseOnAFreshDatabaseAndOnAnUpToDateOne(
-      _ kind: SQLiteTestDriver
-    ) async throws {
-      try await kind.withDatabase { driver in
-        let migrator = loggingMigrator(["one", "two"])
-
-        // Nothing has been applied yet, so there is nothing to compare.
-        #expect(try await driver.read { try migrator.hasSchemaChanges($0) } == false)
-
-        try await migrator.migrate(driver)
-
-        #expect(try await driver.read { try migrator.hasSchemaChanges($0) } == false)
-      }
-    }
-
     @Test(
       arguments: SQLiteTestDriver.allCases,
       [["one", "three"], ["one", "two renamed", "three"]]
@@ -1005,7 +969,9 @@
       identifiers: [String]
     ) async throws {
       try await kind.withDatabase { driver in
-        try await loggingMigrator(["one", "two", "three"]).migrate(driver)
+        let original = loggingMigrator(["one", "two", "three"])
+        try await original.migrate(driver)
+        #expect(try await driver.read { try original.hasSchemaChanges($0) } == false)
 
         let changed = loggingMigrator(identifiers)
         #expect(try await driver.read { try changed.hasSchemaChanges($0) })

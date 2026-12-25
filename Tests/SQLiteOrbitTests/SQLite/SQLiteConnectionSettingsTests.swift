@@ -355,9 +355,15 @@
               == SQLiteResultCode.done.rawValue
           )
           #expect(connection.sqlite.connections.isAutocommit(connection.sqliteConnection) == 0)
+          try connection.execute("INSERT INTO lists VALUES (1)")
         }
 
-        #expect(try await driver.write { try $0.fetchOne(foreignKeys, as: Int.self) } == 1)
+        try await driver.write { transaction in
+          #expect(try transaction.fetchOne(foreignKeys, as: Int.self) == 1)
+          try transaction.execute("INSERT INTO lists VALUES (2)")
+        }
+        let ids = try await driver.read { try $0.fetchAll("SELECT id FROM lists", as: Int.self) }
+        #expect(ids == [2])
       }
     }
 

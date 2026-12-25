@@ -94,37 +94,6 @@
     }
 
     @Test(arguments: SQLiteTestDriver.allCases)
-    func transactionLeftOpenWhenTheAccessEndsIsRolledBack(_ kind: SQLiteTestDriver) async throws {
-      try await kind.withDatabase(schema: itemsSchema) { driver in
-        try await driver.writeWithoutTransaction { connection in
-          // Native statement execution bypasses the cursor's transaction-scope check.
-          let statement = try connection.transaction { transaction in
-            try #require(
-              try transaction.sqlite.prepare(
-                "SAVEPOINT leftover",
-                on: transaction.sqliteConnection
-              )
-            )
-          }
-          defer { _ = connection.sqlite.statements.execution.finalize(statement) }
-          #expect(
-            connection.sqlite.statements.execution.step(statement)
-              == SQLiteResultCode.done.rawValue
-          )
-          #expect(connection.sqlite.connections.isAutocommit(connection.sqliteConnection) == 0)
-          try connection.execute("INSERT INTO items (id) VALUES (1)")
-        }
-
-        // The connection was handed back with no transaction open, so the next write can begin
-        // one.
-        try await driver.write { transaction in
-          try transaction.execute("INSERT INTO items (id) VALUES (2)")
-        }
-        #expect(try await driver.read { try $0.fetchAll(itemIDs, as: Int.self) } == [2])
-      }
-    }
-
-    @Test(arguments: SQLiteTestDriver.allCases)
     func observersSeeStatementsOutsideATransactionAsCommits(
       _ kind: SQLiteTestDriver
     ) async throws {

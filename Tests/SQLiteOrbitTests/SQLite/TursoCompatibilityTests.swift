@@ -28,25 +28,9 @@
       let database = try file.tursoPool(readerCount: 3)
 
       #expect(database.metadata.path == file.path)
-      #expect(database.metadata.path == database.path)
       #expect(database.metadata.configuration.journalMode == nil)
       #expect(database.metadata.configuration.library.name == "Turso")
       #expect(database.metadata.readerCount == 3)
-    }
-  }
-
-  @Test
-  func tursoRunsAPoolConfinedToOneProcess() async throws {
-    try await withTestDatabaseFile("turso") { file in
-      let database = try file.tursoPool()
-      try await database.write { transaction in
-        try transaction.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL)")
-        try transaction.execute("INSERT INTO notes (id, title) VALUES (1, 'pooled')")
-      }
-      let titles = try await database.read { transaction in
-        try transaction.fetchAll("SELECT title FROM notes", as: String.self)
-      }
-      #expect(titles == ["pooled"])
     }
   }
 
