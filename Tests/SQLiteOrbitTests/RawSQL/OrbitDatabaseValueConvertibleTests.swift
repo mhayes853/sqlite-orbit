@@ -70,7 +70,7 @@ struct OrbitDatabaseValueConvertibleTests {
     #expect(reads(Float.self) == (value == .real(1)))
     #expect(reads(String.self) == (value.textValue != nil))
     #expect(reads([UInt8].self) == (value.blobValue != nil))
-    #expect(reads(Int?.self) == (value.isNull || value.integerValue != nil))
+    #expect(reads(Int?.self) == (value == .null || value.integerValue != nil))
     #if Foundation
       #expect(!reads(Date.self))
       #expect(!reads(UUID.self))

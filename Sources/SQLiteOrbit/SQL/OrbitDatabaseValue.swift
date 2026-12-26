@@ -78,15 +78,6 @@ extension OrbitDatabaseValue: ExpressibleByStringLiteral {
 }
 
 extension OrbitDatabaseValue {
-  /// Whether this is SQL `NULL`.
-  ///
-  /// ```swift
-  /// let isMissing = row[column: "due_date"]?.isNull ?? true
-  /// ```
-  public var isNull: Bool {
-    self == .null
-  }
-
   /// The integer this holds, or `nil` for any other storage class.
   ///
   /// ```swift
