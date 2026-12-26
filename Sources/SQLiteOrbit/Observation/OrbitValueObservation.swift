@@ -321,19 +321,6 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
       tracking(query.allRowsRequest())
     }
 
-    /// Creates an observation that fetches the first tuple a Structured Queries statement
-    /// selects.
-    ///
-    /// - Parameter query: The statement to observe and fetch.
-    /// - Returns: An observation of the first tuple produced by `query`, or `nil`.
-    @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
-    @_disfavoredOverload
-    public static func trackingOne<each QueryValue: QueryRepresentable>(
-      _ query: some Statement<(repeat each QueryValue)>
-    ) -> Self where Value == (repeat (each QueryValue).QueryOutput)? {
-      tracking(query.firstRowRequest())
-    }
-
     /// Creates an observation that fetches every row of a table query.
     ///
     /// ```swift

@@ -1074,8 +1074,6 @@
           .trackingAll(ObservedItem.where { $0.id.eq(2) })
         let tuples: OrbitValueObservation<[(Int, String)]> =
           .trackingAll(ObservedItem.order(by: \.id).select { ($0.id, $0.title) })
-        let firstTuple: OrbitValueObservation<(Int, String)?> =
-          .trackingOne(ObservedItem.order(by: \.id).select { ($0.id, $0.title) })
         let typedTuples: OrbitValueObservation<[(Int, String)]> = .trackingAll(
           #sql("SELECT id, title FROM observed_items ORDER BY id", as: (Int, String).self)
         )
@@ -1110,7 +1108,6 @@
         #expect(try first(firstRow)?.title == "One")
         #expect(try first(filtered).map(\.title) == ["Two"])
         #expect(try first(tuples).map(\.1) == ["One", "Two"])
-        #expect(try first(firstTuple)?.0 == 1)
         #expect(try first(typedTuples).map(\.0) == [1, 2])
         let joinedRows: [(ObservedItem, ObservedGroup)] = try first(joined)
         let firstJoinedRow: (ObservedItem, ObservedGroup)? = try first(firstJoined)
