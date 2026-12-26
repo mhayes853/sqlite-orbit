@@ -158,7 +158,7 @@
     private let base: Base
     private let animation: Animation?
 
-    public init(base: Base, animation: Animation? = .default) {
+    fileprivate init(base: Base, animation: Animation?) {
       self.base = base
       self.animation = animation
     }
