@@ -217,12 +217,6 @@
           "DELETE FROM items WHERE id = \(4) RETURNING id"
         )
         #expect(try deletedOne.first { $0[0].integerValue } == 4)
-        var stopped: [Int64] = []
-        try transaction.execute("UPDATE items SET id = id RETURNING id") { row in
-          stopped.append(row[0].integerValue ?? 0)
-          return .stop
-        }
-        #expect(stopped.count == 1)
         var deleted = try transaction.executeRowCursor(
           "DELETE FROM items WHERE id > 1 RETURNING id",
           cached: true

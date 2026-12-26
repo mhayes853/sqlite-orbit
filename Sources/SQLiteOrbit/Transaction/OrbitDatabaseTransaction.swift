@@ -1,13 +1,14 @@
 /// Controls iteration over the rows returned by a query.
 ///
-/// Returned from the body of ``OrbitDatabaseWriteTransaction/execute(_:_:)`` or
-/// ``OrbitDatabaseRowCursor/forEach(_:)`` to say whether the next row should be read.
+/// Returned from the body of ``OrbitDatabaseRowCursor/forEach(_:)`` to say whether the next row
+/// should be read.
 ///
 /// ```swift
 /// try await database.write { transaction in
-///   try transaction.execute(
+///   var cursor = try transaction.executeRowCursor(
 ///     "INSERT INTO reminders (title) VALUES (\("Get milk")) RETURNING id"
-///   ) { row in
+///   )
+///   try cursor.forEach { row in
 ///     print(row[0].integerValue ?? 0)
 ///     return .stop
 ///   }
@@ -278,32 +279,6 @@ extension OrbitDatabaseWriteTransaction where Self: ~Copyable & ~Escapable {
   @_lifetime(borrow self)
   public borrowing func executeRowCursor(_ sql: SQL) throws -> RowCursor {
     try executeRowCursor(sql, cached: true)
-  }
-
-  /// Runs SQL that may write and lends any returned rows to `body`.
-  ///
-  /// Rows are lent one at a time and `body` decides whether to read the next, so a `RETURNING`
-  /// clause can be consumed without collecting it. SQLite makes every change a `RETURNING`
-  /// statement reports on its first step, so stopping early leaves nothing unwritten.
-  ///
-  /// ```swift
-  /// try transaction.execute(
-  ///   "INSERT INTO reminders (title) VALUES (\("Get milk")) RETURNING id"
-  /// ) { row in
-  ///   print(row[0].integerValue ?? 0)
-  ///   return .next
-  /// }
-  /// ```
-  ///
-  /// - Parameters:
-  ///   - sql: The SQL to run.
-  ///   - body: Receives each returned row and says whether to read the next.
-  /// - Throws: Whatever `body` throws, or a ``SQLiteError`` when the statement fails.
-  public borrowing func execute(
-    _ sql: SQL,
-    _ body: (inout Row) throws -> OrbitDatabaseRowIteration
-  ) throws {
-    try withOrbitCursor(try executeRowCursor(sql, cached: true)) { try $0.forEach(body) }
   }
 }
 

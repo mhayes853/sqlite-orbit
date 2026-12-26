@@ -401,7 +401,7 @@
         // The same SQL run through the transaction while the statement is held gets its own.
         try transaction.execute(
           "INSERT INTO items (a, grp, label) VALUES (?, ?, ?) RETURNING a, label"
-        ) { _ in .next }
+        )
       }
       let inserted = try owner.read {
         try $0.fetchAll("SELECT a FROM items WHERE grp = 'z'", as: Int.self)
