@@ -45,9 +45,8 @@
         try insert.execute(bindings: [.integer(5), .text("y"), .null])
 
         var byGroup = try transaction.prepare("SELECT a, label FROM items WHERE grp = ? ORDER BY a")
-        #expect(
-          try byGroup.fetchAll(bindings: [.text("y")]) { $0[1].textValue } == ["two", "four", nil]
-        )
+        var labels = try byGroup.rowCursor(bindings: [.text("y")])
+        #expect(try labels.collect { $0[1].textValue } == ["two", "four", nil])
         var cursor = try byGroup.rowCursor(bindings: [.text("x")])
         #expect(try cursor.next()?[0].integerValue == 1)
       }

@@ -523,25 +523,6 @@ extension SQLitePreparedStatement {
     return try withOrbitCursor(runCursor()) { try $0.collect(transform) }
   }
 
-  /// Runs the statement with values gathered at runtime and returns a value made from each row.
-  ///
-  /// ```swift
-  /// let titles = try titles.fetchAll(bindings: [.integer(listID)]) { $0[0].textValue ?? "" }
-  /// ```
-  ///
-  /// - Parameters:
-  ///   - bindings: One value for each of the statement's parameters, in order.
-  ///   - transform: Makes a value from a row. The row is only valid for the call.
-  /// - Returns: The values, in the order the rows were returned.
-  /// - Throws: Whatever `transform` throws, or a ``SQLiteError`` when the statement fails or the
-  ///   values do not match ``parameterCount``.
-  public mutating func fetchAll<Element>(
-    bindings: [OrbitDatabaseValue],
-    _ transform: (inout SQLiteRow) throws -> Element
-  ) throws -> [Element] {
-    try withOrbitCursor(try rowCursor(bindings: bindings)) { try $0.collect(transform) }
-  }
-
   /// Runs the statement with the given arguments and returns a value made from the first row, or
   /// `nil` when it returns none.
   ///
