@@ -97,8 +97,6 @@ public struct SQLiteOpenFlags: OptionSet, Hashable, Sendable {
   public static let memory = Self(rawValue: 0x0000_0080)
   /// `SQLITE_OPEN_NOMUTEX`.
   public static let noMutex = Self(rawValue: 0x0000_8000)
-  /// `SQLITE_OPEN_FULLMUTEX`.
-  public static let fullMutex = Self(rawValue: 0x0001_0000)
 }
 
 /// The flags that describe how a statement is prepared.
