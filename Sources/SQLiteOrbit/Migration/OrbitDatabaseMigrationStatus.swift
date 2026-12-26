@@ -1,19 +1,13 @@
 /// A snapshot of registered migrations and the identifiers a database has already applied.
 ///
-/// Obtain a snapshot with ``OrbitDatabaseMigrator/status(in:)`` or construct one from a migration
-/// history supplied by another database implementation. Unknown applied identifiers are retained.
+/// Obtain a snapshot with ``OrbitDatabaseMigrator/status(in:)``. Unknown applied identifiers are
+/// retained.
 public struct OrbitDatabaseMigrationStatus: Hashable, Sendable {
   /// Registered identifiers in migration order.
   public let registeredIdentifiers: [String]
 
   /// Every applied identifier, including identifiers absent from this registration history.
   public let appliedIdentifiers: Set<String>
-
-  /// Creates a snapshot without accessing a database.
-  public init(registeredIdentifiers: [String], appliedIdentifiers: Set<String>) {
-    self.registeredIdentifiers = registeredIdentifiers
-    self.appliedIdentifiers = appliedIdentifiers
-  }
 
   /// Applied registered migrations in registration order.
   public var appliedMigrations: [String] {
