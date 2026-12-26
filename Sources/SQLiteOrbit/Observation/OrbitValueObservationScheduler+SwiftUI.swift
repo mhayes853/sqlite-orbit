@@ -31,7 +31,7 @@
     ///   - base: The main-actor scheduler that decides where callbacks run.
     ///   - transaction: The SwiftUI transaction each scheduled callback runs inside.
     @MainActor
-    public init(base: Base, transaction: Transaction) {
+    fileprivate init(base: Base, transaction: Transaction) {
       self.base = base
       self.storage = Storage(transaction: transaction)
     }
