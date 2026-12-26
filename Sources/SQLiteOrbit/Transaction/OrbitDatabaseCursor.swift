@@ -408,42 +408,6 @@ where Base: ~Copyable & ~Escapable {
   }
 }
 
-/// A cursor that pairs each value with its zero-based offset.
-///
-/// Created by ``OrbitDatabaseCursor/enumerated()``.
-///
-/// ```swift
-/// var numbered = try Reminder.all.fetchCursor(transaction).enumerated()
-/// while let (offset, reminder) = try numbered.next() {
-///   print(offset, reminder.title)
-/// }
-/// ```
-public struct OrbitDatabaseEnumeratedCursor<Base: OrbitDatabaseCursor>:
-  OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable & ~Escapable {
-  /// The value this cursor produces for each row.
-  public typealias Element = (offset: Int, element: Base.Element)
-
-  @usableFromInline
-  internal var base: Base
-  @usableFromInline
-  internal var offset = 0
-
-  @_lifetime(copy base)
-  @usableFromInline
-  internal init(base: consuming Base) {
-    self.base = base
-  }
-
-  /// Advances the cursor and returns the next value, or `nil` when exhausted.
-  @inlinable
-  public mutating func next() throws -> (offset: Int, element: Base.Element)? {
-    guard let value = try base.next() else { return nil }
-    defer { offset += 1 }
-    return (offset: offset, element: value)
-  }
-}
-
 extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
   /// Lazily transforms each value in this cursor.
   ///
@@ -549,22 +513,6 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     while predicate: @escaping (Element) throws -> Bool
   ) -> OrbitDatabasePrefixWhileCursor<Self> {
     OrbitDatabasePrefixWhileCursor(base: consume self, predicate: predicate)
-  }
-
-  /// Lazily pairs each value with its zero-based offset.
-  ///
-  /// ```swift
-  /// var numbered = try Reminder.all.fetchCursor(transaction).enumerated()
-  /// while let (offset, reminder) = try numbered.next() {
-  ///   print(offset, reminder.title)
-  /// }
-  /// ```
-  ///
-  /// - Returns: A cursor over `(offset:element:)` pairs.
-  @_lifetime(copy self)
-  @inlinable
-  public consuming func enumerated() -> OrbitDatabaseEnumeratedCursor<Self> {
-    OrbitDatabaseEnumeratedCursor(base: consume self)
   }
 
   /// Eagerly collects the remaining values into an array.

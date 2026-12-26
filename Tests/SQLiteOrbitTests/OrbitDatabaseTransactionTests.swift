@@ -181,25 +181,6 @@ func databaseCursorsSupportLazySequenceAdapters() async throws {
 
   #expect(prefixedWhileValues == [1, 2])
   #expect(state.visitedRowCount == 3)
-
-  state.visitedRowCount = 0
-  let enumeratedValues = try withTestRead(state) { transaction in
-    var cursor =
-      try transaction.fetchCursor(numbersSQL, as: Int.self)
-      .prefix(2)
-      .enumerated()
-    var offsets: [Int] = []
-    var values: [Int] = []
-    try cursor.forEach { value in
-      offsets.append(value.offset)
-      values.append(value.element)
-    }
-    return (offsets, values)
-  }
-
-  #expect(enumeratedValues.0 == [0, 1])
-  #expect(enumeratedValues.1 == [1, 2])
-  #expect(state.visitedRowCount == 2)
 }
 
 @Test
