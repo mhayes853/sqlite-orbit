@@ -659,26 +659,6 @@ extension SQLitePreparedStatement {
   ) throws -> [Value] {
     try fetchAll(bindings: bindings) { row in try Value(orbitDatabaseRow: row) }
   }
-
-  /// Runs the statement with values gathered at runtime and initializes a value from the first
-  /// row, or returns `nil` when it returns none.
-  ///
-  /// ```swift
-  /// let reminder = try byID.fetchOne(bindings: [.integer(id)], as: Reminder.self)
-  /// ```
-  ///
-  /// - Parameters:
-  ///   - bindings: One value for each of the statement's parameters, in order.
-  ///   - type: The type to initialize from the row.
-  /// - Returns: The value, or `nil` when the run returned no rows.
-  /// - Throws: Whatever the type's row initializer throws, or a ``SQLiteError`` when the
-  ///   statement fails or the values do not match ``parameterCount``.
-  public mutating func fetchOne<Value: ConvertibleFromOrbitDatabaseRow>(
-    bindings: [OrbitDatabaseValue],
-    as type: Value.Type
-  ) throws -> Value? {
-    try fetchOne(bindings: bindings) { row in try Value(orbitDatabaseRow: row) }
-  }
 }
 
 extension SQLitePreparedStatement {

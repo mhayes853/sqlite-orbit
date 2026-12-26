@@ -49,11 +49,7 @@
         #expect(
           try byGroup.fetchAll(bindings: [.text("y")]) { $0[1].textValue } == ["two", "four", nil]
         )
-        #expect(try byGroup.fetchOne(bindings: [.text("x")], as: Int.self) == 1)
         #expect(try byGroup.fetchOne(bindings: [.text("x")]) { $0[1].textValue } == "one")
-        #expect(
-          try byGroup.fetchOne(bindings: [.text("y")], as: Item.self) == Item(a: 2, label: "two")
-        )
         #expect(try byGroup.fetchAll(bindings: [.text("x")], as: Item.self).map(\.a) == [1, 3])
         #expect(
           try byGroup.fetchAll(bindings: [.text("x")], as: Both.self).map(\.source) == [
@@ -426,7 +422,7 @@
         }
         #expect(fetchAll?.primaryCode == .readOnly)
         let fetchOne = #expect(throws: SQLiteError.self) {
-          try insert.fetchOne(bindings: [1, "z", "one"], as: Int.self)
+          try insert.fetchOne(1, "z", "one", as: Int.self)
         }
         #expect(fetchOne?.primaryCode == .readOnly)
         try insert.execute(2, "z", "two")
