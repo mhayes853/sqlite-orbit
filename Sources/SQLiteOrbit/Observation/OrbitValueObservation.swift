@@ -303,24 +303,6 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
   }
 
   #if StructuredQueries
-    /// Creates an observation that fetches every tuple a Structured Queries statement selects.
-    ///
-    /// ```swift
-    /// let rows = OrbitValueObservation.trackingAll(
-    ///   Reminder.order(by: \.id).select { ($0.id, $0.title) }
-    /// )
-    /// ```
-    ///
-    /// - Parameter query: The statement to observe and fetch.
-    /// - Returns: An observation of all tuples produced by `query`.
-    @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
-    @_disfavoredOverload
-    public static func trackingAll<each QueryValue: QueryRepresentable>(
-      _ query: some Statement<(repeat each QueryValue)>
-    ) -> Self where Value == [(repeat (each QueryValue).QueryOutput)] {
-      tracking(query.allRowsRequest())
-    }
-
     /// Creates an observation that fetches every row of a table query.
     ///
     /// ```swift
