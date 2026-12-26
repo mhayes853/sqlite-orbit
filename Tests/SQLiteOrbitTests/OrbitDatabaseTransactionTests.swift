@@ -395,33 +395,13 @@ func databaseCursorsSelectTopKValues() async throws {
   }
   #expect(topTwoEvenFirst == [4, 5])
 
-  state.visitedRowCount = 0
-  let extremes = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).minMaxK(2, by: <)
-  }
-  #expect(extremes.min == [1, 1])
-  #expect(extremes.max == [5, 4])
-  #expect(state.visitedRowCount == 5)
-
-  let reverseExtremes = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).minMaxK(2, by: >)
-  }
-  #expect(reverseExtremes.min == [5, 4])
-  #expect(reverseExtremes.max == [1, 1])
-
   let emptyState = TestDatabaseState()
   let emptyTop = try withTestRead(emptyState) { transaction in
     try transaction.fetchCursor(numbersSQL, as: Int.self).topK(3)
   }
   #expect(emptyTop.isEmpty)
 
-  let emptyExtremes = try withTestRead(emptyState) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).minMaxK(3, by: <)
-  }
-  #expect(emptyExtremes.min.isEmpty)
-  #expect(emptyExtremes.max.isEmpty)
-
-  // The heap has to agree with a full sort for every `k`, on inputs in arbitrary order.
+  // The bounded array has to agree with a full sort for every `k`, on inputs in arbitrary order.
   let seed: UInt64 = 0x5351_4C49_5445
   var generator = CursorTestRandomGenerator(state: seed)
   for _ in 0..<20 {
@@ -433,15 +413,6 @@ func databaseCursorsSelectTopKValues() async throws {
         try transaction.fetchCursor(numbersSQL, as: Int.self).topK(k)
       }
       #expect(top == sorted.suffix(k).reversed(), "seed=\(seed), k=\(k), input=\(values)")
-
-      let extremes = try withTestRead(shuffledState) { transaction in
-        try transaction.fetchCursor(numbersSQL, as: Int.self).minMaxK(k, by: <)
-      }
-      #expect(extremes.min == Array(sorted.prefix(k)), "seed=\(seed), k=\(k), input=\(values)")
-      #expect(
-        extremes.max == sorted.suffix(k).reversed(),
-        "seed=\(seed), k=\(k), input=\(values)"
-      )
     }
   }
 

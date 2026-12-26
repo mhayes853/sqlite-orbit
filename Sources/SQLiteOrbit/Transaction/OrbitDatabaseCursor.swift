@@ -880,35 +880,6 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     }
     return maximums
   }
-
-  /// Returns the `k` smallest and the `k` largest remaining values according to a comparison
-  /// predicate.
-  ///
-  /// The `min` values are ordered from smallest to largest and the `max` values from largest to
-  /// smallest. Both groups draw from the same values, so they overlap when the cursor holds fewer
-  /// than `2 * k` values.
-  ///
-  /// - Parameters:
-  ///   - k: How many values to keep at each end. Must not be negative.
-  ///   - areInIncreasingOrder: Answers whether its first argument sorts before its second.
-  /// - Returns: The `k` smallest and the `k` largest values.
-  /// - Throws: Whatever `areInIncreasingOrder` or ``next()`` throws.
-  @inlinable
-  public consuming func minMaxK(
-    _ k: Int,
-    by areInIncreasingOrder: (Element, Element) throws -> Bool
-  ) throws -> (min: [Element], max: [Element]) {
-    precondition(k >= 0, "Cannot take a negative number of extreme elements from a cursor")
-    guard k > 0 else { return (min: [], max: []) }
-
-    var minimums: [Element] = []
-    var maximums: [Element] = []
-    try forEach { value in
-      try minimums.insert(value, keepingFirst: k, by: areInIncreasingOrder)
-      try maximums.insert(value, keepingFirst: k, by: { try areInIncreasingOrder($1, $0) })
-    }
-    return (min: minimums, max: maximums)
-  }
 }
 
 // MARK: - Structured Queries
