@@ -881,27 +881,6 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     return maximums
   }
 
-  /// Returns the `k` smallest and the `k` largest remaining values.
-  ///
-  /// The `min` values are ordered from smallest to largest and the `max` values from largest to
-  /// smallest. Both groups draw from the same values, so they overlap when the cursor holds fewer
-  /// than `2 * k` values.
-  ///
-  /// ```swift
-  /// var cursor = try Reminder.select(\.id).fetchCursor(transaction)
-  /// let (lowest, highest) = try cursor.minMaxK(3)
-  /// ```
-  ///
-  /// - Parameter k: How many values to keep at each end. Must not be negative.
-  /// - Returns: The `k` smallest and the `k` largest values.
-  /// - Throws: Whatever ``next()`` throws.
-  @inlinable
-  public consuming func minMaxK(
-    _ k: Int
-  ) throws -> (min: [Element], max: [Element]) where Element: Comparable {
-    try minMaxK(k, by: <)
-  }
-
   /// Returns the `k` smallest and the `k` largest remaining values according to a comparison
   /// predicate.
   ///

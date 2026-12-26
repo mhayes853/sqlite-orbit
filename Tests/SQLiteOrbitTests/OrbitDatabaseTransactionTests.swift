@@ -397,7 +397,7 @@ func databaseCursorsSelectTopKValues() async throws {
 
   state.visitedRowCount = 0
   let extremes = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).minMaxK(2)
+    try transaction.fetchCursor(numbersSQL, as: Int.self).minMaxK(2, by: <)
   }
   #expect(extremes.min == [1, 1])
   #expect(extremes.max == [5, 4])
@@ -416,7 +416,7 @@ func databaseCursorsSelectTopKValues() async throws {
   #expect(emptyTop.isEmpty)
 
   let emptyExtremes = try withTestRead(emptyState) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).minMaxK(3)
+    try transaction.fetchCursor(numbersSQL, as: Int.self).minMaxK(3, by: <)
   }
   #expect(emptyExtremes.min.isEmpty)
   #expect(emptyExtremes.max.isEmpty)
@@ -435,7 +435,7 @@ func databaseCursorsSelectTopKValues() async throws {
       #expect(top == sorted.suffix(k).reversed(), "seed=\(seed), k=\(k), input=\(values)")
 
       let extremes = try withTestRead(shuffledState) { transaction in
-        try transaction.fetchCursor(numbersSQL, as: Int.self).minMaxK(k)
+        try transaction.fetchCursor(numbersSQL, as: Int.self).minMaxK(k, by: <)
       }
       #expect(extremes.min == Array(sorted.prefix(k)), "seed=\(seed), k=\(k), input=\(values)")
       #expect(
