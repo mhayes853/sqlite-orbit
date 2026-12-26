@@ -32,17 +32,6 @@ struct RemindersModelTests {
   }
 
   @Test
-  func listDetailPresentsNewReminderForItsList() throws {
-    let list = RemindersList(id: UUID(), title: "Work")
-    let model = RemindersDetailModel(detailType: .list(list))
-
-    model.newReminderButtonTapped()
-
-    #expect(model.reminderForm?.reminder.remindersListID == list.id)
-    #expect(model.reminderForm?.isNew == true)
-  }
-
-  @Test
   func smartListsPresentNewRemindersForTheFirstListExceptCompleted() async throws {
     let database = OrbitDefaultDatabase.current
     let firstList = RemindersList(id: UUID(), position: 0, title: "Personal")
@@ -75,7 +64,7 @@ struct RemindersModelTests {
   }
 
   @Test
-  func listDeepLinkOpensTheList() async throws {
+  func listDeepLinkOpensTheListForNewReminders() async throws {
     let list = RemindersList(id: UUID(), title: "Work")
     try await insertFixture(lists: [list])
     let model = RemindersNavigationModel()
@@ -90,6 +79,10 @@ struct RemindersModelTests {
     #expect(destination.id == list.id)
     #expect(detail.reminderForm == nil)
     #expect(model.errorMessage == nil)
+
+    detail.newReminderButtonTapped()
+    #expect(detail.reminderForm?.reminder.remindersListID == list.id)
+    #expect(detail.reminderForm?.isNew == true)
   }
 
   @Test
