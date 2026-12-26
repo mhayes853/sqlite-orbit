@@ -158,6 +158,15 @@ extension OrbitFetchSection: RandomAccessCollection {
   public subscript(position: Int) -> Element {
     base[elementIndices[position]]
   }
+
+  /// Lends the section's rows when they occupy a single run in the original array.
+  /// For interleaved rows, returns `nil` without calling `body`.
+  public func withContiguousStorageIfAvailable<Result>(
+    _ body: (UnsafeBufferPointer<Element>) throws -> Result
+  ) rethrows -> Result? {
+    guard elementIndices.overflow.isEmpty else { return nil }
+    return try base[elementIndices.range].withContiguousStorageIfAvailable(body)
+  }
 }
 
 extension OrbitFetchSection: Sendable where Element: Sendable, SectionName: Sendable {}

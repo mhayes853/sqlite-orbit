@@ -32,6 +32,20 @@ struct OrbitFetchSectionCollectionTests {
   }
 
   @Test
+  func onlyContiguousSectionsLendTheirSliceOfTheOriginalArray() {
+    let sections = OrbitFetchSectionCollection(grouping: [1, 2, 4, 3]) { $0.isMultiple(of: 2) }
+    func rows<C: Collection>(_ section: C) -> [Int]? where C.Element == Int {
+      section.withContiguousStorageIfAvailable { Array($0) }
+    }
+    #expect(rows(sections[1]) == [2, 4])
+    #expect(rows(sections[0]) == nil)
+    #expect(Array(sections[0]) == [1, 3])
+    #expect(throws: GroupingError.failed) {
+      try sections[1].withContiguousStorageIfAvailable { _ in throw GroupingError.failed }
+    }
+  }
+
+  @Test
   func aThrowingGroupingStopsAtTheFailingElement() {
     var visited: [Int] = []
     #expect(throws: GroupingError.failed) {
