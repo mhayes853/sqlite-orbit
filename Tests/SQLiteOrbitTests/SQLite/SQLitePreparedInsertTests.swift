@@ -518,6 +518,7 @@
       let database = try await remindersDatabase()
       try await database.write { transaction in
         try transaction.insert(Reminder(id: 1, title: "Kept", listID: 1))
+        try transaction.execute("SAVEPOINT outer")
         var insert = try transaction.prepareInsert(Reminder.self)
         let failing = [2, 3, 1, 4].map { Reminder(id: $0, title: "\($0)", listID: 1) }
         #expect(throws: SQLiteError.self) { try insert.execute(contentsOf: failing) }
@@ -539,6 +540,13 @@
             contentsOf: (6...7).lazy.map { Reminder(id: $0, title: "\($0)", listID: 1) }
           ) == 2
         )
+        try transaction.execute("RELEASE outer")
+
+        try transaction.execute("SAVEPOINT discarded")
+        let discarded = [8, 9].map { Reminder(id: $0, title: "\($0)", listID: 1) }
+        #expect(try insert.execute(contentsOf: discarded) == 2)
+        try transaction.execute("ROLLBACK TO discarded")
+        try transaction.execute("RELEASE discarded")
       }
       let ids = try await database.read { try Reminder.all.order(by: \.id).fetchAll($0).map(\.id) }
       #expect(ids == [1, 5, 6, 7])

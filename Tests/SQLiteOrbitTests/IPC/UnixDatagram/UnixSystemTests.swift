@@ -46,6 +46,7 @@
     func bindReplacesADeadSocketAndProbesTellLiveFromDead() throws {
       let path = directory.appending(path: "a.sock").path
       try Self.bindAndClose(path)
+      waitUntilNothingIsBound(at: path)
       #expect(FileManager.default.fileExists(atPath: path))
       #expect(UnixDatagramSocket.probe(path) == .dead)
 

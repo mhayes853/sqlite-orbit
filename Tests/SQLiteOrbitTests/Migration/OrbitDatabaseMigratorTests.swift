@@ -979,7 +979,6 @@
         // instead.
         let secondRun = TestRecorder<String>()
         var changed = makeMigrator()
-        changed.eraseDatabaseOnSchemaChange = true
         changed.registerMigration("Create items") { transaction in
           secondRun.append("Create items")
           try transaction.execute(
@@ -991,6 +990,12 @@
           try transaction.execute("INSERT INTO items (id, title) VALUES (2, 'second')")
         }
 
+        // A changed migration body alone must never authorize data loss.
+        try await changed.migrate(driver)
+        #expect(try await itemsSnapshot(in: driver) == .init(columns: ["id", "title"], ids: [1]))
+        #expect(try await driver.fetchOne(sql: "PRAGMA user_version", as: Int.self) == 7)
+
+        changed.eraseDatabaseOnSchemaChange = true
         try await changed.migrate(driver)
 
         // Detecting the change first migrates a scratch copy of the database to compare against,

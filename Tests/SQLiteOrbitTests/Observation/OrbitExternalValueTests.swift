@@ -221,6 +221,10 @@
       try await values.waitForCount(2)
       #expect(values.values == [1, 2])
       #expect(fetchCount.value == 3)
+
+      // A later successful commit must still be able to switch dependencies.
+      try await driver.execute(sql: "UPDATE settings SET usesSecondary = 1")
+      #expect(values.values == [1, 2, 11])
       _ = subscription
     }
 

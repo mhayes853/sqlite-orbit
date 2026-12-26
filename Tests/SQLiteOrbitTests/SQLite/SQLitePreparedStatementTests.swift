@@ -412,10 +412,17 @@
     @Test
     func readingRunsRefuseAStatementThatMayWrite() throws {
       var owner = try itemsConnection()
+      let sql: SQL = "INSERT INTO items (a, grp, label) VALUES (?, ?, ?) RETURNING a"
+      try owner.read { transaction in
+        for cached in [true, false] {
+          let error = #expect(throws: SQLiteError.self) {
+            _ = try transaction.prepare(sql, cached: cached)
+          }
+          #expect(error?.primaryCode == .readOnly)
+        }
+      }
       try owner.write { transaction in
-        var insert = try transaction.prepare(
-          "INSERT INTO items (a, grp, label) VALUES (?, ?, ?) RETURNING a"
-        )
+        var insert = try transaction.prepare(sql)
         let fetchAll = #expect(throws: SQLiteError.self) {
           try insert.fetchAll(1, "z", "one", as: Int.self)
         }
