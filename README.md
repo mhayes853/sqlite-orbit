@@ -890,7 +890,7 @@ let nextReminder = try Reminder.all.fetchCursor(transaction)
 ```
 
 Terminal operations consume the remaining cursor values. Operations such as `first`, `isEmpty`,
-`contains`, and `allSatisfy` stop as soon as their result is known; reductions
+and `contains` stop as soon as their result is known; reductions
 visit every remaining value. Ask SQLite for `min`, `max`, and other aggregates it can compute.
 
 For the highest or lowest few rows, use `ORDER BY` with `LIMIT` so SQLite can use an index

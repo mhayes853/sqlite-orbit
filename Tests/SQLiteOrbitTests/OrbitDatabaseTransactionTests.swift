@@ -292,14 +292,6 @@ func databaseCursorsSupportTerminalAlgorithms() async throws {
   #expect(containsMatch)
   #expect(state.visitedRowCount == 3)
 
-  state.visitedRowCount = 0
-  let allPositive = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self)
-      .allSatisfy { $0 > 0 }
-  }
-  #expect(allPositive)
-  #expect(state.visitedRowCount == 5)
-
   let sum = try withTestRead(state) { transaction in
     try transaction.fetchCursor(numbersSQL, as: Int.self)
       .reduce(0, +)

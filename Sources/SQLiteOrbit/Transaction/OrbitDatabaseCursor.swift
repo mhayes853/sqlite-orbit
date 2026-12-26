@@ -666,18 +666,6 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     try first(where: predicate) != nil
   }
 
-  /// Returns whether every remaining value matches a predicate.
-  ///
-  /// - Parameter predicate: Answers whether a value is acceptable.
-  /// - Returns: `false` as soon as a value fails, and `true` for an empty cursor.
-  /// - Throws: Whatever `predicate` or ``next()`` throws.
-  @inlinable
-  public consuming func allSatisfy(
-    _ predicate: (Element) throws -> Bool
-  ) throws -> Bool {
-    try !contains { try !predicate($0) }
-  }
-
   /// Returns the number of remaining values.
   ///
   /// Every row is stepped and decoded. `SELECT count(*)` is the cheaper question to ask the
