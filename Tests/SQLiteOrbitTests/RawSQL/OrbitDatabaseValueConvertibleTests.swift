@@ -15,6 +15,20 @@ import Testing
 @Suite
 struct OrbitDatabaseValueConvertibleTests {
   @Test
+  func databaseValueHashingRespectsStorageClassesAndValueEquality() {
+    let bytes = [UInt8](repeating: 0xff, count: 4096)
+    let values: Set<OrbitDatabaseValue> = [
+      .null, .integer(0), .real(-0.0), .text("é"), .blob([]), .blob(bytes)
+    ]
+    #expect(values.count == 6)
+    #expect(values.contains(.real(0.0)))
+    #expect(values.contains(.text("e\u{301}")))
+    #expect(values.contains(.blob([])))
+    #expect(values.contains(.blob([UInt8](repeating: 0xff, count: 4096))))
+    #expect(!values.contains(.blob(bytes + [0])))
+  }
+
+  @Test
   func builtInTypesRoundTripThroughTheirStorageClass() throws {
     try expectRoundTrip(Int.min, .integer(Int64(Int.min)))
     try expectRoundTrip(Int8.min, .integer(-128))

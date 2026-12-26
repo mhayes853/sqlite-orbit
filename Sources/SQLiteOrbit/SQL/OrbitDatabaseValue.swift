@@ -31,6 +31,28 @@ public enum OrbitDatabaseValue: Hashable, Sendable {
 
   /// Raw bytes.
   case blob([UInt8])
+
+  /// Hashes the storage class and its value.
+  public func hash(into hasher: inout Hasher) {
+    switch self {
+    case .null:
+      hasher.combine(SQLiteColumnType.null)
+    case .integer(let value):
+      hasher.combine(SQLiteColumnType.integer)
+      hasher.combine(value)
+    case .real(let value):
+      hasher.combine(SQLiteColumnType.float)
+      hasher.combine(value)
+    case .text(let value):
+      hasher.combine(SQLiteColumnType.text)
+      hasher.combine(value)
+    case .blob(let bytes):
+      hasher.combine(SQLiteColumnType.blob)
+      // Hash the whole buffer in one call. Array's conformance combines each byte separately.
+      hasher.combine(bytes.count)
+      bytes.withUnsafeBytes { hasher.combine(bytes: $0) }
+    }
+  }
 }
 
 extension OrbitDatabaseValue: ExpressibleByNilLiteral {
