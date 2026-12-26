@@ -41,7 +41,7 @@ public struct OrbitFetchSectionCollection<Element, SectionName: Hashable> {
   /// - Parameters:
   ///   - elements: The rows the section holds.
   ///   - sectionName: The name of the section.
-  public init(elements: [Element], sectionName: SectionName) {
+  init(elements: [Element], sectionName: SectionName) {
     self.init(
       elements: elements,
       index: elements.isEmpty
