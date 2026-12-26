@@ -19,7 +19,7 @@
 ///   region: OrbitDatabaseRegion(table: "reminders")
 /// )
 /// // Also start logging commits that touch tags.
-/// try subscription.updateRegion(subscription.region.union(Tag.databaseRegion))
+/// try subscription.updateRegion(subscription.region.union(OrbitDatabaseRegion(Tag.self)))
 /// ```
 public struct OrbitRegionSubscription: Sendable {
   private let storage: Storage

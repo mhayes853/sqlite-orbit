@@ -339,11 +339,6 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   }
 
   extension Table {
-    /// The region containing every column in this table.
-    public static var databaseRegion: OrbitDatabaseRegion {
-      OrbitDatabaseRegion(Self.self)
-    }
-
     /// The region containing a declared column in this table.
     ///
     /// ```swift

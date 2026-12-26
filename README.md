@@ -1903,9 +1903,9 @@ An observer that only cares about part of the database can say so, and change it
 ```swift
 let subscription = try database.subscribe(
   transactionObserver: CommitLogger(),
-  region: Reminder.databaseRegion
+  region: OrbitDatabaseRegion(Reminder.self)
 )
-try subscription.updateRegion(Reminder.databaseRegion.union(Tag.databaseRegion))
+try subscription.updateRegion(OrbitDatabaseRegion(Reminder.self).union(OrbitDatabaseRegion(Tag.self)))
 ```
 
 The region is a lower bound: commits that overlap it are always reported, while commits outside it
@@ -1915,10 +1915,10 @@ made through other handles or by other processes may be skipped. Work performed 
 ```swift
 try await database.write { transaction in
   try performDirectSQLiteRead(transaction.sqliteConnection)
-  transaction.notifyReads(in: Reminder.databaseRegion)
+  transaction.notifyReads(in: OrbitDatabaseRegion(Reminder.self))
 
   try performDirectSQLiteWrite(transaction.sqliteConnection)
-  transaction.notifyChanges(in: Reminder.databaseRegion)
+  transaction.notifyChanges(in: OrbitDatabaseRegion(Reminder.self))
 }
 ```
 
