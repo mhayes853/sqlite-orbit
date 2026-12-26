@@ -28,4 +28,10 @@ where Base: ~Copyable & ~Escapable {
     guard let row = try base.next() else { return nil }
     return try Value(orbitDatabaseRow: row)
   }
+
+  /// Advances past the next row without decoding it, or returns `false` when exhausted.
+  @inlinable
+  public mutating func skip() throws -> Bool {
+    try base.next() != nil
+  }
 }
