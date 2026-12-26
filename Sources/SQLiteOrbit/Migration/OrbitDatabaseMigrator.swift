@@ -699,24 +699,6 @@ public struct OrbitDatabaseMigrator: Sendable {
     try status(in: transaction).appliedMigrations
   }
 
-  /// Returns the registered migrations the database has applied up to the first one it has not.
-  ///
-  /// This differs from ``appliedMigrations(_:)`` only when a migration was applied out of order,
-  /// which only happens when one is registered between two that have already shipped.
-  ///
-  /// ```swift
-  /// let completed = try await database.read { try migrator.completedMigrations($0) }
-  /// ```
-  ///
-  /// - Parameter transaction: A read or write transaction, or a connection.
-  /// - Returns: The identifiers of the leading registered migrations that have all been applied.
-  /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func completedMigrations(
-    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
-  ) throws -> [String] {
-    try status(in: transaction).completedMigrations
-  }
-
   private func hasMigrationsTable(
     in transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
   ) throws -> Bool {

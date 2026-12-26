@@ -1603,7 +1603,6 @@
     let status = try migrator.status(in: transaction)
     #expect(try migrator.appliedIdentifiers(transaction) == status.appliedIdentifiers)
     #expect(try migrator.appliedMigrations(transaction) == status.appliedMigrations)
-    #expect(try migrator.completedMigrations(transaction) == status.completedMigrations)
     return status
   }
 #endif
