@@ -18,53 +18,6 @@ import Testing
 )
 struct OrbitRowMacroTests {
   @Test
-  func rejectsExistingColumnMappings() {
-    assertMacro {
-      """
-      @OrbitRow
-      struct Summary {
-        let id: Int
-        static func orbitColumnName(for keyPath: PartialKeyPath<Self>) -> String? { nil }
-      }
-      """
-    } diagnostics: {
-      """
-      @OrbitRow
-      struct Summary {
-        let id: Int
-        static func orbitColumnName(for keyPath: PartialKeyPath<Self>) -> String? { nil }
-        ┬────────────────────────────────────────────────────────────────────────────────
-        ╰─ 🛑 '@OrbitRow' would duplicate this column mapping; use a handwritten conformance instead
-      }
-      """
-    }
-  }
-
-  @Test
-  func rejectsConditionalMembers() {
-    assertMacro {
-      """
-      @OrbitRow
-      struct Summary {
-        #if FEATURE
-        let id: Int
-        #endif
-      }
-      """
-    } diagnostics: {
-      """
-      @OrbitRow
-      struct Summary {
-        #if FEATURE
-        ╰─ 🛑 '@OrbitRow' does not support conditional members; use a handwritten conformance
-        let id: Int
-        #endif
-      }
-      """
-    }
-  }
-
-  @Test
   func synthesizesNamedReadsAndIgnoresComputedAndStaticProperties() {
     assertMacro {
       """
@@ -239,201 +192,160 @@ struct OrbitRowMacroTests {
   }
 
   @Test
-  func rejectsClasses() {
+  func rejectsDeclarationsItCannotConform() {
     assertMacro {
-      """
+      #"""
       @OrbitRow
-      class Summary {
+      class Reference {
         let id: Int
       }
-      """
-    } diagnostics: {
-      """
       @OrbitRow
-      ┬────────
-      ╰─ 🛑 '@OrbitRow' can only be applied to structs
-      class Summary {
+      struct Conditional {
+        #if FEATURE
         let id: Int
+        #endif
       }
-      """
-    }
-  }
-
-  @Test
-  func requiresExplicitStoredPropertyTypes() {
-    assertMacro {
-      """
       @OrbitRow
-      struct Summary {
-        var id = 0
-      }
-      """
-    } diagnostics: {
-      """
-      @OrbitRow
-      struct Summary {
-        var id = 0
-            ┬─
-            ╰─ 🛑 '@OrbitRow' requires an explicit type for stored property 'id'
-      }
-      """
-    }
-  }
-
-  @Test
-  func rejectsInitializedLetProperties() {
-    assertMacro {
-      """
-      @OrbitRow
-      struct Summary {
-        let id: Int = 0
-      }
-      """
-    } diagnostics: {
-      """
-      @OrbitRow
-      struct Summary {
-        let id: Int = 0
-                    ┬──
-                    ╰─ 🛑 '@OrbitRow' cannot decode a 'let' property with an initializer; remove the initializer or use a handwritten conformance
-      }
-      """
-    }
-  }
-
-  @Test
-  func rejectsPropertyWrappers() {
-    assertMacro {
-      """
-      @OrbitRow
-      struct Summary {
-        @Wrapped var id: Int
-      }
-      """
-    } diagnostics: {
-      """
-      @OrbitRow
-      struct Summary {
-        @Wrapped var id: Int
-        ┬───────
-        ╰─ 🛑 '@OrbitRow' does not support property wrappers or other property attributes; use a handwritten conformance
-      }
-      """
-    }
-  }
-
-  @Test
-  func rejectsDuplicateInitializers() {
-    assertMacro {
-      """
-      @OrbitRow
-      struct Summary {
+      struct Initialized {
         let id: Int
         init(orbitDatabaseRow row: Int) { id = row }
       }
-      """
-    } diagnostics: {
-      """
       @OrbitRow
-      struct Summary {
+      struct Mapped {
+        let id: Int
+        static func orbitColumnName(for keyPath: PartialKeyPath<Self>) -> String? { nil }
+      }
+      """#
+    } diagnostics: {
+      #"""
+      @OrbitRow
+      ┬────────
+      ╰─ 🛑 '@OrbitRow' can only be applied to structs
+      class Reference {
+        let id: Int
+      }
+      @OrbitRow
+      struct Conditional {
+        #if FEATURE
+        ╰─ 🛑 '@OrbitRow' does not support conditional members; use a handwritten conformance
+        let id: Int
+        #endif
+      }
+      @OrbitRow
+      struct Initialized {
         let id: Int
         init(orbitDatabaseRow row: Int) { id = row }
         ┬───────────────────────────────────────────
         ╰─ 🛑 '@OrbitRow' would duplicate this row initializer; use a handwritten conformance instead
       }
-      """
-    }
-  }
-
-  @Test
-  func rejectsInterpolatedColumnNames() {
-    assertMacro {
-      #"""
       @OrbitRow
-      struct Summary {
-        @OrbitColumn("column_\(suffix)") let id: Int
-      }
-      """#
-    } diagnostics: {
-      #"""
-      @OrbitRow
-      struct Summary {
-        @OrbitColumn("column_\(suffix)") let id: Int
-        ┬───────────────────────────────
-        ╰─ 🛑 '@OrbitColumn' requires one string literal column name
+      struct Mapped {
+        let id: Int
+        static func orbitColumnName(for keyPath: PartialKeyPath<Self>) -> String? { nil }
+        ┬────────────────────────────────────────────────────────────────────────────────
+        ╰─ 🛑 '@OrbitRow' would duplicate this column mapping; use a handwritten conformance instead
       }
       """#
     }
   }
 
   @Test
-  func requiresColumnMarkersToBeInsideAnOrbitRow() {
+  func rejectsPropertiesItCannotDecode() {
     assertMacro {
-      """
-      struct Summary {
-        @OrbitColumn("identifier") let id: Int
-      }
-      """
-    } diagnostics: {
-      """
-      struct Summary {
-        @OrbitColumn("identifier") let id: Int
-        ┬─────────────────────────
-        ╰─ 🛑 '@OrbitColumn' requires a stored instance property inside an '@OrbitRow' struct
-      }
-      """
-    }
-  }
-
-  @Test
-  func rejectsColumnMarkersOnComputedProperties() {
-    assertMacro {
-      """
+      #"""
       @OrbitRow
-      struct Summary {
-        @OrbitColumn("identifier") var id: Int { 1 }
+      struct Untyped {
+        var id = 0
       }
-      """
-    } diagnostics: {
-      """
       @OrbitRow
-      struct Summary {
-        @OrbitColumn("identifier") var id: Int { 1 }
-        ┬─────────────────────────
-        ╰─ 🛑 '@OrbitColumn' requires a stored instance property inside an '@OrbitRow' struct
+      struct Constant {
+        let id: Int = 0
       }
-      """
-    }
-  }
-
-  @Test
-  func rejectsMultipleBindingsAndLazyProperties() {
-    assertMacro {
-      """
       @OrbitRow
-      struct Summary {
+      struct Wrapper {
+        @Wrapped var id: Int
+      }
+      @OrbitRow
+      struct Multiple {
         let id: Int, other: Int
       }
       @OrbitRow
-      struct LazySummary {
+      struct Deferred {
         lazy var id: Int = 0
       }
-      """
+      """#
     } diagnostics: {
-      """
+      #"""
       @OrbitRow
-      struct Summary {
+      struct Untyped {
+        var id = 0
+            ┬─
+            ╰─ 🛑 '@OrbitRow' requires an explicit type for stored property 'id'
+      }
+      @OrbitRow
+      struct Constant {
+        let id: Int = 0
+                    ┬──
+                    ╰─ 🛑 '@OrbitRow' cannot decode a 'let' property with an initializer; remove the initializer or use a handwritten conformance
+      }
+      @OrbitRow
+      struct Wrapper {
+        @Wrapped var id: Int
+        ┬───────
+        ╰─ 🛑 '@OrbitRow' does not support property wrappers or other property attributes; use a handwritten conformance
+      }
+      @OrbitRow
+      struct Multiple {
         let id: Int, other: Int
         ┬──────────────────────
         ╰─ 🛑 '@OrbitRow' requires one named property per declaration
       }
       @OrbitRow
-      struct LazySummary {
+      struct Deferred {
         lazy var id: Int = 0
         ┬───────────────────
         ╰─ 🛑 '@OrbitRow' does not support lazy properties; use a handwritten conformance
       }
-      """
+      """#
+    }
+  }
+
+  @Test
+  func rejectsMalformedAndMisplacedColumnMarkers() {
+    assertMacro {
+      #"""
+      @OrbitRow
+      struct Interpolated {
+        @OrbitColumn("column_\(suffix)") let id: Int
+      }
+      @OrbitRow
+      struct Computed {
+        @OrbitColumn("identifier") var id: Int { 1 }
+      }
+      struct Outside {
+        @OrbitColumn("identifier") let id: Int
+      }
+      """#
+    } diagnostics: {
+      #"""
+      @OrbitRow
+      struct Interpolated {
+        @OrbitColumn("column_\(suffix)") let id: Int
+        ┬───────────────────────────────
+        ╰─ 🛑 '@OrbitColumn' requires one string literal column name
+      }
+      @OrbitRow
+      struct Computed {
+        @OrbitColumn("identifier") var id: Int { 1 }
+        ┬─────────────────────────
+        ╰─ 🛑 '@OrbitColumn' requires a stored instance property inside an '@OrbitRow' struct
+      }
+      struct Outside {
+        @OrbitColumn("identifier") let id: Int
+        ┬─────────────────────────
+        ╰─ 🛑 '@OrbitColumn' requires a stored instance property inside an '@OrbitRow' struct
+      }
+      """#
     }
   }
 }

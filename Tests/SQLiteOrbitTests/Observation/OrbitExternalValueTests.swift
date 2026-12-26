@@ -62,11 +62,17 @@
     }
 
     @Test(arguments: MemberMutation.allCases)
-    func aMemberMutationInvalidatesOnlyThatMembersObservers(_ mutation: MemberMutation) {
+    func memberMutationsInvalidateTheMemberAndWholeValueObservers(_ mutation: MemberMutation) {
       guard #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) else { return }
       let filters = OrbitExternalValue(Filters())
       let primaryChanges = TestCounter()
       let secondaryChanges = TestCounter()
+      let wholeChanges = TestCounter()
+      withObservationTracking {
+        _ = filters.value
+      } onChange: {
+        wholeChanges.increment()
+      }
 
       withObservationTracking {
         _ = filters.primary
@@ -84,6 +90,7 @@
       #expect(filters.primary == 2)
       #expect(primaryChanges.value == 1)
       #expect(secondaryChanges.value == 0)
+      #expect(wholeChanges.value == 1)
     }
 
     @Test(arguments: WholeValueMutation.allCases)
@@ -106,29 +113,13 @@
     }
 
     @Test
-    func wholeValueObservationTracksEveryMemberMutation() {
-      guard #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) else { return }
-      let filters = OrbitExternalValue(Filters())
-      let changes = TestCounter()
-
-      withObservationTracking {
-        _ = filters.value
-      } onChange: {
-        changes.increment()
-      }
-
-      filters.secondary = 11
-      #expect(changes.value == 1)
-    }
-
-    @Test
-    func externalValueChangesRefetchAnObservation() async throws {
+    func manuallyImplementedSendableObservableChangesRefetchAnObservation() async throws {
       guard #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) else { return }
       let driver = try SQLiteQueue(path: .memory)
-      let external = OrbitExternalValue(false)
+      let external = LockedObservableFlag(false)
       let changes = TestRecorder<OrbitValueObservationChange<Bool>>()
       let subscription = try OrbitValueObservation<Bool>
-        .tracking { _ in external.value }
+        .tracking(region: .empty) { _ in external.value }
         .subscribe(
           to: driver,
           scheduling: .immediate,
@@ -141,28 +132,6 @@
 
       #expect(changes.values.map(\.value) == [false, true])
       #expect(changes.values.map(\.source) == [.initial, .observable])
-      _ = subscription
-    }
-
-    @Test
-    func manuallyImplementedSendableObservableChangesRefetchAnObservation() async throws {
-      guard #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) else { return }
-      let driver = try SQLiteQueue(path: .memory)
-      let external = LockedObservableFlag(false)
-      let values = TestRecorder<Bool>()
-      let subscription = try OrbitValueObservation<Bool>
-        .tracking(region: .empty) { _ in external.value }
-        .subscribe(
-          to: driver,
-          scheduling: .immediate,
-          onError: { _ in },
-          onChange: { change in values.append(change.value) }
-        )
-
-      external.value = true
-      try await values.waitForCount(2)
-
-      #expect(values.values == [false, true])
       _ = subscription
     }
 
@@ -252,6 +221,10 @@
       try await values.waitForCount(2)
       #expect(values.values == [1, 2])
       #expect(fetchCount.value == 3)
+
+      // A later successful commit must still be able to switch dependencies.
+      try await driver.execute(sql: "UPDATE settings SET usesSecondary = 1")
+      #expect(values.values == [1, 2, 11])
       _ = subscription
     }
 

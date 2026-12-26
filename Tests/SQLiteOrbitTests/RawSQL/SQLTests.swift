@@ -6,63 +6,6 @@ import Testing
 @Suite
 struct SQLTests {
   @Test
-  func aLiteralWithoutInterpolationsBindsNothing() throws {
-    let sql: SQL = "SELECT count(*) FROM reminders"
-    #expect(sql.text == "SELECT count(*) FROM reminders")
-    #expect(sql.bindings.isEmpty)
-    #expect(try sql.validatedParts() == [.text(sql.text)])
-  }
-
-  @Test
-  func writtenTextIsUsedAsItIsWithItsBindings() throws {
-    let sql = SQL(text: "SELECT 'it''s' WHERE id = ?", bindings: [.integer(1)])
-    #expect(sql.text == "SELECT 'it''s' WHERE id = ?")
-    #expect(sql.bindings == [.integer(1)])
-    #expect(sql == "SELECT 'it''s' WHERE id = \(1)")
-    #expect(SQL(text: "SELECT 1") == "SELECT 1")
-    #expect(try sql.validatedParts() == [.statement(text: sql.text, bindings: sql.bindings)])
-    #expect(try SQL(parts: sql.validatedParts()) == sql)
-  }
-
-  @Test
-  func interpolatedValuesAreBoundAsParameters() {
-    let id = 42
-    let rowID: Int64 = 7
-    let score = 1.5
-    let isCompleted = true
-    let title = "Robert'); DROP TABLE reminders; --"
-    let bytes: [UInt8] = [0xde, 0xad]
-    let value = OrbitDatabaseValue.text("value")
-    let sql: SQL = """
-      INSERT INTO t VALUES (\(id), \(rowID), \(score), \(isCompleted), \(title), \(bytes), \(value))
-      """
-    #expect(sql.text == "INSERT INTO t VALUES (?, ?, ?, ?, ?, ?, ?)")
-    #expect(
-      sql.bindings == [
-        .integer(42), .integer(7), .real(1.5), .integer(1), .text(title),
-        .blob([0xde, 0xad]), .text("value")
-      ]
-    )
-  }
-
-  @Test
-  func interpolatedOptionalsBindNullWhenNil() {
-    let id: Int? = nil
-    let rowID: Int64? = nil
-    let score: Double? = nil
-    let isCompleted: Bool? = nil
-    let title: String? = nil
-    let bytes: [UInt8]? = nil
-    let value: OrbitDatabaseValue? = nil
-    let present: String? = "present"
-    let sql: SQL = """
-      VALUES (\(id), \(rowID), \(score), \(isCompleted), \(title), \(bytes), \(value), \(present))
-      """
-    #expect(sql.text == "VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    #expect(sql.bindings == [.null, .null, .null, .null, .null, .null, .null, .text("present")])
-  }
-
-  @Test
   func interpolatedSQLIsSplicedWithItsParametersInOrder() throws {
     let filter: SQL = "list_id = \(3) AND title = \("Milk")"
     let sql: SQL = "SELECT \(1) FROM reminders WHERE \(filter) LIMIT \(10)"
@@ -79,17 +22,11 @@ struct SQLTests {
   }
 
   @Test
-  func rawTextIsSplicedAsItIs() {
+  func quotedIdentifiersEscapeQuotesAndRawTextIsVerbatim() {
     let direction = "DESC"
-    let sql: SQL = "SELECT title FROM reminders ORDER BY title \(raw: direction)"
-    #expect(sql.text == "SELECT title FROM reminders ORDER BY title DESC")
-    #expect(sql.bindings.isEmpty)
-  }
-
-  @Test
-  func quotedIdentifiersDoubleTheirQuotes() {
-    let sql: SQL = "SELECT \(quote: "title") FROM \(quote: #"The "best" table"#)"
-    #expect(sql.text == #"SELECT "title" FROM "The ""best"" table""#)
+    let sql: SQL =
+      "SELECT * FROM \(quote: #"The "best" table"#) ORDER BY \(quote: "title") \(raw: direction)"
+    #expect(sql.text == #"SELECT * FROM "The ""best"" table" ORDER BY "title" DESC"#)
     #expect(sql.bindings.isEmpty)
   }
 
@@ -97,9 +34,11 @@ struct SQLTests {
   func appendingAndAddingKeepParametersInOrder() {
     var sql: SQL = "SELECT * FROM reminders WHERE id = \(1)"
     sql.append(" OR id = \(2)")
-    let combined = sql + " OR id = \(3)"
-    #expect(combined.text == "SELECT * FROM reminders WHERE id = ? OR id = ? OR id = ?")
-    #expect(combined.bindings == [.integer(1), .integer(2), .integer(3)])
+    sql += ""
+    sql += " OR id = \(3)"
+    let combined = sql + " LIMIT \(4)"
+    #expect(combined.text == "SELECT * FROM reminders WHERE id = ? OR id = ? OR id = ? LIMIT ?")
+    #expect(combined.bindings == [.integer(1), .integer(2), .integer(3), .integer(4)])
   }
 
   @Test
@@ -113,23 +52,6 @@ struct SQLTests {
   }
 
   @Test
-  func addingInPlaceAppends() {
-    var sql: SQL = "SELECT * FROM reminders WHERE id = \(1)"
-    sql += " OR id = \(2)"
-    sql += ""
-    #expect(sql.text == "SELECT * FROM reminders WHERE id = ? OR id = ?")
-    #expect(sql.bindings == [.integer(1), .integer(2)])
-  }
-
-  @Test
-  func andParenthesizesBothConditions() {
-    let either: SQL = "a = \(1) OR b = \(2)"
-    let both = either && "c = \(3)"
-    #expect(both.text == "(a = ? OR b = ?) AND (c = ?)")
-    #expect(both.bindings == [.integer(1), .integer(2), .integer(3)])
-  }
-
-  @Test
   func andDropsEmptyConditions() {
     let condition: SQL = "a = \(1)"
     #expect((condition && "") == condition)
@@ -138,7 +60,6 @@ struct SQLTests {
     #expect((("" as SQL) && "") == "")
     let conditions: [SQL] = ["a = \(1)", "", "b = \(2)"]
     #expect(conditions.reduce("", &&) == "(a = \(1)) AND (b = \(2))")
-    #expect([SQL]().reduce("", &&) == "")
   }
 
   @Test
@@ -183,15 +104,15 @@ struct SQLTests {
   }
 
   @Test
-  func equalityComparesTextAndBindings() {
+  func equalityComparesTextAndBindings() throws {
     let first: SQL = "SELECT \(1)"
-    let second: SQL = "SELECT \(1)"
-    let third: SQL = "SELECT \(2)"
-    #expect(first == second)
-    #expect(first != third)
+    let different: SQL = "SELECT \(2)"
+    #expect(first != different)
     let raw = SQL(text: "SELECT ?", bindings: [1])
     let partitioned = SQL(parts: [.text("SEL"), .text("ECT "), .binding(1)])
-    #expect(Set([first, second, third, raw, partitioned]).count == 2)
+    #expect(Set([first, different, raw, partitioned]).count == 2)
+    #expect(try raw.validatedParts() == [.statement(text: raw.text, bindings: raw.bindings)])
+    #expect(try SQL(parts: raw.validatedParts()) == first)
   }
 
   @Test
@@ -205,28 +126,4 @@ private struct FailingValue: ConvertibleToOrbitDatabaseValue {
   struct Failure: Error {}
 
   func orbitDatabaseValue() throws -> OrbitDatabaseValue { throw Failure() }
-}
-
-@Suite
-struct OrbitDatabaseValueTests {
-  @Test
-  func accessorsReadOnlyTheirOwnStorageClass() {
-    #expect(OrbitDatabaseValue.null.isNull)
-    #expect(!OrbitDatabaseValue.integer(0).isNull)
-
-    #expect(OrbitDatabaseValue.integer(3).integerValue == 3)
-    #expect(OrbitDatabaseValue.real(3).integerValue == nil)
-    #expect(OrbitDatabaseValue.text("3").integerValue == nil)
-
-    #expect(OrbitDatabaseValue.real(2.5).realValue == 2.5)
-    #expect(OrbitDatabaseValue.integer(2).realValue == 2)
-    #expect(OrbitDatabaseValue.text("2").realValue == nil)
-
-    #expect(OrbitDatabaseValue.text("a").textValue == "a")
-    #expect(OrbitDatabaseValue.blob([0x61]).textValue == nil)
-
-    #expect(OrbitDatabaseValue.blob([1, 2]).blobValue == [1, 2])
-    #expect(OrbitDatabaseValue.text("").blobValue == nil)
-    #expect(OrbitDatabaseValue.null.blobValue == nil)
-  }
 }

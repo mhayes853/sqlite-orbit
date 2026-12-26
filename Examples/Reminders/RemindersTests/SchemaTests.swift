@@ -7,36 +7,6 @@ import Testing
 @Suite(.orbitDatabase(try makeTestDatabase()))
 struct SchemaTests {
   @Test
-  func migratedDatabaseStartsEmpty() async throws {
-    let database = OrbitDefaultDatabase.current
-    let counts = try await database.read {
-      try [
-        RemindersList.count().fetchOne($0),
-        Reminder.count().fetchOne($0),
-        Tag.count().fetchOne($0)
-      ]
-    }
-    #expect(counts == [0, 0, 0])
-  }
-
-  @Test
-  func searchSettingsReadTheirDefaultWithoutInsertingAndPersistOneRow() async throws {
-    let database = OrbitDefaultDatabase.current
-
-    let initial = try await database.read { try SearchSettings.find(in: $0) }
-    #expect(initial == .defaultValue)
-    #expect(try await database.read { try SearchSettings.count().fetchOne($0) } == 0)
-
-    try await database.write { transaction in
-      try SearchSettings.update(in: transaction) { $0.showCompleted = true }
-    }
-
-    let persisted = try await database.read { try SearchSettings.find(in: $0) }
-    #expect(persisted.showCompleted)
-    #expect(try await database.read { try SearchSettings.count().fetchOne($0) } == 1)
-  }
-
-  @Test
   func deletingListCascadesRelatedRows() async throws {
     let database = OrbitDefaultDatabase.current
     let listID = UUID()

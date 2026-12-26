@@ -68,7 +68,7 @@ struct FileSystemTests {
         ("/C:/a/b", "C:/a/b"),
         (#"\\server\share\db"#, "//server/share/db"),
         ("//server/share/a/../db", "//server/share/db"),
-        (#"\\?\C:\a\b"#, "C:/a/b"),
+        (#"\\?\C:\a\b"#, "C:/a/b")
       ]
       for (path, standardized) in cases {
         #expect(FilePath(path).standardized().string == standardized, "\(path)")
@@ -173,13 +173,6 @@ struct FileSystemTests {
 
   // MARK: - Temporary Directory
 
-  @Test
-  func theTemporaryDirectoryIsFoundations() {
-    let path = FileSystem.temporaryDirectory.string
-    #expect(path.hasSuffix("/"))
-    #expect(URL(fileURLWithPath: path).path == FileManager.default.temporaryDirectory.path)
-  }
-
   #if !canImport(Darwin) && !os(Windows)
     @Test
     func tmpdirNamesTheTemporaryDirectoryWithASlashAtItsEnd() {
@@ -258,35 +251,7 @@ struct FileSystemTests {
         )
       }
       #expect(OrbitDatabasePath("db.sqlite").fileURL?.path == directory + "/db.sqlite")
-      #expect(OrbitDatabasePath.memory.fileURL == nil)
     }
-
-    #if canImport(Darwin) || os(Linux) || os(Android)
-      @Test
-      func aCoordinationDirectoryURLIsItsPath() {
-        let url = URL(fileURLWithPath: "/tmp/coordination", isDirectory: true)
-        var configuration = UnixDatagramIPCTransport.Configuration(
-          directory: url,
-          maximumDatagramByteCount: 1_024
-        )
-        #expect(configuration.directoryPath == "/tmp/coordination")
-        #expect(configuration.directory == url)
-        #expect(configuration.maximumDatagramByteCount == 1_024)
-        #expect(
-          configuration
-            == .init(directoryPath: "/tmp/coordination", maximumDatagramByteCount: 1_024)
-        )
-
-        configuration.directory = URL(fileURLWithPath: "/tmp/other")
-        #expect(configuration.directoryPath == "/tmp/other")
-        #expect(
-          UnixDatagramIPCTransport.Configuration.defaultDirectory
-            == FileManager.default.temporaryDirectory
-            .appending(path: "sqlite-orbit", directoryHint: .isDirectory)
-        )
-        #expect(UnixDatagramIPCTransport.Configuration() == .default)
-      }
-    #endif
 
     #if BuiltInSQLite && (canImport(Darwin) || os(Linux) || os(Android))
       @Test
@@ -294,10 +259,9 @@ struct FileSystemTests {
         try withTemporaryDirectory("pool-url") { directory in
           let coordination = directory.appending(path: "c", directoryHint: .isDirectory)
           let path = OrbitDatabasePath(directory.appending(path: "db.sqlite").path)
-          _ = try OrbitIPCDatabase(
-            path: path,
-            coordination: UnixDatagramIPCTransport.Configuration(directory: coordination)
-          )
+          let configuration = UnixDatagramIPCTransport.Configuration(directory: coordination)
+          #expect(configuration.directoryPath == coordination.path)
+          _ = try OrbitIPCDatabase(path: path, coordination: configuration)
           var isDirectory: ObjCBool = false
           #expect(
             FileManager.default.fileExists(

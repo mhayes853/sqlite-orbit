@@ -15,13 +15,14 @@
     private let uuid = UUID(uuidString: "DEADBEEF-DEAD-BEEF-DEAD-BEEFDEADBEEF")!
 
     @Test
-    func datesUUIDsAndDataBindAsTheirStoredSpelling() {
+    func foundationBindingsUseTheirStoredSpellingAndDecodeBack() throws {
       let data = Data([0xde, 0xad])
       let missing: Date? = nil
       let sql: SQL = "VALUES (\(date), \(uuid), \(data), \(missing), \(uuid as UUID?))"
       #expect(sql.text == "VALUES (?, ?, ?, ?, ?)")
-      #expect(
-        sql.bindings == [
+      let bindings = sql.bindings
+      try #require(
+        bindings == [
           .text("2018-01-29 00:08:00.125"),
           .text("deadbeef-dead-beef-dead-beefdeadbeef"),
           .blob([0xde, 0xad]),
@@ -29,39 +30,12 @@
           .text("deadbeef-dead-beef-dead-beefdeadbeef")
         ]
       )
-    }
-
-    @Test
-    func valuesConvertToAndFromFoundationTypes() throws {
-      #expect(OrbitDatabaseValue(date).dateValue == date)
-      #expect(OrbitDatabaseValue.text("2018-01-29 00:08:00").dateValue != nil)
-      #expect(OrbitDatabaseValue.text("not a date").dateValue == nil)
-      #expect(OrbitDatabaseValue.integer(0).dateValue == nil)
-
-      #expect(OrbitDatabaseValue(uuid).uuidValue == uuid)
-      #expect(OrbitDatabaseValue.text(uuid.uuidString).uuidValue == uuid)
-      #expect(OrbitDatabaseValue.text("nope").uuidValue == nil)
-
-      let data = Data([1, 2, 3])
-      #expect(OrbitDatabaseValue(data) == .blob([1, 2, 3]))
-      #expect(OrbitDatabaseValue(data).dataValue == data)
-      #expect(OrbitDatabaseValue.text("").dataValue == nil)
-    }
-
-    @Test
-    func foundationValuesRoundTripThroughADatabase() async throws {
-      let database = try inMemoryDatabase()
-      let data = Data([0x00, 0x01])
-      let row = try await database.write { transaction in
-        try transaction.execute("CREATE TABLE t (date TEXT, id TEXT, payload BLOB)")
-        try transaction.execute("INSERT INTO t VALUES (\(date), \(uuid), \(data))")
-        return try transaction.fetchOne("SELECT date, id, payload FROM t") { row in
-          (row[0].dateValue, row[1].uuidValue, row[2].dataValue)
-        }
-      }
-      #expect(row?.0 == date)
-      #expect(row?.1 == uuid)
-      #expect(row?.2 == data)
+      #expect(bindings[0].dateValue == date)
+      #expect(bindings[1].uuidValue == uuid)
+      #expect(bindings[2].dataValue == data)
+      #expect(bindings[3].dateValue == nil)
+      #expect(bindings[0].uuidValue == nil)
+      #expect(bindings[1].dataValue == nil)
     }
 
     #if StructuredQueries
@@ -106,30 +80,6 @@
           }
         }
       }
-
-      @Test
-      func structuredQueriesExpressionsInterpolateIntoSQL() async throws {
-        let database = try inMemoryDatabase()
-        let titles = try await database.write { transaction in
-          try transaction.execute(
-            "CREATE TABLE rawSQLItems (id INTEGER PRIMARY KEY, title TEXT NOT NULL)"
-          )
-          try RawSQLItem.insert { RawSQLItem.Draft(title: "Milk") }.execute(transaction)
-          let isMilk = RawSQLItem.columns.title.eq("Milk")
-          return try transaction.fetchAll(
-            "SELECT title FROM rawSQLItems WHERE \(isMilk) AND id = \(1)"
-          ) { $0[0].textValue }
-        }
-        #expect(titles == ["Milk"])
-      }
     #endif
   }
-
-  #if StructuredQueries
-    @Table
-    private struct RawSQLItem {
-      let id: Int
-      var title: String
-    }
-  #endif
 #endif

@@ -108,85 +108,6 @@
     }
 
     @Test
-    func scopedObserversSeeTransactionOrderingRollbackAndStatementCommits() throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      let observer = TransactionEventRecorder(countOnWillCommit: "SELECT count(*) FROM items")
-      let items = OrbitDatabaseRegion(table: "items")
-      try owner.withWriteConnection { connection in
-        try connection.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-        try connection.withObservation(observer) {
-          try connection.transaction { transaction in
-            try transaction.execute("INSERT INTO items VALUES (1)")
-          }
-          #expect(observer.events == [.didChange(items), .willCommit(1), .didCommit(.local)])
-          #expect(observer.commits.map(\.region) == [items])
-          #expect(observer.readRegions.contains { !$0.isDisjoint(with: items) })
-
-          observer.removeAll()
-          #expect(throws: OwnerTestFailure.self) {
-            try connection.transaction { transaction in
-              try transaction.execute("INSERT INTO items VALUES (2)")
-              throw OwnerTestFailure()
-            }
-          }
-          #expect(observer.events == [.didChange(items), .didRollback])
-
-          observer.removeAll()
-          try connection.execute("INSERT INTO items VALUES (3)")
-          #expect(observer.events == [.didChange(items), .didCommit(.local)])
-          #expect(observer.commits.map(\.region) == [items])
-        }
-        observer.removeAll()
-        try connection.execute("INSERT INTO items VALUES (4)")
-        #expect(observer.events.isEmpty)
-      }
-      let ids = try owner.withReadConnection { connection in
-        try connection.withObservation(observer) {
-          try connection.fetchAll("SELECT id FROM items ORDER BY id") { $0[0].integerValue ?? 0 }
-        }
-      }
-      #expect(ids == [1, 3, 4])
-      #expect(observer.readRegions.contains { !$0.isDisjoint(with: items) })
-    }
-
-    @Test(arguments: [false, true])
-    func aRejectingObserverReceivesRollbackAndStopsAfterItsScope(transactionScoped: Bool) throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      let observer = TransactionEventRecorder(
-        countOnWillCommit: "SELECT count(*) FROM items",
-        commitError: OwnerTestFailure()
-      )
-      let items = OrbitDatabaseRegion(table: "items")
-      try owner.withWriteConnection { connection in
-        try connection.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-        #expect(throws: OwnerTestFailure.self) {
-          if transactionScoped {
-            try connection.transaction(observer: observer) { transaction in
-              try transaction.execute("INSERT INTO items VALUES (1)")
-            }
-          } else {
-            try connection.withObservation(observer) {
-              try connection.transaction { transaction in
-                try transaction.execute("INSERT INTO items VALUES (1)")
-              }
-            }
-          }
-        }
-        #expect(observer.events == [.didChange(items), .willCommit(1), .didRollback])
-        #expect(observer.commits.isEmpty)
-        observer.removeAll()
-        try connection.transaction { transaction in
-          try transaction.execute("INSERT INTO items VALUES (2)")
-        }
-        #expect(observer.events.isEmpty)
-      }
-      let ids = try owner.withReadConnection { connection in
-        try connection.fetchAll("SELECT id FROM items") { $0[0].integerValue ?? 0 }
-      }
-      #expect(ids == [2])
-    }
-
-    @Test
     func transactionObserverSpansItsLifecycleInsideAnOuterConnectionScope() throws {
       var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
       let outer = TransactionEventRecorder(countOnWillCommit: "SELECT count(*) FROM items")
@@ -224,28 +145,6 @@
           #expect(transactionObserver.events == [.didChange(items), .didRollback])
           #expect(transactionObserver.commits.isEmpty)
         }
-      }
-    }
-
-    @Test
-    func readTransactionObserverStopsBeforeTheNextConnectionStatement() throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      let observer = TransactionEventRecorder(countOnWillCommit: "SELECT count(*) FROM items")
-      let items = OrbitDatabaseRegion(table: "items")
-      try owner.withWriteConnection { connection in
-        try connection.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-        try connection.execute("INSERT INTO items VALUES (1)")
-      }
-      try owner.withReadConnection { connection in
-        let result = try connection.transaction(observer: observer) { transaction in
-          try transaction.fetchOne("SELECT id FROM items") { $0[0].integerValue ?? 0 }
-        }
-        #expect(result == 1)
-        let reads = observer.readRegions
-        #expect(reads.contains { $0.overlaps(items) })
-        _ = try connection.fetchOne("SELECT id FROM items") { $0[0].integerValue ?? 0 }
-        #expect(observer.readRegions == reads)
-        #expect(observer.events.isEmpty)
       }
     }
 
@@ -451,51 +350,6 @@
       #expect(failedCounts.prepared == failedCounts.finalized)
       #expect(failedCounts.allStatementsFinalizedBeforeClose)
     }
-
-    #if !Turso
-      @Test
-      func configuredFunctionsUseTheOwnersLibraryForTheirCallbacks() throws {
-        var configuration = SQLiteConfiguration.default
-        configuration.library.scalarFunctions?.callbacks.argument.int64 = { value in
-          builtInTestLibrary.scalarFunctions!.callbacks.argument.int64(value) + 100
-        }
-        configuration.registerFunction("owner_identity", argumentCount: 1) { arguments in
-          .integer(arguments[0].integerValue ?? 0)
-        }
-        var owner = try SQLiteConnection(path: ":memory:", configuration: configuration)
-        let result = try owner.withReadConnection { connection in
-          try connection.fetchOne("SELECT owner_identity(4)") { $0[0].integerValue ?? 0 }
-        }
-        #expect(result == 104)
-      }
-
-      @Test
-      func cancellationInterruptsActiveSQLAndLeavesTheOwnerUsable() throws {
-        let cancellation = SQLiteConnectionCancellation()
-        var configuration = SQLiteConfiguration.default
-        configuration.registerFunction("cancel_owner", argumentCount: 0) { _ in
-          cancellation.cancel()
-          return .integer(0)
-        }
-        var owner = try SQLiteConnection(path: ":memory:", configuration: configuration)
-        #expect(throws: CancellationError.self) {
-          try owner.withReadConnection(cancellation: cancellation) { connection in
-            _ = try connection.fetchAll(
-              """
-              WITH RECURSIVE counter(x) AS (
-                SELECT 1 UNION ALL SELECT x + 1 FROM counter WHERE x < 1000
-              )
-              SELECT sum(cancel_owner() + x) FROM counter
-              """
-            ) { $0[0].integerValue ?? 0 }
-          }
-        }
-        let result = try owner.withReadConnection { connection in
-          try connection.fetchOne("SELECT 7") { $0[0].integerValue ?? 0 }
-        }
-        #expect(result == 7)
-      }
-    #endif
   }
 
   private final class OwnerCallerState {

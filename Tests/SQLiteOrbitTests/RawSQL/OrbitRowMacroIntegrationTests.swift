@@ -48,7 +48,10 @@
       let database = try inMemoryDatabase()
       let values = try await database.read { transaction in
         try transaction.fetchOne(
-          "SELECT 1 AS same, 2 AS same, 3 AS \(quote: "é"), 4 AS \(quote: "e\u{301}")"
+          """
+          SELECT 1 AS same, 2 AS same, 3 AS \(quote: "é"), 4 AS \(quote: "e\u{301}"),
+            5 AS reminder_id, 6 AS reminder_no
+          """
         ) { row in
           (
             try row[column: \MappedNames.first],
@@ -56,7 +59,9 @@
             row.columnIndex(for: \MappedNames.first),
             row.columnIndex(for: \MappedNames.second),
             try row[column: \MappedNames.composed],
-            try row[column: \MappedNames.decomposed]
+            try row[column: \MappedNames.decomposed],
+            // Same byte count and first eight bytes as the next column.
+            try row[column: \MappedNames.number]
           )
         }
       }
@@ -67,20 +72,7 @@
       #expect(result.3 == 0)
       #expect(result.4 == 3)
       #expect(result.5 == 4)
-    }
-
-    @Test
-    func synthesizedValuesDecodeNamedColumnsAndPreserveMemberwiseInitialization() async throws {
-      let database = try inMemoryDatabase()
-      let expected = Summary(id: 1, title: "Milk", priority: .high)
-      let values = try await database.read {
-        try $0.fetchAll(
-          "SELECT 2 AS priority, 'Milk' AS display_title, 1 AS id, 'extra' AS ignored",
-          as: Summary.self
-        )
-      }
-      #expect(values == [expected])
-      #expect(values.first?.isImportant == true)
+      #expect(result.6 == 6)
     }
 
     @Test
@@ -92,7 +84,7 @@
           as: Summary.self
         )
       }
-      #expect(value?.priority == nil)
+      #expect(value == Summary(id: 1, title: "Milk", priority: nil))
       await #expect(throws: OrbitDatabaseColumnDecodingError.self) {
         try await database.read {
           try $0.fetchAll("SELECT 1 AS id, 'Milk' AS display_title", as: Summary.self)
@@ -131,24 +123,6 @@
       #expect(
         ShadowedNames<Int, Int>.orbitColumnName(for: \ShadowedNames<Int, Int>.first) == "first"
       )
-    }
-
-    @Test
-    func generatedInitializerWorksWithReturningAndCursorAlgorithms() async throws {
-      let database = try inMemoryDatabase()
-      let titles = try await database.write { transaction in
-        try transaction.execute(
-          "CREATE TABLE summaries (id INTEGER, display_title TEXT, priority INTEGER)"
-        )
-        return
-          try transaction.executeCursor(
-            "INSERT INTO summaries VALUES (1, 'Milk', NULL), (2, 'Tea', 2) RETURNING *",
-            as: Summary.self
-          )
-          .map(\.title)
-          .collect()
-      }
-      #expect(titles == ["Milk", "Tea"])
     }
 
     @Test
@@ -224,6 +198,7 @@
     @OrbitColumn("same") let second: Int
     @OrbitColumn("é") let composed: Int
     @OrbitColumn("e\u{301}") let decomposed: Int
+    @OrbitColumn("reminder_no") let number: Int
   }
 
   @SQLiteOrbit.OrbitRow

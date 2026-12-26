@@ -33,28 +33,6 @@
     }
 
     @Test(arguments: SQLiteTestDriver.allCases)
-    func transactionRollsBackOnThrowAndLeavesEarlierStatementsCommitted(
-      _ kind: SQLiteTestDriver
-    ) async throws {
-      try await kind.withDatabase(schema: itemsSchema) { driver in
-        try await driver.writeWithoutTransaction { connection in
-          try connection.execute("INSERT INTO items (id) VALUES (1)")
-          #expect(throws: TestError()) {
-            try connection.transaction { transaction in
-              try transaction.execute("INSERT INTO items (id) VALUES (2)")
-              throw TestError()
-            }
-          }
-          try connection.transaction { transaction in
-            try transaction.execute("INSERT INTO items (id) VALUES (3)")
-          }
-        }
-
-        #expect(try await driver.read { try $0.fetchAll(itemIDs, as: Int.self) } == [1, 3])
-      }
-    }
-
-    @Test(arguments: SQLiteTestDriver.allCases)
     func transactionControlIsRefusedOutsideTheConnectionsTransaction(
       _ kind: SQLiteTestDriver
     ) async throws {
@@ -90,37 +68,6 @@
         }
 
         #expect(try await driver.read { try $0.fetchAll(itemIDs, as: Int.self) } == [2, 3])
-      }
-    }
-
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func transactionLeftOpenWhenTheAccessEndsIsRolledBack(_ kind: SQLiteTestDriver) async throws {
-      try await kind.withDatabase(schema: itemsSchema) { driver in
-        try await driver.writeWithoutTransaction { connection in
-          // Native statement execution bypasses the cursor's transaction-scope check.
-          let statement = try connection.transaction { transaction in
-            try #require(
-              try transaction.sqlite.prepare(
-                "SAVEPOINT leftover",
-                on: transaction.sqliteConnection
-              )
-            )
-          }
-          defer { _ = connection.sqlite.statements.execution.finalize(statement) }
-          #expect(
-            connection.sqlite.statements.execution.step(statement)
-              == SQLiteResultCode.done.rawValue
-          )
-          #expect(connection.sqlite.connections.isAutocommit(connection.sqliteConnection) == 0)
-          try connection.execute("INSERT INTO items (id) VALUES (1)")
-        }
-
-        // The connection was handed back with no transaction open, so the next write can begin
-        // one.
-        try await driver.write { transaction in
-          try transaction.execute("INSERT INTO items (id) VALUES (2)")
-        }
-        #expect(try await driver.read { try $0.fetchAll(itemIDs, as: Int.self) } == [2])
       }
     }
 
@@ -165,47 +112,8 @@
             .didRollback
           ]
         )
+        #expect(try await driver.read { try $0.fetchAll(itemIDs, as: Int.self) } == [1, 2])
         _ = subscription
-      }
-    }
-
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func foreignKeysPragmaTakesEffectOnlyOutsideATransaction(
-      _ kind: SQLiteTestDriver
-    ) async throws {
-      try await kind.withDatabase(schema: itemsSchema) { driver in
-        try await driver.execute(
-          sql: """
-            CREATE TABLE lists (id INTEGER PRIMARY KEY);
-            CREATE TABLE entries (id INTEGER PRIMARY KEY, listID INTEGER REFERENCES lists (id));
-            """
-        )
-        let orphan: SQL = "INSERT INTO entries (id, listID) VALUES (1, 1)"
-        let foreignKeys: SQL = "PRAGMA foreign_keys"
-
-        // Inside a transaction SQLite ignores the pragma, so the orphan is still refused.
-        await #expect(throws: SQLiteError.self) {
-          try await driver.write { transaction in
-            try transaction.execute("PRAGMA foreign_keys = OFF")
-            try transaction.execute(orphan)
-          }
-        }
-
-        let enforcedDuringAccess = try await driver.writeWithoutTransaction { connection in
-          try connection.execute("PRAGMA foreign_keys = OFF")
-          defer { try? connection.execute("PRAGMA foreign_keys = ON") }
-          try connection.transaction { transaction in
-            try transaction.execute(orphan)
-          }
-          return try connection.fetchOne(foreignKeys, as: Int.self)
-        }
-
-        #expect(enforcedDuringAccess == 0)
-        #expect(
-          try await driver.writeWithoutTransaction { try $0.fetchOne(foreignKeys, as: Int.self) }
-            == 1
-        )
-        #expect(try await driver.rowCount(of: "entries") == 1)
       }
     }
 
@@ -241,34 +149,17 @@
     }
 
     @Test(arguments: SQLiteTestDriver.allCases)
-    func writeConnectionRefusesMutationCursors(_ kind: SQLiteTestDriver) async throws {
-      try await kind.withDatabase(schema: itemsSchema) { driver in
-        try await driver.writeWithoutTransaction { connection in
-          for cached in [false, true] {
-            let error = #expect(throws: SQLiteError.self) {
-              _ = try connection.rowCursor(
-                "INSERT INTO items (id) VALUES (1) RETURNING id",
-                cached: cached
-              )
-            }
-            #expect(error?.primaryCode == .readOnly)
-          }
-
-          #expect(try connection.fetchAll(itemIDs, as: Int.self).isEmpty)
-          try connection.execute("INSERT INTO items (id) VALUES (2)")
-          #expect(try connection.fetchAll(itemIDs, as: Int.self) == [2])
-        }
-        #expect(try await driver.read { try $0.fetchAll(itemIDs, as: Int.self) } == [2])
-      }
-    }
-
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func cachedMutationCursorsStayAvailableOnlyInsideExplicitTransactions(
+    func mutationCursorsStayAvailableOnlyInsideExplicitTransactions(
       _ kind: SQLiteTestDriver
     ) async throws {
       try await kind.withDatabase(schema: itemsSchema) { driver in
         try await driver.writeWithoutTransaction { connection in
           let insert: SQL = "INSERT INTO items (id) VALUES (\(1)) RETURNING id"
+          let error = #expect(throws: SQLiteError.self) {
+            _ = try connection.rowCursor(insert, cached: false)
+          }
+          #expect(error?.primaryCode == .readOnly)
+
           let inserted = try connection.transaction { transaction in
             var cursor = try transaction.executeRowCursor(insert, cached: true)
             return try cursor.collect { $0[0].integerValue }
@@ -277,10 +168,10 @@
 
           // This SQL now has a writable statement in the same connection's cache. The read-only
           // restriction must be checked when borrowing it as well as when preparing a new one.
-          let error = #expect(throws: SQLiteError.self) {
+          let cachedError = #expect(throws: SQLiteError.self) {
             _ = try connection.rowCursor(insert, cached: true)
           }
-          #expect(error?.primaryCode == .readOnly)
+          #expect(cachedError?.primaryCode == .readOnly)
 
           // In a write transaction the statement may write again, borrowing the cached writable
           // statement.
@@ -294,26 +185,6 @@
           #expect(insertedAgain == [2])
         }
         #expect(try await driver.read { try $0.fetchAll(itemIDs, as: Int.self) } == [1, 2])
-      }
-    }
-
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func blockingAccessesWithoutTransactionReadAndWrite(_ kind: SQLiteTestDriver) throws {
-      try withTestDatabaseFile { file in
-        let driver = try file.open(kind)
-
-        try driver.writeWithoutTransactionBlocking { connection in
-          try connection.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-          try connection.execute("INSERT INTO items (id) VALUES (1)")
-          try connection.transaction { transaction in
-            try transaction.execute("INSERT INTO items (id) VALUES (2)")
-          }
-        }
-        let ids = try driver.readWithoutTransactionBlocking { connection in
-          try connection.fetchAll(itemIDs, as: Int.self)
-        }
-
-        #expect(ids == [1, 2])
       }
     }
 

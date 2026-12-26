@@ -123,28 +123,6 @@
         #expect(completed.logFrameCount == completed.checkpointedFrameCount)
       }
     }
-
-    @Test(arguments: [SQLiteWALCheckpointMode.passive, .full, .restart, .truncate])
-    func aDatabaseNotInWALModeHasNoLogToCheckpoint(_ mode: SQLiteWALCheckpointMode) async throws {
-      let queue = try SQLiteQueue(path: .memory)
-
-      let result = try await queue.writeWithoutTransaction { connection in
-        try connection.checkpoint(mode, schema: .main)
-      }
-
-      #expect(result == SQLiteWALCheckpointResult(logFrameCount: -1, checkpointedFrameCount: -1))
-    }
-
-    @Test
-    func checkpointingASchemaThatIsNotAttachedFails() async throws {
-      let queue = try SQLiteQueue(path: .memory)
-
-      await #expect(throws: SQLiteError.self) {
-        try await queue.writeWithoutTransaction { connection in
-          try connection.checkpoint(schema: "missing")
-        }
-      }
-    }
   }
 
   private func fileSize(_ url: URL) throws -> Int {

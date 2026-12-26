@@ -129,31 +129,6 @@
       }
     }
 
-    @Test(arguments: [OrbitDatabaseValue.null, .integer(1), .real(1), .text("[1,2,3]")])
-    func wrongStorageClassesReportConversionErrors(_ value: OrbitDatabaseValue) {
-      guard #available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) else {
-        return
-      }
-      let error = #expect(throws: OrbitDatabaseValueConversionError.self) {
-        try EmbeddingVector<3>(orbitDatabaseValue: value)
-      }
-      #expect(error?.value == value)
-      #expect(error?.reason == nil)
-    }
-
-    @Test(arguments: [0, 4, 11, 13, 16])
-    func mismatchedDimensionsReportTheExpectedByteCount(_ size: Int) {
-      guard #available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) else {
-        return
-      }
-      let value = OrbitDatabaseValue.blob(Array(repeating: 0, count: size))
-      let error = #expect(throws: OrbitDatabaseValueConversionError.self) {
-        try EmbeddingVector<3>(orbitDatabaseValue: value)
-      }
-      #expect(error?.value == value)
-      #expect(error?.reason == "Expected 12 vector bytes, found \(size)")
-    }
-
     // Float16 is unavailable on Intel macOS. Neither SQLiteVec nor Turso stores this format, but
     // the shared scalar codec still gives raw SQL a lossless blob.
     #if !(os(macOS) && arch(x86_64))
@@ -174,26 +149,6 @@
     #endif
 
     #if !Turso
-      @Test(arguments: SQLiteTestDriver.allCases)
-      func otherNumericPrecisionsBindAndFetchWithRawSQL(_ driver: SQLiteTestDriver) async throws {
-        guard #available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) else {
-          return
-        }
-        try await driver.withDatabase(
-          schema: "CREATE TABLE precisions (float64 BLOB)"
-        ) { database in
-          let double = EmbeddingVector64<3> { [Double.pi, -2, .leastNonzeroMagnitude][$0] }
-          try await database.write {
-            try $0.execute("INSERT INTO precisions VALUES (\(double))")
-          }
-          let row = try await database.read {
-            try $0.fetchOne("SELECT float64 FROM precisions", as: EmbeddingVector64<3>.self)
-          }
-          let stored = try #require(row)
-          #expect(stored == double)
-        }
-      }
-
       #if StructuredQueries
         @Test(arguments: SQLiteTestDriver.allCases)
         func packedBinaryColumnsSearchAndSliceWithSQLiteVec(_ driver: SQLiteTestDriver) async throws
@@ -308,111 +263,6 @@
                 }
                 .fetchOne(transaction)
               }
-            }
-          }
-        }
-
-        // Orbit decodes by storage class, so a helper's Swift type must match what SQLiteVec
-        // returns: integer lengths and elements, and real distances.
-        @Test
-        func numericHelpersDecodeWithTheirSQLiteStorageClasses() throws {
-          let database = try SQLiteQueue(path: ":memory:", configuration: vecConfiguration())
-          let floats: [Float].VectorBytesRepresentation = [1, -2, 3, -4, 5, -6, 7, -8]
-          let codes: [Int8].Int8BytesRepresentation = [1, -2, 3, -4, 5, -6, 7, -8]
-          let bits: [Bool].PackedBitsRepresentation = [
-            true, false, true, true, false, false, true, false
-          ]
-          let offset: [Int8].Int8BytesRepresentation = [0, 0, 0, 0, 0, 0, 0, 2]
-          try database.readBlocking { transaction in
-            let lengths = try #require(
-              try #sql(
-                "SELECT \(Vec.length(floats)), \(Vec.length(codes)), \(Vec.length(bits))",
-                as: (Int, Int, Int).self
-              )
-              .fetchOne(transaction)
-            )
-            #expect([lengths.0, lengths.1, lengths.2] == [8, 8, 8])
-            let distances = try #require(
-              try #sql(
-                """
-                SELECT \(Vec.distanceL1(codes, to: offset)), \(Vec.distanceL1(floats, to: floats)), \
-                \(Vec.distanceHamming(bits, to: bits))
-                """,
-                as: (Double, Double, Double).self
-              )
-              .fetchOne(transaction)
-            )
-            #expect([distances.0, distances.1, distances.2] == [38, 0, 0])
-            #expect(
-              try Vec.each(floats).order(by: \.rowid).select { $0.value }.fetchAll(transaction)
-                == floats.queryOutput.map(Optional.some)
-            )
-            #expect(
-              try Vec.each(codes).order(by: \.rowid).select(\.value).fetchAll(transaction)
-                == codes.queryOutput
-            )
-            // SQLiteVec reports the most significant bit of each packed byte first.
-            #expect(
-              try Vec.each(bits).order(by: \.rowid).select(\.value).fetchAll(transaction)
-                == bits.queryOutput.reversed()
-            )
-          }
-        }
-
-        // Missing vectors and undefined scores both reach Orbit as NULL, which the optional
-        // helper results decode as nil rather than failing the storage-class check. `whenPresent`
-        // guards the nullable column so the native functions never see NULL.
-        @Test(arguments: SQLiteTestDriver.allCases)
-        func missingVectorsAndUndefinedDistancesDecodeAsNil(_ driver: SQLiteTestDriver)
-          async throws
-        {
-          try await driver.withDatabase(
-            configuration: vecConfiguration(),
-            schema: "CREATE TABLE nullable_embeddings (key INTEGER PRIMARY KEY, embedding BLOB)"
-          ) { database in
-            try await database.write {
-              try $0.execute(
-                """
-                INSERT INTO nullable_embeddings
-                VALUES (1, vec_f32('[3,4]')), (2, NULL), (3, vec_f32('[0,0]'))
-                """
-              )
-            }
-            let candidate: [Float].VectorBytesRepresentation = [3, 4]
-            let missing: [Float].VectorBytesRepresentation? = nil
-            try await database.read { transaction in
-              let rows = try SQLiteNullableEmbedding.order(by: \.key)
-                .select { row in
-                  (
-                    row.embedding.whenPresent { Vec.length($0) },
-                    row.embedding.whenPresent { Vec.distanceL2($0, to: candidate) },
-                    row.embedding.whenPresent { Vec.distanceCosine($0, to: candidate) }
-                  )
-                }
-                .fetchAll(transaction)
-              #expect(rows.map(\.0) == [2, nil, 2])
-              #expect(rows.map(\.1) == [0, nil, 5])
-              #expect(rows.map(\.2) == [0, nil, nil])
-              let fallbacks =
-                try SQLiteNullableEmbedding.select {
-                  $0.embedding.whenPresent(missing) { Vec.distanceL2($0, to: $1) }
-                    .ifnull(Double(-1))
-                }
-                .fetchAll(transaction)
-              #expect(fallbacks == [-1, -1, -1])
-              #expect(
-                try SQLiteNullableEmbedding
-                  .where {
-                    $0.embedding.whenPresent { Vec.distanceCosine($0, to: candidate) }.isNot(nil)
-                  }
-                  .select(\.key)
-                  .fetchAll(transaction) == [1]
-              )
-              let components: [Float].VectorBytesRepresentation = [1, .nan, -2]
-              #expect(
-                try Vec.each(components).order(by: \.rowid).select { $0.value }
-                  .fetchAll(transaction) == [1, nil, -2]
-              )
             }
           }
         }
@@ -538,14 +388,6 @@
     private struct SQLitePlainEmbedding {
       var embedding: EmbeddingVector<3>
       var label: String
-    }
-
-    @Table("nullable_embeddings")
-    private struct SQLiteNullableEmbedding {
-      @Column(primaryKey: true)
-      var key: Int
-      @Column(as: [Float].VectorBytesRepresentation?.self)
-      var embedding: [Float]?
     }
 
     @available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *)

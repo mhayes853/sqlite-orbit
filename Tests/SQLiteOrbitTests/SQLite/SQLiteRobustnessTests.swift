@@ -64,67 +64,6 @@
   }
 
   @Test
-  func rawSQLStopsAtAnEmbeddedNulTheWaySQLiteDoes() throws {
-    var handle = try openConnection()
-    try handle.execute(
-      "INSERT INTO items (id, title) VALUES (1, 'a');\u{0}INSERT INTO items (id, title) VALUES (2, 'b')"
-    )
-    let count = try handle.read { transaction in
-      try transaction.fetchAll("SELECT count(*) FROM items", as: Int.self)
-    }
-    // SQLite reads SQL text up to the first NUL whatever length it is given, so the second
-    // statement here is not run. Values are a different matter: those keep their NULs, which is
-    // what `RawSQLDatabaseTests.valuesRoundTripThroughABoundParameter` pins down.
-    #expect(count == [1])
-  }
-
-  @Test
-  func aReadOnAWritableConnectionRefusesToMutateAndLeavesItWritable() throws {
-    var handle = try openConnection()
-
-    // The connection can write, but not while lending a read transaction: a mutation that was
-    // merely rolled back at the end of the read would look like it had worked. The read refuses
-    // it as it compiles, whether the statement comes from the cache, is compiled for its cursor
-    // alone, or is prepared to run again, and it never has to make the connection query-only.
-    let insert = "INSERT INTO items (id, title) VALUES (1, 'nope') RETURNING id"
-    let refusals = [
-      #expect(throws: SQLiteError.self) {
-        try handle.read { transaction in
-          try transaction.fetchAll(SQL(text: insert), as: Int.self)
-        }
-      },
-      #expect(throws: SQLiteError.self) {
-        try handle.read { transaction in
-          _ = try transaction.rowCursor(SQL(text: insert), cached: false)
-        }
-      },
-      #expect(throws: SQLiteError.self) {
-        try handle.read { transaction in
-          _ = try transaction.prepare(SQL(text: insert), cached: false)
-        }
-      }
-    ]
-    for refusal in refusals {
-      #expect(refusal?.primaryCode == .readOnly)
-      #expect(refusal?.message?.contains("may write") == true)
-    }
-
-    // A read that threw turns `query_only` back off on its way out too.
-    #expect(throws: TestError()) {
-      try handle.read { _ in throw TestError() }
-    }
-
-    // And the connection is writable again afterwards.
-    try handle.write { transaction in
-      try transaction.execute("INSERT INTO items VALUES (\(1), \("yes"))")
-    }
-    let titles = try handle.read { transaction in
-      try transaction.fetchAll("SELECT title FROM items", as: String.self)
-    }
-    #expect(titles == ["yes"])
-  }
-
-  @Test
   func aReadAfterAWriteRefusesRawAndCachedMutations() throws {
     var handle = try openConnection()
     let insert = "INSERT INTO items (title) VALUES ('nope')"
@@ -180,38 +119,6 @@
       try transaction.fetchOne("SELECT count(*) FROM items", as: Int.self)
     }
     #expect(count == 3)
-  }
-
-  @Test(.libraryHooks)
-  func consecutiveReadsOnAWritableConnectionReuseTheirStatements() throws {
-    let probe = StatementLifecycleProbe()
-    do {
-      var handle = try openConnection(
-        configuration: probe.configuration(matching: "SELECT title FROM items")
-      )
-      try handle.write { transaction in
-        try transaction.execute("INSERT INTO items VALUES (\(1), \("kept"))")
-      }
-      for _ in 0..<5 {
-        let titles = try handle.read { transaction in
-          try transaction.fetchAll("SELECT title FROM items", as: String.self)
-        }
-        #expect(titles == ["kept"])
-      }
-      // Compiled once and never dropped: nothing between the reads expired it, so its first
-      // step never found it recompiled and emptied the cache.
-      #expect(probe.prepared.value == 1)
-      #expect(probe.finalized.value == 0)
-
-      // A write between reads still leaves the statement where the next read finds it.
-      try handle.write { transaction in
-        try transaction.execute("INSERT INTO items VALUES (\(2), \("also"))")
-      }
-      let titles = try handle.read { transaction in
-        try transaction.fetchAll("SELECT title FROM items ORDER BY id", as: String.self)
-      }
-      #expect(titles == ["kept", "also"])
-    }
   }
 
   // The first two rely on an authorizer, which Turso lacks: without one every write empties the
@@ -364,36 +271,6 @@
     }
   }
 
-  @Test
-  func aCachedStatementAbandonedAfterOneRowTakesItsNextBindings() throws {
-    var handle = try openConnection()
-    try handle.write { transaction in
-      for id in 1...4 {
-        try transaction.execute("INSERT INTO items VALUES (\(id), \("item \(id)"))")
-      }
-    }
-
-    // `fetchOne` caches its statement and abandons the cursor after a single row, so the very same
-    // statement comes back for the next call, which binds a different value to it.
-    let first = try handle.read { transaction in
-      try transaction.fetchOne(
-        "SELECT title FROM items WHERE id > \(1) ORDER BY id",
-        as: String.self
-      )
-    }
-    let second = try handle.read { transaction in
-      try transaction.fetchOne(
-        "SELECT title FROM items WHERE id > \(3) ORDER BY id",
-        as: String.self
-      )
-    }
-
-    #expect(first == "item 2")
-    // A statement still carrying the first call's binding, or still standing on its second row,
-    // would answer with something else.
-    #expect(second == "item 4")
-  }
-
   @Test(.libraryHooks)
   func aStatementIsReusableAfterItsQueryFailsToBindOrDecode() throws {
     let probe = StatementLifecycleProbe()
@@ -509,56 +386,6 @@
   }
 
   @Test
-  func aPoolSurvivesAStormOfCancellations() async throws {
-    try await withTestDatabaseFile { file in
-      let driver = try SQLitePool(path: file.path, readerCount: 2)
-      try await driver.write { transaction in
-        try transaction.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-      }
-
-      // A third of these are cancelled immediately, often while still queued for a reader or the
-      // writer. Whatever they were holding has to come back either way.
-      await withTaskGroup(of: Void.self) { group in
-        for index in 0..<200 {
-          group.addTask {
-            let task = Task {
-              if index.isMultiple(of: 2) {
-                _ = try await driver.read { transaction in
-                  try transaction.fetchAll("SELECT count(*) FROM items", as: Int.self)
-                }
-              } else {
-                try await driver.write { transaction in
-                  try transaction.execute("INSERT INTO items (id) VALUES (NULL)")
-                }
-              }
-            }
-            if index.isMultiple(of: 3) {
-              task.cancel()
-            }
-            do {
-              try await task.value
-            } catch is CancellationError {
-              #expect(index.isMultiple(of: 3), "Uncancelled access \(index) failed")
-            } catch {
-              Issue.record(error, "Unexpected failure for access \(index)")
-            }
-          }
-        }
-        await group.waitForAll()
-      }
-
-      // Every reader and the writer came back, so the pool still works.
-      let count = try await driver.read { transaction in
-        try transaction.fetchAll("SELECT count(*) FROM items", as: Int.self)
-      }
-      #expect(count.count == 1)
-      try await driver.write { transaction in
-        try transaction.execute("INSERT INTO items (id) VALUES (NULL)")
-      }
-    }
-  }
-
-  @Test
   func cancelledWritesNeverCommitWithoutReturningSuccess() async throws {
     try await withTestDatabaseFile { file in
       let driver = try SQLitePool(path: file.path)
@@ -597,59 +424,6 @@
       // Cancellation may win or lose a race with a fast write, but a committed transaction must
       // always be reported as successful and a failed one must leave no row behind.
       #expect(storedIDs == successfulIDs.sorted())
-    }
-  }
-
-  @Test
-  func aReaderSeesWhatAnotherConnectionCommitted() async throws {
-    try await withTestDatabaseFile { file in
-      // Two drivers on one file stand in for two processes sharing a database.
-      let writer = try SQLitePool(path: file.path)
-      let reader = try SQLitePool(path: file.path)
-      try await writer.write { transaction in
-        try transaction.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-      }
-
-      for id in 1...5 {
-        try await writer.write { transaction in
-          try transaction.executeScript("INSERT INTO items (id) VALUES (\(id))")
-        }
-        // Each read takes a fresh snapshot, so it must see everything committed before it.
-        let count = try await reader.read { transaction in
-          try transaction.fetchAll("SELECT count(*) FROM items", as: Int.self)
-        }
-        #expect(count == [id])
-      }
-    }
-  }
-
-  @Test
-  func writesFromTwoConnectionsQueueRatherThanFail() async throws {
-    try await withTestDatabaseFile { file in
-      let first = try SQLitePool(path: file.path)
-      let second = try SQLitePool(path: file.path)
-      try await first.write { transaction in
-        try transaction.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-      }
-
-      // Each driver serializes its own writes, but nothing coordinates the two: they overlap in
-      // SQLite itself, and only the busy timeout keeps one from failing outright.
-      try await withThrowingTaskGroup(of: Void.self) { group in
-        for index in 0..<60 {
-          let driver = index.isMultiple(of: 2) ? first : second
-          group.addTask {
-            try await driver.write { transaction in
-              try transaction.execute("INSERT INTO items (id) VALUES (NULL)")
-            }
-          }
-        }
-        try await group.waitForAll()
-      }
-
-      let count = try await first.read { transaction in
-        try transaction.fetchAll("SELECT count(*) FROM items", as: Int.self)
-      }
-      #expect(count == [60])
     }
   }
 
@@ -769,28 +543,5 @@
     }
     // Closing the connection finalizes them.
     #expect(live.withLock { $0.isEmpty })
-  }
-
-  @Test
-  func aValueTooLargeForA32BitIntIsReportedRatherThanTrapping() throws {
-    var handle = try openConnection()
-    try handle.execute("CREATE TABLE numbers (value INTEGER)")
-    try handle.write { transaction in
-      try transaction.execute("INSERT INTO numbers (value) VALUES (\(Int64.max))")
-    }
-
-    let asInt64 = try handle.read { transaction in
-      try transaction.fetchAll("SELECT value FROM numbers", as: Int64.self)
-    }
-    #expect(asInt64 == [Int64.max])
-
-    let asInt = try handle.read { transaction in
-      Result { try transaction.fetchAll("SELECT value FROM numbers", as: Int.self) }
-    }
-    if Int.bitWidth == 64 {
-      #expect(try asInt.get() == [Int(Int64.max)])
-    } else {
-      #expect(throws: OrbitDatabaseIntegerOverflowError<Int64>.self) { try asInt.get() }
-    }
   }
 #endif

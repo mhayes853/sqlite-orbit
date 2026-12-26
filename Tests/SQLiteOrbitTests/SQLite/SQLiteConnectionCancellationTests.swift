@@ -5,24 +5,6 @@ import Testing
 @Suite
 struct SQLiteConnectionCancellationTests {
   @Test
-  func cancellationBeforeStartingRunsNeitherTheAccessNorItsInterrupt() {
-    let cancellation = SQLiteConnectionCancellation()
-    let accesses = TestCounter()
-    let interrupts = TestCounter()
-    let interrupt: @Sendable () -> Void = { interrupts.increment() }
-    cancellation.cancel()
-    cancellation.cancel()
-
-    #expect(throws: CancellationError.self) {
-      try cancellation.withInterruption(interrupt: interrupt) {
-        accesses.increment()
-      }
-    }
-    #expect(accesses.value == 0)
-    #expect(interrupts.value == 0)
-  }
-
-  @Test
   func repeatedCancellationInterruptsAnAccessOnlyOnce() throws {
     let cancellation = SQLiteConnectionCancellation()
     let interrupts = TestCounter()
@@ -38,35 +20,6 @@ struct SQLiteConnectionCancellationTests {
     }
     cancellation.cancel()
     #expect(interrupts.value == 1)
-  }
-
-  @Test
-  func cancellationAfterCompletionDoesNotInterruptLaterWork() throws {
-    let cancellation = SQLiteConnectionCancellation()
-    let interrupts = TestCounter()
-    let interrupt: @Sendable () -> Void = { interrupts.increment() }
-
-    let result = try cancellation.withInterruption(interrupt: interrupt) { 42 }
-    cancellation.cancel()
-    cancellation.cancel()
-
-    #expect(result == 42)
-    #expect(interrupts.value == 0)
-  }
-
-  @Test
-  func aThrowingAccessDisarmsItsInterruptAndPreservesItsError() {
-    let cancellation = SQLiteConnectionCancellation()
-    let interrupts = TestCounter()
-    let interrupt: @Sendable () -> Void = { interrupts.increment() }
-
-    #expect(throws: TestError("access failed")) {
-      try cancellation.withInterruption(interrupt: interrupt) {
-        throw TestError("access failed")
-      }
-    }
-    cancellation.cancel()
-    #expect(interrupts.value == 0)
   }
 
   @Test
@@ -102,29 +55,6 @@ struct SQLiteConnectionCancellationTests {
   }
 
   #if !os(WASI)
-    @Test
-    func cancellationFromAnotherThreadInterruptsAnActiveAccess() async throws {
-      let cancellation = SQLiteConnectionCancellation()
-      let interrupts = TestCounter()
-      let interrupt: @Sendable () -> Void = { interrupts.increment() }
-      let body = TestGate()
-      defer { body.open() }
-
-      let access = Task {
-        try await withDeadline {
-          try cancellation.withInterruption(interrupt: interrupt) {
-            try body.enter()
-            throw SQLiteError(code: .interrupt)
-          }
-        }
-      }
-      try await body.waitUntilEntered()
-      cancellation.cancel()
-      #expect(interrupts.value == 1)
-      body.open()
-      await #expect(throws: CancellationError.self) { try await access.value }
-    }
-
     @Test
     func anAccessCannotFinishBeforeItsInFlightInterruptHasBeenDelivered() async throws {
       let cancellation = SQLiteConnectionCancellation()

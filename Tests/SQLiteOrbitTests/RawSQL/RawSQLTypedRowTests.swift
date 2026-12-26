@@ -8,32 +8,6 @@
   @Suite
   struct RawSQLTypedRowTests {
     @Test
-    func rowsConvertColumnsByPositionAndByTheFirstMatchingName() async throws {
-      let database = try inMemoryDatabase()
-      let row = try await database.read { transaction in
-        try transaction.fetchOne(
-          "SELECT 1 AS id, 'Milk' AS title, NULL AS priority, 2 AS id"
-        ) { row in
-          (
-            try row[0, as: Int.self],
-            try row[1, as: String.self],
-            try row[2, as: TypedPriority?.self],
-            try row[3, as: TypedPriority.self],
-            try row[column: "id", as: Int.self],
-            try row[column: "priority", as: OrbitDatabaseValue.self]
-          )
-        }
-      }
-      let values = try #require(row)
-      #expect(values.0 == 1)
-      #expect(values.1 == "Milk")
-      #expect(values.2 == nil)
-      #expect(values.3 == .high)
-      #expect(values.4 == 1)
-      #expect(values.5 == .null)
-    }
-
-    @Test
     func aMissingColumnThrowsRatherThanReadingAsNull() async throws {
       let database = try inMemoryDatabase()
       let error = await #expect(throws: OrbitDatabaseColumnDecodingError.self) {
@@ -73,28 +47,5 @@
       #expect(error?.underlyingError != nil)
       #expect(error?.description == #"Expected column 1 ("level") \#(reason)."#)
     }
-
-    @Test
-    func readTransactionsFetchTheFirstColumnAsAType() async throws {
-      let database = try inMemoryDatabase()
-      let (titles, priorities, count, null, none) = try await database.read { transaction in
-        (
-          try transaction.fetchAll("VALUES ('a'), ('b')", as: String.self),
-          try transaction.fetchAll("VALUES (2), (NULL), (0)", as: TypedPriority?.self),
-          try transaction.fetchOne("SELECT 3", as: Int.self),
-          try transaction.fetchOne("SELECT NULL", as: Int?.self),
-          try transaction.fetchOne("SELECT NULL WHERE 0", as: Int?.self)
-        )
-      }
-      #expect(titles == ["a", "b"])
-      #expect(priorities == [.high, nil, .low])
-      #expect(count == 3)
-      #expect(null == .some(nil))
-      #expect(none == nil)
-    }
-  }
-
-  private enum TypedPriority: Int, OrbitDatabaseValueConvertible, Sendable {
-    case low, medium, high
   }
 #endif

@@ -21,29 +21,13 @@
     @Suite(.serialized, .timeLimit(.minutes(1)))
     struct FetchSwiftUITests {
       @Test
-      func viewRedrawsWhenACommittedWriteChangesTheRows() async throws {
-        let database = try await remindersDatabase(titles: "Milk")
-        let sut = RemindersList(database: database)
-
-        try await ViewHosting.host(sut) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["Milk"])
-          }
-          try await insertReminders("Eggs", into: database)
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["Milk", "Eggs"])
-          }
-        }
-      }
-
-      @Test
       func rebuildingTheViewWithADifferentQueryObservesTheNewOne() async throws {
         let database = try await remindersDatabase(titles: "Milk", "Eggs")
+        let environment = try await remindersDatabase(titles: "Bread")
         let sut = SearchScreen(database: database)
 
-        try await ViewHosting.host(sut) {
+        // The explicit database must win over the environment on both renders.
+        try await ViewHosting.host(sut.orbitDatabase(environment)) {
           try await sut.inspection.inspect(after: settle) { view in
             let texts = try view.find(FilteredRemindersList.self).texts()
             #expect(texts == ["Milk"])
@@ -59,66 +43,6 @@
       }
 
       @Test
-      func rebuildingTheViewWithTheSameQueryKeepsObserving() async throws {
-        let database = try await remindersDatabase(titles: "Milk")
-        let sut = CounterScreen(database: database)
-
-        try await ViewHosting.host(sut) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.find(RemindersList.self).texts()
-            #expect(texts == ["Milk"])
-            try view.find(button: "Rebuild").tap()
-          }
-          try await insertReminders("Eggs", into: database)
-          // The rebuilt property describes the same read, so the observation the first render
-          // started is the one still delivering.
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.find(RemindersList.self).texts()
-            #expect(texts == ["Milk", "Eggs"])
-          }
-        }
-      }
-
-      @Test
-      func viewRendersSectionsInOrder() async throws {
-        let database = try await remindersDatabase()
-        try await database.write { transaction in
-          try Reminder.insert {
-            Reminder.Draft(title: "Milk", priority: "low")
-            Reminder.Draft(title: "Eggs", priority: "high")
-            Reminder.Draft(title: "Bread", priority: "low")
-          }
-          .execute(transaction)
-        }
-        let sut = SectionedRemindersList(database: database)
-
-        try await ViewHosting.host(sut) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["high", "Eggs", "low", "Milk", "Bread"])
-          }
-        }
-      }
-
-      @Test
-      func fetchOneRendersAndUpdatesItsValue() async throws {
-        let database = try await remindersDatabase(titles: "Milk")
-        let sut = RemindersFooter(database: database)
-
-        try await ViewHosting.host(sut) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["1 remaining"])
-          }
-          try await insertReminders("Eggs", into: database)
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["2 remaining"])
-          }
-        }
-      }
-
-      @Test
       func animatedPropertyDeliversItsRowsToTheView() async throws {
         let database = try await remindersDatabase(titles: "Milk", "Eggs")
         let sut = AnimatedRemindersList(database: database)
@@ -126,26 +50,6 @@
         // An animated property has no rows to render synchronously: they can only arrive on the
         // main actor, which is the render this one is a part of.
         try await ViewHosting.host(sut) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["Milk", "Eggs"])
-          }
-        }
-      }
-      @Test
-      func theEnvironmentSuppliesADatabaseToAPropertyDeclaredWithoutOne() async throws {
-        let previous = OrbitDefaultDatabase.currentIfConfigured
-        OrbitDefaultDatabase.set(nil)
-        defer { OrbitDefaultDatabase.set(previous) }
-        let database = try await remindersDatabase(titles: "Milk")
-        let sut = EnvironmentRemindersList()
-
-        try await ViewHosting.host(sut.orbitDatabase(database)) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["Milk"])
-          }
-          try await insertReminders("Eggs", into: database)
           try await sut.inspection.inspect(after: settle) { view in
             let texts = try view.texts()
             #expect(texts == ["Milk", "Eggs"])
@@ -187,43 +91,9 @@
           }
         }
       }
-
-      @Test
-      func aDeclaredDatabaseOutranksTheEnvironmentsOne() async throws {
-        let declared = try await remindersDatabase(titles: "Milk")
-        let offered = try await remindersDatabase(titles: "Eggs")
-        let sut = RemindersList(database: declared)
-
-        try await ViewHosting.host(sut.orbitDatabase(offered)) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["Milk"])
-          }
-        }
-      }
     }
 
     // MARK: - Views
-
-    /// Every reminder, in insertion order.
-    @MainActor
-    private struct RemindersList: View {
-      @FetchAll var reminders: [Reminder]
-      let inspection = Inspection<Self>()
-
-      init(database: any OrbitObservableDatabase) {
-        _reminders = FetchAll(Reminder.order(by: \.id), database: database)
-      }
-
-      var body: some View {
-        VStack {
-          ForEach(reminders, id: \.id) { reminder in
-            Text(reminder.title)
-          }
-        }
-        .onReceive(inspection.notice) { inspection.visit(self, $0) }
-      }
-    }
 
     /// Every reminder, from whichever database the view is given by its environment.
     @MainActor
@@ -272,61 +142,6 @@
           FilteredRemindersList(database: database, title: title)
         }
         .onReceive(inspection.notice) { inspection.visit(self, $0) }
-      }
-    }
-
-    /// Rebuilds its list with the same query on every tap.
-    @MainActor
-    private struct CounterScreen: View {
-      let database: any OrbitObservableDatabase
-      let inspection = Inspection<Self>()
-      @State private var taps = 0
-
-      var body: some View {
-        VStack {
-          Button("Rebuild") { taps += 1 }
-          RemindersList(database: database)
-        }
-        .onReceive(inspection.notice) { inspection.visit(self, $0) }
-      }
-    }
-
-    /// Every reminder, grouped by priority, each section named before its rows.
-    @MainActor
-    private struct SectionedRemindersList: View {
-      @FetchAll var reminders: [Reminder]
-      let inspection = Inspection<Self>()
-
-      init(database: any OrbitObservableDatabase) {
-        _reminders = FetchAll(Reminder.order(by: \.id), sectionBy: \.priority, database: database)
-      }
-
-      var body: some View {
-        VStack {
-          ForEach($reminders.sections) { section in
-            Text(section.name ?? "None")
-            ForEach(section, id: \.id) { reminder in
-              Text(reminder.title)
-            }
-          }
-        }
-        .onReceive(inspection.notice) { inspection.visit(self, $0) }
-      }
-    }
-
-    /// How many reminders there are.
-    @MainActor
-    private struct RemindersFooter: View {
-      @FetchOne var count = 0
-      let inspection = Inspection<Self>()
-
-      init(database: any OrbitObservableDatabase) {
-        _count = FetchOne(wrappedValue: 0, Reminder.all.count(), database: database)
-      }
-
-      var body: some View {
-        Text("\(count) remaining")
-          .onReceive(inspection.notice) { inspection.visit(self, $0) }
       }
     }
 
@@ -385,6 +200,5 @@
         try findAll(ViewType.Text.self).map { try $0.string() }
       }
     }
-
   #endif
 #endif

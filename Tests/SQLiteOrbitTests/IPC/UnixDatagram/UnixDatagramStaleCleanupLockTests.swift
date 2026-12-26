@@ -13,30 +13,6 @@
   @Suite(.serialized)
   struct UnixDatagramStaleCleanupLockTests {
     @Test
-    func aHolderOfTheSweepsLockThatIsKilledLeavesItToTheNextSweep() async throws {
-      let peer = try StaleCleanupPeer("killed")
-      defer { peer.cleanup() }
-      let coordination = peer.coordination
-      try coordination.leaveDeadSocket("dead")
-      try coordination.writeMarker("dead", in: "k1")
-      let holder = try peer.spawn("hold")
-      try await peer.waitUntilReady()
-
-      peer.kill(holder)
-      try await peer.waitForExit(holder)
-      // Killed before it could unlink it.
-      #expect(FileManager.default.fileExists(atPath: coordination.sweepLock.path))
-
-      let summary = try await withDeadline { coordination.sweep() }
-
-      #expect(summary?.socketCount == 1)
-      #expect(summary?.markerCount == 1)
-      #expect(try coordination.sockets().isEmpty)
-      #expect(try coordination.markers().isEmpty)
-      #expect(!FileManager.default.fileExists(atPath: coordination.sweepLock.path))
-    }
-
-    @Test
     func aSweepKilledPartwayLeavesTheRestToTheNextAndTheLiveFilesAlone() async throws {
       let peer = try StaleCleanupPeer("partway")
       defer { peer.cleanup() }
@@ -111,6 +87,7 @@
 
       peer.kill(holder)
       try await peer.waitForExit(holder)
+      #expect(FileManager.default.fileExists(atPath: coordination.sweepLock.path))
       let summary = try await withDeadline { coordination.sweep() }
 
       #expect(summary?.socketCount == 1)
@@ -121,33 +98,7 @@
     }
 
     @Test
-    func aFrozenHolderOfTheSweepsLockThatResumesFinishesAndLetsTheNextSweepRun() async throws {
-      let peer = try StaleCleanupPeer("resumed")
-      defer { peer.cleanup() }
-      let coordination = peer.coordination
-      try coordination.leaveDeadSocket("dead")
-      let holder = try peer.spawn("hold")
-      try await peer.waitUntilReady()
-      peer.suspend(holder)
-      let skipped = try await withDeadline(.seconds(5)) { coordination.sweep() }
-      #expect(skipped == nil)
-
-      try peer.stop()
-      peer.resume(holder)
-      try await peer.waitForSuccessfulExit(holder)
-      // Let go of, and unlinked, as it always is.
-      #expect(!FileManager.default.fileExists(atPath: coordination.sweepLock.path))
-
-      let summary = try await withDeadline { coordination.sweep() }
-
-      #expect(summary?.socketCount == 1)
-      #expect(try coordination.sockets().isEmpty)
-    }
-
-    @Test
     func aSweepStoppedPartwayLeavesTheFilesOfAnEndpointThatCameBackMeanwhile() async throws {
-      // What `UnixDatagramStaleCleanupTests` does to a sweep in this process, done to one in a
-      // process of its own that is stopped between its first removal and the rest.
       let peer = try StaleCleanupPeer("stopped")
       defer { peer.cleanup() }
       let coordination = peer.coordination

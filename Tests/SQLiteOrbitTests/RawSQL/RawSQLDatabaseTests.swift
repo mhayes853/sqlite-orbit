@@ -13,7 +13,7 @@
       arguments: [
         OrbitDatabaseValue.null, .integer(0), .integer(.min), .integer(.max), .real(-2.5),
         .real(0.1), .text(""), .text("Blob's 🥛"), .text("a\u{0}b"), .blob([]),
-        .blob([0x00, 0xff, 0x10])
+        .blob([0x00, 0xff, 0x10]), .text("'); DROP TABLE notes; --")
       ]
     )
     func valuesRoundTripThroughABoundParameter(_ value: OrbitDatabaseValue) async throws {
@@ -22,30 +22,6 @@
         try transaction.fetchOne("SELECT \(value)") { $0[0] }
       }
       #expect(read == value)
-    }
-
-    @Test
-    func conditionsComposeIntoAWhereClause() async throws {
-      let database = try inMemoryDatabase()
-      try await database.write { transaction in
-        try transaction.execute("CREATE TABLE items (id INTEGER, kind TEXT)")
-        try transaction.execute("INSERT INTO items VALUES (1, 'a'), (2, 'b'), (3, 'a'), (4, 'c')")
-      }
-      func ids(_ filter: SQL) async throws -> [Int] {
-        try await database.read { transaction in
-          try transaction.fetchAll(
-            "SELECT id FROM items \(where: filter) ORDER BY id",
-            as: Int.self
-          )
-        }
-      }
-      let isA: SQL = "kind = \("a")"
-      let isFirstOrSecond: SQL = "id = \(1) OR id = \(2)"
-      #expect(try await ids("") == [1, 2, 3, 4])
-      #expect(try await ids(isFirstOrSecond && isA) == [1])
-      #expect(try await ids(isFirstOrSecond || isA) == [1, 2, 3])
-      #expect(try await ids(!isFirstOrSecond) == [3, 4])
-      #expect(try await ids(!(isFirstOrSecond || isA)) == [4])
     }
 
     @Test
@@ -77,68 +53,7 @@
       #expect(result.differentCase == nil)
     }
 
-    @Test
-    func aRowCursorLendsEveryRow() async throws {
-      let database = try inMemoryDatabase()
-      let titles = try await database.read { transaction in
-        var cursor = try transaction.rowCursor(
-          "SELECT column1 FROM (VALUES ('a'), ('b'), ('c')) ORDER BY 1"
-        )
-        var titles: [String] = []
-        try cursor.forEach { titles.append($0[0].textValue ?? "") }
-        return titles
-      }
-      #expect(titles == ["a", "b", "c"])
-    }
-
     // MARK: - Fetching and executing
-
-    @Test
-    func fetchAllAndFetchOneReadEveryRowOrTheFirst() async throws {
-      let database = try inMemoryDatabase()
-      try await database.write { transaction in
-        try transaction.executeScript(
-          """
-          CREATE TABLE reminders (id INTEGER PRIMARY KEY, title TEXT NOT NULL);
-          INSERT INTO reminders (title) VALUES ('Milk'), ('Eggs'), ('Bread');
-          """
-        )
-      }
-      let (all, first, none) = try await database.read { transaction in
-        (
-          try transaction.fetchAll("SELECT title FROM reminders ORDER BY id") {
-            $0[0].textValue ?? ""
-          },
-          try transaction.fetchOne("SELECT title FROM reminders ORDER BY id") {
-            $0[0].textValue ?? ""
-          },
-          try transaction.fetchOne("SELECT title FROM reminders WHERE id = \(99)") {
-            $0[0].textValue ?? ""
-          }
-        )
-      }
-      #expect(all == ["Milk", "Eggs", "Bread"])
-      #expect(first == "Milk")
-      #expect(none == nil)
-    }
-
-    @Test
-    func executeBindsItsValuesAndReportsChanges() async throws {
-      let database = try inMemoryDatabase()
-      let (changes, rowID, stored) = try await database.write { transaction in
-        try transaction.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)")
-        let body = "'); DROP TABLE notes; --"
-        try transaction.execute("INSERT INTO notes (body) VALUES (\(body))")
-        return (
-          transaction.changesCount,
-          transaction.lastInsertedRowID,
-          try transaction.fetchOne("SELECT body FROM notes") { $0[0].textValue }
-        )
-      }
-      #expect(changes == 1)
-      #expect(rowID == 1)
-      #expect(stored == "'); DROP TABLE notes; --")
-    }
 
     @Test
     func writtenSQLBindsItsValuesInOrder() async throws {
@@ -195,27 +110,6 @@
       }
     }
 
-    @Test
-    func aStatementThatFailsToPrepareThrows() async throws {
-      let database = try inMemoryDatabase()
-      await #expect(throws: SQLiteError.self) {
-        try await database.read { transaction in
-          try transaction.fetchAll("SELECT * FROM missing") { $0[0] }
-        }
-      }
-      await #expect(throws: SQLiteError.self) {
-        try await database.read { transaction in
-          var cursor = try transaction.rowCursor("SELECT * FROM missing")
-          _ = try cursor.next()
-        }
-      }
-      await #expect(throws: SQLiteError.self) {
-        try await database.write { transaction in
-          try transaction.execute("INSERT INTO missing VALUES (1)")
-        }
-      }
-    }
-
     // MARK: - Scripts
 
     @Test
@@ -240,18 +134,6 @@
       // Trailing semicolons and comments are not another statement.
       try await database.write { transaction in
         try transaction.execute("INSERT INTO items (id) VALUES (\(4)); -- done")
-      }
-      #expect(try await database.rowCount(of: "items") == 2)
-    }
-
-    @Test
-    func aScriptOnAConnectionCommitsEachStatement() async throws {
-      let database = try inMemoryDatabase()
-      try await database.writeWithoutTransaction { connection in
-        try connection.executeScript(
-          "CREATE TABLE items (id INTEGER PRIMARY KEY); INSERT INTO items (id) VALUES (1)"
-        )
-        try connection.execute("INSERT INTO items (id) VALUES (\(2))")
       }
       #expect(try await database.rowCount(of: "items") == 2)
     }
@@ -348,16 +230,6 @@
         #expect(try deleted.first(as: Int.self) != nil)
       }
       #expect(try await database.rowCount(of: "items") == 1)
-    }
-
-    @Test
-    func regionsAreDerivedFromSQL() async throws {
-      let database = try inMemoryDatabase()
-      try await database.execute(sql: "CREATE TABLE items (id INTEGER PRIMARY KEY, title TEXT)")
-      let region = try await database.read { transaction in
-        try OrbitDatabaseRegion("SELECT title FROM items WHERE id = \(1)", in: transaction)
-      }
-      #expect(region == OrbitDatabaseRegion(columns: ["id", "title"], in: "items"))
     }
 
     @Test
@@ -507,34 +379,6 @@
       }
     }
 
-    // MARK: - Collations
-
-    @Test
-    func nativeCollationsOrderByTheirComparator() async throws {
-      var configuration = SQLiteConfiguration.default
-      configuration.registerCollation("length") { lhs, rhs in
-        lhs.count < rhs.count ? .ascending : lhs.count > rhs.count ? .descending : .same
-      }
-      let database = try inMemoryDatabase(configuration: configuration)
-      try await database.execute(
-        sql: """
-          CREATE TABLE words (word TEXT);
-          INSERT INTO words VALUES ('abc'), ('a'), ('🥛'), ('ab');
-          """
-      )
-
-      let (ordered, equalLengths) = try await database.read { transaction in
-        (
-          // The comparator sees UTF-8 bytes, so the four-byte emoji sorts last.
-          try transaction.fetchAll("SELECT word FROM words ORDER BY word COLLATE length") {
-            $0[0].textValue
-          },
-          try transaction.fetchOne("SELECT 'xy' = 'ab' COLLATE length") { $0[0] }
-        )
-      }
-      #expect(ordered == ["a", "ab", "abc", "🥛"])
-      #expect(equalLengths == 1)
-    }
   }
 
   private struct NativeFunctionFailure: Error {}

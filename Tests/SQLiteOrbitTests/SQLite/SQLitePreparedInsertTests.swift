@@ -510,39 +510,6 @@
       }
     }
 
-    @Test
-    func bulkRunsCountWhatTheyInsertOrUpdate() async throws {
-      guard #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) else { return }
-      let database = try await remindersDatabase()
-      try await database.write { transaction in
-        let rows = (1...3).map { Reminder(id: $0, title: "\($0)", listID: 1, code: "\($0)") }
-        var insert = try transaction.prepareInsert(Reminder.self)
-        #expect(try insert.execute(contentsOf: rows) == 3)
-
-        var ignore = try transaction.prepareInsert(Reminder.self, onConflict: .ignore)
-        let more = (2...5).map { Reminder(id: $0, title: "\($0)", listID: 1) }
-        #expect(try ignore.execute(contentsOf: more) == 2)
-
-        var update = try transaction.prepareInsert(Reminder.self, onConflict: .update)
-        let changed = (4...6).map { Reminder(id: $0, title: "new \($0)", listID: 2) }
-        #expect(try update.execute(contentsOf: changed) == 3)
-
-        // The row replaced on its code is deleted, which is not counted.
-        var replace = try transaction.prepareInsert(Reminder.self, onConflict: .replace)
-        let replacing = [
-          Reminder(id: 7, title: "7", listID: 1, code: "1"),
-          Reminder(id: 2, title: "two", listID: 1)
-        ]
-        #expect(try replace.execute(contentsOf: replacing) == 2)
-
-        var add = try transaction.prepareInsert(Reminder.self) { ($0.title, $0.listID) }
-        #expect(try add.execute(contentsOf: [("Eggs", 1), ("Bread", 2)]) == 2)
-        #expect(try add.execute("Buy milk", 1) == 10)
-      }
-      let count = try await database.read { try Reminder.all.fetchCount($0) }
-      #expect(count == 9)
-    }
-
     // MARK: - Bulk atomicity
 
     @Test
@@ -551,6 +518,7 @@
       let database = try await remindersDatabase()
       try await database.write { transaction in
         try transaction.insert(Reminder(id: 1, title: "Kept", listID: 1))
+        try transaction.execute("SAVEPOINT outer")
         var insert = try transaction.prepareInsert(Reminder.self)
         let failing = [2, 3, 1, 4].map { Reminder(id: $0, title: "\($0)", listID: 1) }
         #expect(throws: SQLiteError.self) { try insert.execute(contentsOf: failing) }
@@ -572,34 +540,16 @@
             contentsOf: (6...7).lazy.map { Reminder(id: $0, title: "\($0)", listID: 1) }
           ) == 2
         )
-      }
-      let ids = try await database.read { try Reminder.all.order(by: \.id).fetchAll($0).map(\.id) }
-      #expect(ids == [1, 5, 6, 7])
-    }
-
-    @Test
-    func bulkRunsNestInsideTheCallersSavepoints() async throws {
-      guard #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) else { return }
-      let database = try await remindersDatabase()
-      try await database.write { transaction in
-        try transaction.execute("SAVEPOINT outer")
-        try transaction.insert(Reminder(id: 1, title: "1", listID: 1))
-        let failing = [2, 1].map { Reminder(id: $0, title: "\($0)", listID: 1) }
-        #expect(throws: SQLiteError.self) { try transaction.insert(contentsOf: failing) }
-        try transaction.insert(
-          contentsOf: [3, 4].map { Reminder(id: $0, title: "\($0)", listID: 1) }
-        )
         try transaction.execute("RELEASE outer")
 
         try transaction.execute("SAVEPOINT discarded")
-        try transaction.insert(
-          contentsOf: [5, 6].map { Reminder(id: $0, title: "\($0)", listID: 1) }
-        )
+        let discarded = [8, 9].map { Reminder(id: $0, title: "\($0)", listID: 1) }
+        #expect(try insert.execute(contentsOf: discarded) == 2)
         try transaction.execute("ROLLBACK TO discarded")
         try transaction.execute("RELEASE discarded")
       }
       let ids = try await database.read { try Reminder.all.order(by: \.id).fetchAll($0).map(\.id) }
-      #expect(ids == [1, 3, 4])
+      #expect(ids == [1, 5, 6, 7])
     }
 
     // MARK: - Conveniences

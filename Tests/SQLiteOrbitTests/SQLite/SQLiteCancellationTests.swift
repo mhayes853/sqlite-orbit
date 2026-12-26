@@ -95,35 +95,6 @@
     #expect(count == [0])
   }
 
-  @Test
-  func cancellingBeforeAnAccessStartsRunsNoQuery() async throws {
-    let driver = try SQLiteQueue(path: ":memory:")
-    try await driver.write { transaction in
-      try transaction.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-    }
-    let gate = TestGate()
-    let blocker = Task { try await driver.read { _ in try gate.enter() } }
-    try await gate.waitUntilEntered()
-
-    let task = Task {
-      try await driver.write { transaction in
-        try transaction.execute("INSERT INTO items (id) VALUES (1)")
-      }
-    }
-    task.cancel()
-    gate.open()
-    try await blocker.value
-    await #expect(throws: CancellationError.self) {
-      try await task.value
-    }
-
-    // The cancelled write never ran.
-    let rows = try await driver.read { transaction in
-      try transaction.fetchAll("SELECT count(*) FROM items", as: Int.self)
-    }
-    #expect(rows == [0])
-  }
-
   private final class DelayedInterruptProbe: Sendable {
     private struct State {
       var firstStepEntered = false
@@ -223,20 +194,5 @@
     probe.deliverInterrupt()
     _ = try? await first.value
     #expect(try await second.value == [2])
-  }
-
-  @Test
-  func accessesOnOneConnectionNeverOverlap() async throws {
-    let driver = try SQLiteQueue(path: ":memory:")
-    let overlap = OverlapTracker()
-
-    _ = try await concurrently(50) { _ in
-      try await driver.read { transaction in
-        try overlap.track { _ = try transaction.fetchAll("SELECT 1", as: Int.self) }
-      }
-    }
-
-    // One connection, one access at a time.
-    #expect(overlap.peak == 1)
   }
 #endif

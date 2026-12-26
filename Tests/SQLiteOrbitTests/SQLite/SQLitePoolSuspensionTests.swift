@@ -26,27 +26,15 @@
           }
         }
         #expect(try await itemCount(in: pool) == 0)
+        let count = try await pool.writeWithoutTransaction { connection in
+          try connection.fetchOne("SELECT count(*) FROM items", as: Int.self)
+        }
+        #expect(count == 0)
 
         pool.resume()
         #expect(!pool.isSuspended)
         try await pool.write { try $0.execute("INSERT INTO items DEFAULT VALUES") }
         #expect(try await itemCount(in: pool) == 1)
-      }
-    }
-
-    @Test
-    func suspendedWriterStillReadsOutsideATransaction() async throws {
-      // A launch that finds its database up to date only reads the applied migrations on the
-      // writer, and should not fail for being suspended.
-      try await withPooledDatabase(configuration: .default) { pool in
-        try await createItems(in: pool)
-        pool.suspend()
-
-        let count = try await pool.writeWithoutTransaction { connection in
-          try connection.fetchOne("SELECT count(*) FROM items", as: Int.self)
-        }
-
-        #expect(count == 0)
       }
     }
 

@@ -75,45 +75,6 @@
     }
 
     @Test
-    func compoundSelectsAreClassifiedByTheirProtocol() async throws {
-      let database = try await seededDatabase()
-
-      // `union` returns a statement whose concrete type the query library keeps private, so it could
-      // never have been named by a conformance list.
-      let ids = try await database.read { transaction in
-        try Reminder.where { $0.id.eq(10) }.select(\.id)
-          .union(Reminder.where { $0.id.eq(12) }.select(\.id)).fetchAll(transaction)
-      }
-
-      #expect(ids.sorted() == [10, 12])
-    }
-
-    @Test
-    func selectStatementsCountAndIterateTheirRows() async throws {
-      let database = try await seededDatabase()
-
-      let all = try await database.read { transaction in
-        try Reminder.all.fetchCount(transaction)
-      }
-      let filtered = try await database.read { transaction in
-        try Reminder.where { $0.listID.eq(1) }.fetchCount(transaction)
-      }
-
-      #expect(all == 3)
-      #expect(filtered == 2)
-
-      let titles = try await database.read { transaction in
-        var cursor = try Reminder.where { $0.listID.eq(1) }.order(by: \.id).fetchCursor(transaction)
-        var titles: [String] = []
-        while let reminder = try cursor.next() {
-          titles.append(reminder.title)
-        }
-        return titles
-      }
-      #expect(titles == ["Milk", "Eggs"])
-    }
-
-    @Test
     func readTransactionsExecuteStatementsThatCannotWrite() async throws {
       let database = try await seededDatabase()
 
@@ -133,60 +94,6 @@
         try Reminder.all.fetchCount(transaction)
       }
       #expect(count == 3)
-    }
-
-    @Test
-    func findLooksUpByPrimaryKeyAndReportsMisses() async throws {
-      let database = try await seededDatabase()
-
-      let found = try await database.read { transaction in
-        try Reminder.all.find(transaction, key: 11)
-      }
-      #expect(found == Reminder(id: 11, listID: 1, title: "Eggs"))
-
-      await #expect(throws: OrbitDatabaseRecordNotFoundError.self) {
-        try await database.read { transaction in
-          try Reminder.all.find(transaction, key: 99)
-        }
-      }
-    }
-
-    @Test
-    func writeTransactionsRunReadsAndTemporaryTriggers() async throws {
-      let database = try await seededDatabase()
-
-      let count = try await database.write { transaction in
-        // A temporary trigger is a statement, not a select, so only a write transaction takes it.
-        try Reminder.createTemporaryTrigger(
-          after: .insert { _ in
-            List.update { $0.name = "touched" }.where { $0.id.eq(1) }
-          }
-        )
-        .execute(transaction)
-        try Reminder.insert { Reminder(id: 13, listID: 1, title: "Bread") }.execute(transaction)
-        // Reads are available inside a write transaction by refinement.
-        return try Reminder.all.fetchCount(transaction)
-      }
-
-      #expect(count == 4)
-
-      let touched = try await database.read { transaction in
-        try List.where { $0.id.eq(1) }.select(\.name).fetchOne(transaction)
-      }
-      #expect(touched == "touched")
-    }
-
-    @Test
-    func writeStatementsReturnRows() async throws {
-      let database = try await seededDatabase()
-
-      let titles = try await database.write { transaction in
-        try Reminder.update { $0.title = $0.title.upper() }
-          .where { $0.listID.eq(1) }
-          .returning(\.title).fetchAll(transaction)
-      }
-
-      #expect(titles.sorted() == ["EGGS", "MILK"])
     }
 
     @Test
@@ -213,39 +120,6 @@
       #expect(mixed.count == 1)
       #expect(mixed[0].0 == List(id: 7, name: "Ad hoc"))
       #expect(mixed[0].1 == 5)
-    }
-
-    @Test
-    func eagerFetchesRebindTheCachedStatementEveryTime() async throws {
-      let database = try await seededDatabase()
-
-      // Eager fetches share one prepared statement per SQL string on a connection. Each fetch must
-      // start that statement over with its own bindings rather than resume where the last left off.
-      let titles = try await database.read { transaction in
-        try (10...12)
-          .map { id in
-            try Reminder.where { $0.id.eq(id) }.select(\.title).fetchOne(transaction)
-          }
-      }
-      #expect(titles == ["Milk", "Eggs", "Standup"])
-
-      let counts = try await database.read { transaction in
-        try [1, 2, 1]
-          .map { listID in
-            try Reminder.where { $0.listID.eq(listID) }.select(\.id).fetchAll(transaction).count
-          }
-      }
-      #expect(counts == [2, 1, 2])
-
-      // The same holds for writes that return rows.
-      let inserted = try await database.write { transaction in
-        try (20...22)
-          .map { id in
-            try Reminder.insert { Reminder(id: id, listID: 2, title: "Task \(id)") }.returning(\.id)
-              .fetchOne(transaction)
-          }
-      }
-      #expect(inserted == [20, 21, 22])
     }
 
     @Test

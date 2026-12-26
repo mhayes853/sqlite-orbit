@@ -49,7 +49,7 @@ struct ReminderNotificationSchedulerTests {
   }
 
   @Test(.timeLimit(.minutes(1)))
-  func observationReplacesTheReminderNotificationSet() async throws {
+  func observationReconcilesNotificationsAtStartupAndAfterAWrite() async throws {
     let (database, reminder) = try await reminderFixture(
       dueDate: ReminderDate(dateAndTime: .distantFuture, calendar: calendar),
       title: "Future"
@@ -78,37 +78,19 @@ struct ReminderNotificationSchedulerTests {
         == ["another-feature", reminderIdentifier]
     )
     #expect(await center.removedDeliveredIdentifiers() == [staleIdentifier])
-  }
 
-  @Test(.timeLimit(.minutes(1)))
-  func observationSchedulesAfterADatabaseWrite() async throws {
-    let database = try SQLiteQueue.reminders()
-    let list = RemindersList(id: UUID(), title: "Personal")
-    let reminder = Reminder(
+    // Wait for initial delivery above so the first fetch cannot pick up this insert.
+    let added = Reminder(
       id: UUID(),
-      dueDate: ReminderDate(dateAndTime: .distantFuture, calendar: calendar),
-      remindersListID: list.id,
+      dueDate: reminder.dueDate,
+      remindersListID: reminder.remindersListID,
       title: "Observed"
     )
-    let (identifiers, continuation) = AsyncStream.makeStream(of: String.self)
-    let center = TestReminderNotificationCenter { continuation.yield($0.identifier) }
-    let scheduler = ReminderNotificationScheduler(
-      center: center,
-      calendar: calendar,
-      now: { .distantPast }
-    )
-    let observation = Task { await scheduler.observe(in: database) }
-    defer { observation.cancel() }
-
     try await database.write { transaction in
-      try RemindersList.insert { list }.execute(transaction)
-      try Reminder.insert { reminder }.execute(transaction)
+      try Reminder.insert { added }.execute(transaction)
     }
-
-    let identifier = await identifiers.first { identifier in
-      identifier == ReminderNotificationIdentifiers.request(for: reminder.id)
-    }
-    #expect(identifier != nil)
+    let addedIdentifier = ReminderNotificationIdentifiers.request(for: added.id)
+    #expect(await identifiers.first { $0 == addedIdentifier } != nil)
   }
 
   @Test

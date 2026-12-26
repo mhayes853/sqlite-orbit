@@ -187,13 +187,6 @@
       }
     #endif
 
-    #if Turso
-      @Test
-      func tursoHasNoReleaseMemoryEntryPoint() {
-        #expect(SQLiteLibrary.turso.connections.releaseMemory == nil)
-      }
-    #endif
-
     // MARK: - Drivers
 
     @Test

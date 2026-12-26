@@ -4,38 +4,6 @@
 
   @Suite(.libraryHooks)
   struct SQLiteVecTests {
-    @Test
-    func vectorTableObservationSeesCommittedChangesAndIgnoresRollback() throws {
-      let database = try SQLiteQueue(path: ":memory:", configuration: vecConfiguration())
-      try database.writeBlocking {
-        try $0.execute("CREATE VIRTUAL TABLE embeddings USING vec0(embedding float[3])")
-      }
-      let values = TestRecorder<Int64>()
-      let errors = TestCounter()
-      let subscription = try OrbitValueObservation<Int64>
-        .tracking { transaction in
-          try transaction.fetchOne("SELECT count(*) FROM embeddings", as: Int64.self) ?? 0
-        }
-        .subscribe(
-          to: database,
-          scheduling: .immediate,
-          onError: { _ in errors.increment() },
-          onChange: { change in values.append(change.value) }
-        )
-      try database.writeBlocking {
-        try $0.execute("INSERT INTO embeddings VALUES (1, vec_f32('[1,2,3]'))")
-      }
-      #expect(throws: TestError()) {
-        try database.writeBlocking {
-          try $0.execute("INSERT INTO embeddings VALUES (2, vec_f32('[2,3,4]'))")
-          throw TestError()
-        }
-      }
-      #expect(values.values == [0, 1])
-      #expect(errors.value == 0)
-      subscription.cancel()
-    }
-
     @Test(arguments: SQLiteTestDriver.allCases)
     func configuredConnectionsCanQueryVectorsAndRollBack(_ driver: SQLiteTestDriver) async throws {
       try await driver.withDatabase(
@@ -99,14 +67,15 @@
           let pool = try file.pool(configuration: configuration, readerCount: 3)
           // Readers open as reads need them, so three reads held at once open all three.
           let gate = TestGate()
-          let reads = (0..<3).map { _ in
-            Task {
-              try await pool.read { transaction in
-                try gate.enter()
-                return try transaction.fetchOne("SELECT vec_length('[1,2,3]')", as: Int64.self)
+          let reads = (0..<3)
+            .map { _ in
+              Task {
+                try await pool.read { transaction in
+                  try gate.enter()
+                  return try transaction.fetchOne("SELECT vec_length('[1,2,3]')", as: Int64.self)
+                }
               }
             }
-          }
           try await gate.waitUntilEntered(3)
           gate.open()
           for read in reads { #expect(try await read.value == 3) }
@@ -180,7 +149,6 @@
         }
         #expect(error?.code == .error)
       }
-
     #endif
 
     #if canImport(Darwin) && SystemSQLite

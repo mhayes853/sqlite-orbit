@@ -9,37 +9,19 @@ import Testing
 @Suite(.orbitDatabase(try makeTestDatabase()))
 struct RemindersModelTests {
   @Test
-  func newReminderPresentationUsesTheOnlyList() async throws {
-    let list = RemindersList(id: UUID(), title: "Personal")
-    try await insertFixture(lists: [list])
+  func addingAReminderRequiresAListAndUsesTheFirstOneCreated() async throws {
     let model = RemindersListsModel()
-    await model.load()
-
-    model.newReminderButtonTapped()
-
-    #expect(model.reminderForm?.reminder.remindersListID == list.id)
-  }
-
-  @Test
-  func newReminderDoesNotPresentTheListFormWhenThereAreNoLists() throws {
-    let model = RemindersListsModel()
-
     model.newReminderButtonTapped()
 
     #expect(model.reminderForm == nil)
     #expect(model.remindersListForm == nil)
     #expect(model.errorMessage == "Create a list before adding a reminder.")
-  }
 
-  @Test
-  func listDetailPresentsNewReminderForItsList() throws {
-    let list = RemindersList(id: UUID(), title: "Work")
-    let model = RemindersDetailModel(detailType: .list(list))
-
+    let list = RemindersList(id: UUID(), title: "Personal")
+    try await insertFixture(lists: [list])
+    await model.load()
     model.newReminderButtonTapped()
-
     #expect(model.reminderForm?.reminder.remindersListID == list.id)
-    #expect(model.reminderForm?.isNew == true)
   }
 
   @Test
@@ -75,7 +57,7 @@ struct RemindersModelTests {
   }
 
   @Test
-  func listDeepLinkOpensTheList() async throws {
+  func listDeepLinkOpensTheListForNewReminders() async throws {
     let list = RemindersList(id: UUID(), title: "Work")
     try await insertFixture(lists: [list])
     let model = RemindersNavigationModel()
@@ -90,6 +72,10 @@ struct RemindersModelTests {
     #expect(destination.id == list.id)
     #expect(detail.reminderForm == nil)
     #expect(model.errorMessage == nil)
+
+    detail.newReminderButtonTapped()
+    #expect(detail.reminderForm?.reminder.remindersListID == list.id)
+    #expect(detail.reminderForm?.isNew == true)
   }
 
   @Test
@@ -128,52 +114,26 @@ struct RemindersModelTests {
     #expect(model.errorMessage == "This reminder no longer exists.")
   }
 
-  @Test
-  func newReminderQuickActionUsesTheFirstListByPosition() async throws {
+  @Test(arguments: [false, true])
+  func quickActionRecoversWhenItsListBecomesAvailable(selectList: Bool) async throws {
     let work = RemindersList(id: UUID(), position: 1, title: "Work")
     let personal = RemindersList(id: UUID(), position: 0, title: "Personal")
+    let action: RemindersHomeQuickActions.Action = selectList ? .newInList(work.id) : .newReminder
+    let model = RemindersNavigationModel()
+
+    await model.open(action)
+    #expect(model.reminderForm == nil)
+    let message =
+      selectList
+      ? "This reminders list no longer exists."
+      : "Create a list before adding a reminder."
+    #expect(model.errorMessage == message)
+
     try await insertFixture(lists: [work, personal])
-    let model = RemindersNavigationModel()
-
-    await model.open(.newReminder)
-
-    #expect(model.reminderForm?.reminder.remindersListID == personal.id)
+    await model.open(action)
+    #expect(model.reminderForm?.reminder.remindersListID == (selectList ? work.id : personal.id))
     #expect(model.reminderForm?.isNew == true)
     #expect(model.errorMessage == nil)
-  }
-
-  @Test
-  func listQuickActionUsesTheSelectedList() async throws {
-    let personal = RemindersList(id: UUID(), position: 0, title: "Personal")
-    let work = RemindersList(id: UUID(), position: 1, title: "Work")
-    try await insertFixture(lists: [personal, work])
-    let model = RemindersNavigationModel()
-
-    await model.open(.newInList(work.id))
-
-    #expect(model.reminderForm?.reminder.remindersListID == work.id)
-    #expect(model.reminderForm?.isNew == true)
-    #expect(model.errorMessage == nil)
-  }
-
-  @Test
-  func newReminderQuickActionWithoutListsReportsAnError() async {
-    let model = RemindersNavigationModel()
-
-    await model.open(.newReminder)
-
-    #expect(model.reminderForm == nil)
-    #expect(model.errorMessage == "Create a list before adding a reminder.")
-  }
-
-  @Test
-  func quickActionForDeletedListReportsAnError() async {
-    let model = RemindersNavigationModel()
-
-    await model.open(.newInList(UUID()))
-
-    #expect(model.reminderForm == nil)
-    #expect(model.errorMessage == "This reminders list no longer exists.")
   }
 
   @Test
@@ -393,37 +353,6 @@ struct RemindersModelTests {
   }
 
   @Test
-  func movingPastACompletedReminderUpdatesItsPosition() async throws {
-    let database = OrbitDefaultDatabase.current
-    let list = RemindersList(id: UUID(), title: "Work")
-    let reminders = [
-      Reminder(id: UUID(), position: 0, remindersListID: list.id, title: "A"),
-      Reminder(
-        id: UUID(),
-        position: 1,
-        remindersListID: list.id,
-        status: .completed,
-        title: "B"
-      ),
-      Reminder(id: UUID(), position: 2, remindersListID: list.id, title: "C")
-    ]
-    try await insertFixture(lists: [list], reminders: reminders)
-
-    let model = RemindersDetailModel(detailType: .list(list))
-    await model.load()
-    await model.setOrdering(.manual)
-    #expect(model.reminderRows.map(\.reminder.title) == ["A", "C"])
-
-    await model.moveReminders(from: IndexSet(integer: 0), to: 2)
-
-    let stored = try await database.read {
-      try Reminder.order(by: \.position).fetchAll($0)
-    }
-    #expect(stored.map(\.title) == ["B", "C", "A"])
-    #expect(stored.map(\.position) == [0, 1, 2])
-  }
-
-  @Test
   func movingTheOnlyVisibleReminderIsANoop() async throws {
     let database = OrbitDefaultDatabase.current
     let list = RemindersList(id: UUID(), title: "Work")
@@ -500,5 +429,16 @@ struct RemindersModelTests {
       try await Task.sleep(for: .milliseconds(20))
     }
     #expect(refreshCount.withLock { $0 } == 2)
+
+    let recent = OrbitValueObservation<[WidgetReminder]>
+      .trackingAll(WidgetReminder.recent(limit: RemindersWidgetConfiguration.maximumReminderCount))
+    var values = recent.values(in: appDatabase).makeAsyncIterator()
+    #expect(try await values.next()?.map(\.id) == [reminder.id])
+
+    try await Reminder.setStatus(.completed, id: reminder.id, in: peerDatabase)
+    #expect(try await values.next()?.isEmpty == true)
+    try await Reminder.setStatus(.completed, id: reminder.id, in: peerDatabase)
+    let persisted = try await appDatabase.read { try Reminder.find(reminder.id).fetchOne($0) }
+    #expect(persisted?.status == .completed)
   }
 }

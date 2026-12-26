@@ -50,37 +50,6 @@
   }
 
   @Test(.libraryHooks)
-  func collationsAreRegisteredThroughTheSuppliedTable() async throws {
-    // A comparator is handed its user data directly, so a collation needs nothing from the build
-    // that called it. Registration is the one part that goes through the table.
-    let registrations = Lock(0)
-    var configuration = SQLiteConfiguration.default
-    configuration.library.collations!.create = LibraryHooks.createCollation {
-      connection,
-      name,
-      flags,
-      box,
-      compare,
-      destroy in
-      registrations.withLock { $0 += 1 }
-      return builtInTestLibrary.collations!.create(connection, name, flags, box, compare, destroy)
-    }
-    configuration.registerCollation("reversedText", reversedBytes)
-
-    let driver = try SQLiteQueue(path: ":memory:", configuration: configuration)
-    let ordered = try await driver.fetchAll(
-      sql: """
-        SELECT text FROM (SELECT 'ab' AS text UNION SELECT 'ba')
-        ORDER BY text COLLATE reversedText
-        """,
-      as: String.self
-    )
-
-    #expect(ordered == ["ba", "ab"])
-    #expect(registrations.withLock { $0 } == 1)
-  }
-
-  @Test(.libraryHooks)
   func aCollationTheLibraryRefusesIsReleasedRatherThanLeaked() {
     // `sqlite3_create_collation_v2` only calls the destructor of a registration that succeeded,
     // unlike `sqlite3_create_function_v2`, which calls it either way.

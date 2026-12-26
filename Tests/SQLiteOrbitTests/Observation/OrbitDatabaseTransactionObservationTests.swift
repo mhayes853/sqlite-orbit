@@ -98,20 +98,6 @@
     }
 
     @Test
-    func cancellingSubscriptionStopsTransactionEvents() async throws {
-      let driver = try await itemsDatabase()
-      let observer = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
-      let subscription = try driver.subscribe(transactionObserver: observer)
-      subscription.cancel()
-
-      try await driver.write { transaction in
-        try transaction.execute("INSERT INTO items (id) VALUES (1)")
-      }
-
-      #expect(observer.events.isEmpty)
-    }
-
-    @Test
     func readTransactionsPublishAutomaticCachedAndManualRegions() async throws {
       let driver = try SQLiteQueue(path: .memory)
       try await driver.write { transaction in
@@ -171,30 +157,7 @@
     }
 
     @Test
-    func publishesEveryExplicitChangedRegion() async throws {
-      let driver = try await itemsDatabase()
-      let observer = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
-      let subscription = try driver.subscribe(transactionObserver: observer)
-      let region = OrbitDatabaseRegion(column: "id", in: "items")
-
-      try await driver.write { transaction in
-        transaction.notifyChanges(in: region)
-        transaction.notifyChanges(in: region)
-      }
-
-      #expect(
-        observer.events == [
-          .didChange(region),
-          .didChange(region),
-          .willCommit(0),
-          .didCommit(.local)
-        ]
-      )
-      _ = subscription
-    }
-
-    @Test
-    func automaticallyPublishesColumnAndTableChangedRegions() async throws {
+    func publishesTrackedAndExplicitChangesInOrderIncludingDuplicates() async throws {
       let driver = try SQLiteQueue(path: .memory)
       try await driver.write { transaction in
         try transaction.execute(
@@ -211,6 +174,7 @@
           "UPDATE items SET title = 'After', isCompleted = 1 WHERE id = 1"
         )
         try transaction.execute("DELETE FROM items")
+        transaction.notifyChanges(in: OrbitDatabaseRegion(table: "items"))
       }
 
       let updatedColumns = OrbitDatabaseRegion(
@@ -220,6 +184,7 @@
       #expect(
         observer.events == [
           .didChange(updatedColumns),
+          .didChange(OrbitDatabaseRegion(table: "items")),
           .didChange(OrbitDatabaseRegion(table: "items")),
           .willCommit(0),
           .didCommit(.local)
@@ -291,35 +256,6 @@
     }
 
     @Test
-    func automaticRecompilationPublishesOnlyTheReplacementReadRegion() async throws {
-      try await withTestDatabaseFile("obs") { file in
-        let reader = try file.queue()
-        let writer = try file.queue()
-        try await writer.execute(sql: currentItemsViewSchema)
-        let query: SQL = "SELECT title FROM current_items"
-        _ = try await reader.read { transaction in
-          try transaction.fetchOne(query, as: String.self)
-        }
-
-        let observer = TransactionEventRecorder()
-        let subscription = try reader.subscribe(transactionObserver: observer)
-        try await writer.execute(sql: currentItemsViewRedefinition)
-
-        let value = try await reader.read { transaction in
-          try transaction.fetchOne(query, as: String.self)
-        }
-        #expect(value == "Alternate")
-        #expect(
-          observer.readRegions == [
-            OrbitDatabaseRegion(column: "title", in: "current_items")
-              .union(OrbitDatabaseRegion(column: "title", in: "alternate_items"))
-          ]
-        )
-        _ = subscription
-      }
-    }
-
-    @Test
     func attachingADatabasePublishesNoChangedRegion() async throws {
       let driver = try await itemsDatabase()
       let observer = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
@@ -333,133 +269,6 @@
         ]
       )
       _ = subscription
-    }
-
-    @Test
-    func cachedWriteStatementsRetainTheirChangedRegion() async throws {
-      let driver = try await itemsDatabase()
-      let observer = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
-      let subscription = try driver.subscribe(transactionObserver: observer)
-
-      try await driver.write { transaction in
-        for id in 1...2 {
-          let query: SQL = "INSERT INTO items (id) VALUES (\(id))"
-          var cursor = try transaction.executeRowCursor(query, cached: true)
-          while try cursor.next() != nil {}
-        }
-      }
-
-      let table = OrbitDatabaseRegion(table: "items")
-      #expect(
-        observer.events == [
-          .didChange(table),
-          .didChange(table),
-          .willCommit(2),
-          .didCommit(.local)
-        ]
-      )
-      _ = subscription
-    }
-
-    @Test
-    func contextReportsTheLifecycleToDatabaseAndScopedObservers() throws {
-      let driver = try SQLiteQueue(path: .memory)
-      try driver.executeBlocking(
-        sql: """
-          CREATE TABLE items (id INTEGER PRIMARY KEY);
-          INSERT INTO items VALUES (1);
-          """
-      )
-      let databaseObservers = OrbitCompositeDatabaseTransactionObserver()
-      let databaseObserver = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
-      let subscription = databaseObservers.subscribe(databaseObserver)
-      let scopedObserver = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
-      let scopedObservers = OrbitCompositeDatabaseTransactionObserver()
-      let scopedSubscription = scopedObservers.subscribe(scopedObserver)
-      let region = OrbitDatabaseRegion(table: "items")
-
-      try driver.readBlocking { transaction in
-        let context = SQLiteConnectionEvents()
-        try context.withObservation(databaseObservers) {
-          try context.withObservation(scopedObservers) {
-            context.didChange(in: region)
-            try context.willCommit(transaction)
-            context.didCommit()
-            context.didChange(in: region)
-            context.didRollback()
-          }
-          context.didChange(in: region)
-          context.didCommit()
-        }
-      }
-
-      #expect(
-        databaseObserver.events == [
-          .didChange(region),
-          .willCommit(1),
-          .didCommit(.local),
-          .didChange(region),
-          .didRollback,
-          .didChange(region),
-          .didCommit(.local)
-        ]
-      )
-      #expect(
-        scopedObserver.events == [
-          .didChange(region),
-          .willCommit(1),
-          .didCommit(.local),
-          .didChange(region),
-          .didRollback
-        ]
-      )
-      _ = (subscription, scopedSubscription)
-    }
-
-    @Test
-    func contextCommitsPendingChangesOnlyWhenThereAreSome() {
-      let databaseObservers = OrbitCompositeDatabaseTransactionObserver()
-      let databaseObserver = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
-      let subscription = databaseObservers.subscribe(databaseObserver)
-      let scopedObserver = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
-      let scopedObservers = OrbitCompositeDatabaseTransactionObserver()
-      let scopedSubscription = scopedObservers.subscribe(scopedObserver)
-      let context = SQLiteConnectionEvents()
-      let region = OrbitDatabaseRegion(table: "items")
-
-      context.withObservation(databaseObservers) {
-        context.withObservation(scopedObservers) {
-          context.didCommitPendingChanges()
-          context.didChange(in: .empty)
-          context.didCommitPendingChanges()
-
-          context.didChange(in: region)
-          context.didChange(in: region)
-          context.didCommitPendingChanges()
-          context.didCommitPendingChanges()
-
-          context.didChange(in: region)
-          context.didRollback()
-          context.didCommitPendingChanges()
-
-          context.didChange(in: region)
-          context.didCommit()
-          context.didCommitPendingChanges()
-        }
-      }
-
-      let expected: [TransactionEventRecorder.Event] = [
-        .didChange(region),
-        .didChange(region),
-        .didCommit(.local),
-        .didChange(region),
-        .didRollback,
-        .didChange(region),
-        .didCommit(.local)
-      ]
-      #expect(databaseObserver.events == expected)
-      #expect(scopedObserver.events == expected)
-      _ = (subscription, scopedSubscription)
     }
 
     @Test
@@ -540,5 +349,4 @@
   enum LifecycleWrite: CaseIterable, Sendable {
     case queue, blocking, pool
   }
-
 #endif

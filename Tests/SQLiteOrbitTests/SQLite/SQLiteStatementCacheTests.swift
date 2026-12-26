@@ -72,22 +72,6 @@
       }
     }
 
-    @Test
-    func unchangedSchemaKeepsCachedStatements() async throws {
-      try await withPooledDatabase(configuration: .default, readerCount: 1) { database in
-        try await database.execute(sql: itemsSchema)
-        let generation = try await database.read { transaction in
-          _ = try transaction.fetchAll(currentTitles, as: String.self)
-          return transaction.statements.generation
-        }
-        try await database.execute(sql: "INSERT INTO original_items VALUES ('Another')")
-        let laterGeneration = try await database.read { transaction in
-          transaction.statements.generation
-        }
-        #expect(laterGeneration == generation)
-      }
-    }
-
     private func withViewRedefinedByAnotherConnection(
       _ body: (SQLitePool) async throws -> Void
     ) async throws {

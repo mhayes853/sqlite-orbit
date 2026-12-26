@@ -54,54 +54,27 @@ struct ReminderIntentTests {
   }
 
   @Test
-  func createReminderUsesFirstListWhenNoListIsSpecified() async throws {
+  func createReminderDefaultsToTheFirstListAndAppendsAfterADeletion() async throws {
     let database = try SQLiteQueue.reminders()
-    let dependencies = AppDependencyManager()
-    let second = RemindersList(id: UUID(), position: 1, title: "Second")
-    let first = RemindersList(id: UUID(), title: "First")
-    try await database.write {
-      try RemindersList.insert {
-        RemindersList.Draft(second)
-        RemindersList.Draft(first)
+    let list = RemindersList(id: UUID(), position: 0, title: "Personal")
+    let other = RemindersList(id: UUID(), position: 1, title: "Work")
+    let reminders = (0...2)
+      .map {
+        Reminder(
+          id: UUID(),
+          position: $0,
+          remindersListID: list.id,
+          title: "Reminder \($0)"
+        )
       }
-      .execute($0)
-    }
-
-    let intent = CreateReminderIntent(
-      title: "Call home",
-      dependencies: dependencies
-    )
-    intent.$database.wrappedValue = database
-    intent.$notificationScheduler.wrappedValue = .disabled
-    _ = try await intent.perform()
-
-    let reminder = try await database.read {
-      try Reminder.all.fetchOne($0)
-    }
-    #expect(reminder?.remindersListID == first.id)
-  }
-
-  @Test
-  func createReminderIntentAppendsAfterADeletion() async throws {
-    let database = try SQLiteQueue.reminders()
-    let list = RemindersList(id: UUID(), title: "Personal")
-    let reminders = (0...2).map {
-      Reminder(
-        id: UUID(),
-        position: $0,
-        remindersListID: list.id,
-        title: "Reminder \($0)"
-      )
-    }
     try await database.write { transaction in
-      try RemindersList.insert { list }.execute(transaction)
+      try RemindersList.insert { [other, list] }.execute(transaction)
       try Reminder.insert { reminders }.execute(transaction)
       try Reminder.delete(reminders[0]).execute(transaction)
     }
 
     let intent = CreateReminderIntent(
       title: "New",
-      list: RemindersListEntity(list),
       dependencies: AppDependencyManager()
     )
     intent.$database.wrappedValue = database
@@ -109,7 +82,8 @@ struct ReminderIntentTests {
     _ = try await intent.perform()
 
     let positions = try await database.read {
-      try Reminder.order(by: \.position).select(\.position).fetchAll($0)
+      try Reminder.where { $0.remindersListID.eq(list.id) }
+        .order(by: \.position).select(\.position).fetchAll($0)
     }
     #expect(positions == [1, 2, 3])
   }

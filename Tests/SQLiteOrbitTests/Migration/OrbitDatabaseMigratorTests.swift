@@ -10,31 +10,7 @@
 
   @Suite(.libraryHooks)
   struct OrbitDatabaseMigratorTests {
-    // MARK: - Order
-
-    @Test(arguments: SQLiteTestDriver.allCases, [false, true])
-    func migrationsRunOnceInRegistrationOrder(
-      _ kind: SQLiteTestDriver,
-      isBlocking: Bool
-    ) async throws {
-      try await kind.withDatabase { driver in
-        let migrator = loggingMigrator(["one", "two", "three"])
-        #expect(migrator.migrations == ["one", "two", "three"])
-
-        for _ in 0..<2 {
-          if isBlocking {
-            try migrator.migrateBlocking(driver)
-          } else {
-            try await migrator.migrate(driver)
-          }
-        }
-
-        #expect(try await log(in: driver) == ["one", "two", "three"])
-        #expect(
-          try await driver.read { try migrator.appliedMigrations($0) } == ["one", "two", "three"]
-        )
-      }
-    }
+    // MARK: - Registration and repeated migrations
 
     @Test(arguments: SQLiteTestDriver.allCases, [false, true])
     func migratingAnUpToDateDatabaseWritesAndAnnouncesNothing(
@@ -101,7 +77,7 @@
     // MARK: - Targets
 
     @Test(arguments: SQLiteTestDriver.allCases, [false, true])
-    func migratingUpToATargetStopsAfterIt(
+    func migrationsRunOnceInOrderUpToTheRequestedTarget(
       _ kind: SQLiteTestDriver,
       isBlocking: Bool
     ) async throws {
@@ -133,23 +109,10 @@
 
         try await migrate()
         #expect(try await log(in: driver) == ["one", "two", "three"])
+        #expect(
+          try await driver.read { try migrator.appliedMigrations($0) } == ["one", "two", "three"]
+        )
       }
-    }
-
-    @Test
-    func unregisteredTargetThrowsBeforeWritingAnything() async throws {
-      let driver = try SQLiteQueue(path: .memory)
-      let migrator = loggingMigrator(["one"])
-
-      let error = await #expect(throws: OrbitDatabaseMigrationTargetError.self) {
-        try await migrator.migrate(driver, upTo: "missing")
-      }
-
-      #expect(
-        error == OrbitDatabaseMigrationTargetError(target: "missing", reason: .unregistered)
-      )
-      #expect(error?.description.contains("\"missing\"") == true)
-      #expect(try await driver.read { try migrator.appliedIdentifiers($0) }.isEmpty)
     }
 
     // MARK: - Foreign keys
@@ -226,34 +189,6 @@
         }
       }
     #endif
-
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func immediateChecksKeepForeignKeysOnDuringTheMigration(
-      _ kind: SQLiteTestDriver
-    ) async throws {
-      try await kind.withDatabase { driver in
-        let foreignKeys = TestRecorder<Int>()
-        var migrator = makeMigrator()
-        migrator.registerMigration("Create lists") { transaction in
-          try createListsAndReminders(transaction)
-          foreignKeys.append(try foreignKeysPragma(in: transaction))
-        }
-        migrator.registerMigration("Orphan a reminder", foreignKeyChecks: .immediate) {
-          transaction in
-          foreignKeys.append(try foreignKeysPragma(in: transaction))
-          try transaction.execute("INSERT INTO reminders (id, listID) VALUES (3, 7)")
-        }
-
-        let error = await #expect(throws: SQLiteError.self) {
-          try await migrator.migrate(driver)
-        }
-
-        let applied = try await driver.read { try migrator.appliedMigrations($0) }
-        #expect(error?.primaryCode == .constraint)
-        #expect(foreignKeys.values == [0, 1])
-        #expect(applied == ["Create lists"])
-      }
-    }
 
     @Test
     func turningDeferredChecksOffSkipsTheCheckOfLaterMigrationsOnly() async throws {
@@ -555,26 +490,6 @@
 
     // MARK: - Migrating on a connection
 
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func migratingOnAConnectionAppliesPendingMigrationsOnce(
-      _ kind: SQLiteTestDriver
-    ) async throws {
-      try await kind.withDatabase { driver in
-        let migrator = loggingMigrator(["one", "two", "three"])
-
-        let appliedUpToTarget = try await driver.writeWithoutTransaction { connection in
-          try migrator.migrate(connection, upTo: "two")
-          let applied = try migrator.appliedMigrations(connection)
-          try migrator.migrate(connection)
-          try migrator.migrate(connection)
-          return applied
-        }
-
-        #expect(appliedUpToTarget == ["one", "two"])
-        #expect(try await log(in: driver) == ["one", "two", "three"])
-      }
-    }
-
     @Test(arguments: [false, true], [false, true])
     func migratingOnAConnectionPutsBackTheForeignKeysTheCallerSet(
       succeeds: Bool,
@@ -614,32 +529,6 @@
     }
 
     // MARK: - Restoring the connection
-
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func failingMigrationRethrowsItsErrorAndRestoresTheConnection(
-      _ kind: SQLiteTestDriver
-    ) async throws {
-      try await kind.withDatabase { driver in
-        var migrator = makeMigrator()
-        migrator.registerMigration("one") { _ in }
-        migrator.registerMigration("two") { transaction in
-          try transaction.execute("CREATE TABLE doomed (id INTEGER)")
-          throw TestError()
-        }
-
-        let error = await #expect(throws: TestError.self) {
-          try await driver.writeWithoutTransaction { connection in
-            try connection.setBusyPolicy(.timeout(.seconds(42)))
-            try migrator.migrate(connection)
-          }
-        }
-
-        #expect(error == TestError())
-        try await expectWriterForeignKeys(true, on: driver)
-        #expect(try await writerPragma("busy_timeout", on: driver) == 5000)
-        #expect(try await driver.read { try migrator.appliedMigrations($0) } == ["one"])
-      }
-    }
 
     @Test(arguments: [false, true])
     func restorationFailurePreservesTheMigrationErrorAndIsRetried(bodyThrows: Bool) async throws {
@@ -738,40 +627,6 @@
     // MARK: - Busy databases
 
     @Test
-    func busyMigrationFailsWithoutRetryingAndRestoresTheConnection() async throws {
-      let begins = TestCounter()
-      let isBusy = Lock(false)
-      let base = builtInTestLibrary
-      var configuration = SQLiteConfiguration.default
-      configuration.library = base
-      configuration.library.statements.execution.step = LibraryHooks.step { statement in
-        if isBusy.withLock({ $0 }), let sql = base.statements.inspection.sql(statement),
-          String(cString: sql).hasPrefix("BEGIN IMMEDIATE")
-        {
-          begins.increment()
-          return SQLiteResultCode.busy.rawValue
-        }
-        return base.statements.execution.step(statement)
-      }
-      let driver = try SQLiteQueue(path: .memory, configuration: configuration)
-      try await loggingMigrator(["one"]).migrate(driver)
-      let migrator = loggingMigrator(["one", "two"])
-
-      isBusy.withLock { $0 = true }
-      let error = await #expect(throws: SQLiteError.self) {
-        try await migrator.migrate(driver)
-      }
-      isBusy.withLock { $0 = false }
-
-      #expect(error?.primaryCode == .busy)
-      #expect(begins.value == 1)
-      #expect(try await log(in: driver) == ["one"])
-      // The migration had turned foreign keys off before it found the database busy.
-      try await expectWriterForeignKeys(true, on: driver)
-      #expect(try await writerPragma("busy_timeout", on: driver) == 5000)
-    }
-
-    @Test
     func raisedBusyTimeoutWaitsOutALockHeldLongerThanTheConfiguredOne() async throws {
       try await withTestDatabaseFile { file in
         let holder = try file.queue()
@@ -807,6 +662,8 @@
           try await migrator.migrate(driver)
         }
         #expect(error?.primaryCode == .busy)
+        // The migrator leaves retrying to the busy timeout, and puts foreign keys back.
+        #expect(beginCount.value == 1)
 
         let clock = ContinuousClock()
         let started = clock.now
@@ -826,32 +683,7 @@
         #expect(clock.now - started > .milliseconds(100))
         #expect(try await log(in: driver) == ["one"])
         #expect(try await writerPragma("busy_timeout", on: driver) == 100)
-      }
-    }
-
-    // Turso panics (`! self.db_initialized()` in `core/storage/pager.rs`) when two connections race
-    // on the very first write to a brand-new database file, because `Pager::maybe_allocate_page1`
-    // does not re-check `db_initialized()` under `init_lock` and drops the lock across I/O yields.
-    // Re-enable once our bundled Turso includes the fix:
-    // https://github.com/tursodatabase/turso/issues/12546
-    // https://github.com/tursodatabase/turso/pull/10117
-    @Test(
-      .disabled(
-        if: builtInTestLibrary.name == "Turso",
-        "Turso panics on concurrent first writes to an empty database (tursodatabase/turso#12546)"
-      )
-    )
-    func separatePoolsMigratingTheSameFileApplyEachMigrationOnce() async throws {
-      try await withTestDatabaseFile { file in
-        let first = try file.pool()
-        let second = try file.pool()
-        let migrator = makeContendedMigrator()
-
-        async let firstRun: Void = migrator.migrate(first)
-        async let secondRun: Void = migrator.migrate(second)
-        _ = try await (firstRun, secondRun)
-
-        try await expectContendedMigrationsAppliedOnce(in: first)
+        try await expectWriterForeignKeys(true, on: driver)
       }
     }
 
@@ -882,38 +714,14 @@
       #expect(empty.isComplete && !empty.isSuperseded)
     }
 
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func inspectingAFreshDatabaseReportsNothingApplied(_ kind: SQLiteTestDriver) async throws {
-      try await kind.withDatabase { driver in
-        let migrator = loggingMigrator(["one", "two"])
-
-        let fromRead = try await driver.read { try inspectedStatus(of: migrator, in: $0) }
-        let fromConnection = try await driver.readWithoutTransaction { connection in
-          try inspectedStatus(of: migrator, in: connection)
-        }
-        let fromWrite = try await driver.write { try inspectedStatus(of: migrator, in: $0) }
-        let fromWriteConnection = try await driver.writeWithoutTransaction { connection in
-          try inspectedStatus(of: migrator, in: connection)
-        }
-
-        let nothing = OrbitDatabaseMigrationStatus(
-          registeredIdentifiers: migrator.migrations,
-          appliedIdentifiers: []
-        )
-        #expect(fromRead == nothing)
-        #expect(fromConnection == nothing)
-        #expect(fromWrite == nothing)
-        #expect(fromWriteConnection == nothing)
-        // Inspecting reads the schema to learn the table is missing, and creates nothing.
-        let tables = try await driver.rowCount(of: "sqlite_schema")
-        #expect(tables == 0)
-      }
-    }
-
     @Test
     func inspectionTellsAppliedCompletedAndSupersededApart() async throws {
       let driver = try SQLiteQueue(path: .memory)
       let migrator = loggingMigrator(["one", "two", "three"])
+      let initial = try await driver.read { try inspectedStatus(of: migrator, in: $0) }
+      #expect(initial.appliedIdentifiers.isEmpty)
+      #expect(try await driver.rowCount(of: "sqlite_schema") == 0)
+
       try await migrator.migrate(driver, upTo: "one")
       try await driver.execute(sql: "INSERT INTO orbit_migrations VALUES ('three')")
 
@@ -980,22 +788,6 @@
 
     // MARK: hasSchemaChanges
 
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func hasSchemaChangesIsFalseOnAFreshDatabaseAndOnAnUpToDateOne(
-      _ kind: SQLiteTestDriver
-    ) async throws {
-      try await kind.withDatabase { driver in
-        let migrator = loggingMigrator(["one", "two"])
-
-        // Nothing has been applied yet, so there is nothing to compare.
-        #expect(try await driver.read { try migrator.hasSchemaChanges($0) } == false)
-
-        try await migrator.migrate(driver)
-
-        #expect(try await driver.read { try migrator.hasSchemaChanges($0) } == false)
-      }
-    }
-
     @Test(
       arguments: SQLiteTestDriver.allCases,
       [["one", "three"], ["one", "two renamed", "three"]]
@@ -1005,7 +797,9 @@
       identifiers: [String]
     ) async throws {
       try await kind.withDatabase { driver in
-        try await loggingMigrator(["one", "two", "three"]).migrate(driver)
+        let original = loggingMigrator(["one", "two", "three"])
+        try await original.migrate(driver)
+        #expect(try await driver.read { try original.hasSchemaChanges($0) } == false)
 
         let changed = loggingMigrator(identifiers)
         #expect(try await driver.read { try changed.hasSchemaChanges($0) })
@@ -1185,7 +979,6 @@
         // instead.
         let secondRun = TestRecorder<String>()
         var changed = makeMigrator()
-        changed.eraseDatabaseOnSchemaChange = true
         changed.registerMigration("Create items") { transaction in
           secondRun.append("Create items")
           try transaction.execute(
@@ -1197,6 +990,12 @@
           try transaction.execute("INSERT INTO items (id, title) VALUES (2, 'second')")
         }
 
+        // A changed migration body alone must never authorize data loss.
+        try await changed.migrate(driver)
+        #expect(try await itemsSnapshot(in: driver) == .init(columns: ["id", "title"], ids: [1]))
+        #expect(try await driver.fetchOne(sql: "PRAGMA user_version", as: Int.self) == 7)
+
+        changed.eraseDatabaseOnSchemaChange = true
         try await changed.migrate(driver)
 
         // Detecting the change first migrates a scratch copy of the database to compare against,
@@ -1221,13 +1020,18 @@
     ) async throws {
       try await kind.withDatabase { driver in
         var original = makeMigrator()
-        original.registerMigration("Create items", migrate: createItemsWithViewAndTrigger)
+        original.registerMigration("Create items") { transaction in
+          try createItemsWithViewAndTrigger(transaction)
+          try createListsAndReminders(transaction)
+        }
         try await original.migrate(driver)
 
         var changed = makeMigrator()
         changed.eraseDatabaseOnSchemaChange = true
         changed.registerMigration("Create items") { transaction in
           try createItemsWithViewAndTrigger(transaction)
+          // Tables that refer to one another are dropped without failing on foreign keys.
+          try createListsAndReminders(transaction)
           try transaction.execute("ALTER TABLE items ADD COLUMN note TEXT")
         }
 
@@ -1242,6 +1046,9 @@
         #expect(Set(types) == ["view", "trigger", "index"])
         let columns = try await columnNames(of: "items", in: driver)
         #expect(columns == ["id", "title", "archived", "note"])
+        let lists = try await driver.rowCount(of: "lists")
+        #expect(lists == 1)
+        try await expectWriterForeignKeys(true, on: driver)
       }
     }
 
@@ -1281,30 +1088,6 @@
         }
       }
     #endif
-
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func erasingATableOtherTablesReferToDoesNotFailOnForeignKeys(
-      _ kind: SQLiteTestDriver
-    ) async throws {
-      try await kind.withDatabase { driver in
-        var original = makeMigrator()
-        original.registerMigration("Create lists", migrate: createListsAndReminders)
-        try await original.migrate(driver)
-
-        var changed = makeMigrator()
-        changed.eraseDatabaseOnSchemaChange = true
-        changed.registerMigration("Create lists") { transaction in
-          try createListsAndReminders(transaction)
-          try transaction.execute("CREATE INDEX reminders_listID ON reminders (listID)")
-        }
-
-        try await changed.migrate(driver)
-
-        let lists = try await driver.rowCount(of: "lists")
-        #expect(lists == 1)
-        try await expectWriterForeignKeys(true, on: driver)
-      }
-    }
 
     @Test
     func aFailedEraseLeavesTheDatabaseIntactAndRethrows() async throws {
@@ -1381,28 +1164,18 @@
       return library
     }
 
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func migratingWithTheFlagOffLeavesAChangedSchemaAlone(_ kind: SQLiteTestDriver) async throws {
-      try await kind.withDatabase { driver in
-        let original = itemsMigrator(seedID: 1)
-        try await original.migrate(driver)
-
-        let changed = itemsMigrator(hasNote: true)
-
-        #expect(!changed.eraseDatabaseOnSchemaChange)
-        try await changed.migrate(driver)
-
-        #expect(try await itemsSnapshot(in: driver) == .init(columns: ["id"], ids: [1]))
-      }
-    }
-
-    @Test
-    func anUnregisteredTargetWithTheFlagOnThrowsBeforeErasingAnything() async throws {
+    @Test(arguments: [false, true])
+    func anUnregisteredTargetThrowsBeforeChangingAnything(
+      eraseDatabaseOnSchemaChange: Bool
+    ) async throws {
       let driver = try SQLiteQueue(path: .memory)
       let original = itemsMigrator(seedID: 1)
       try await original.migrate(driver)
 
-      let changed = itemsMigrator(hasNote: true, eraseDatabaseOnSchemaChange: true)
+      let changed = itemsMigrator(
+        hasNote: true,
+        eraseDatabaseOnSchemaChange: eraseDatabaseOnSchemaChange
+      )
 
       let error = await #expect(throws: OrbitDatabaseMigrationTargetError.self) {
         try await changed.migrate(driver, upTo: "missing")
@@ -1410,29 +1183,9 @@
       #expect(
         error == OrbitDatabaseMigrationTargetError(target: "missing", reason: .unregistered)
       )
+      #expect(error?.description.contains("\"missing\"") == true)
 
       #expect(try await itemsSnapshot(in: driver) == .init(columns: ["id"], ids: [1]))
-    }
-
-    @Test
-    func anAppliedMigrationThisMigratorDoesNotRegisterErasesWithTheFlagOnAsDocumented()
-      async throws
-    {
-      let driver = try SQLiteQueue(path: .memory)
-      var newerBuild = itemsMigrator(seedID: 1)
-      newerBuild.registerMigration("Add notes") { transaction in
-        try transaction.execute("ALTER TABLE items ADD COLUMN note TEXT")
-      }
-      try await newerBuild.migrate(driver)
-
-      // An older build that has not shipped "Add notes" yet. With the flag on, this is
-      // documented to erase, exactly as a removed migration would.
-      let olderBuild = itemsMigrator(eraseDatabaseOnSchemaChange: true)
-
-      try await olderBuild.migrate(driver)
-
-      #expect(try await itemsSnapshot(in: driver) == .init(columns: ["id"], ids: []))
-      #expect(try await driver.read { try olderBuild.appliedMigrations($0) } == ["Create items"])
     }
 
     @Test

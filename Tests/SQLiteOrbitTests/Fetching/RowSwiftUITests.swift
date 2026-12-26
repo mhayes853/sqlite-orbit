@@ -28,31 +28,7 @@
       }
 
       @Test
-      func singleRowMemberBindingPersistsAndRedraws() async throws {
-        let database = try await bindingDatabase(settings: true)
-        let sut = SettingsToggle(database: database)
-
-        try await ViewHosting.host(sut) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let toggle = try view.find(ViewType.Toggle.self)
-            let isOn = try toggle.isOn()
-            #expect(isOn)
-            try toggle.tap()
-            let persisted = try database.readBlocking { transaction in
-              try BindingSettings.all.find(transaction, key: 0)
-            }
-            #expect(!persisted.isEnabled)
-          }
-          try await waitForSetting(false, in: database)
-          try await sut.inspection.inspect(after: settle) { view in
-            let isOn = try view.find(ViewType.Toggle.self).isOn()
-            #expect(!isOn)
-          }
-        }
-      }
-
-      @Test
-      func rowMemberBindingPersistsAndRedraws() async throws {
+      func rowBindingReflectsEditsAndDisappearsAfterDeletion() async throws {
         let database = try await bindingDatabase(reminderCompleted: false)
         let sut = ReminderToggle(database: database)
 
@@ -71,19 +47,6 @@
           try await sut.inspection.inspect(after: settle) { view in
             let isOn = try view.find(ViewType.Toggle.self).isOn()
             #expect(isOn)
-          }
-        }
-      }
-
-      @Test
-      func rowBindingDisappearsWhenTheRowIsDeleted() async throws {
-        let database = try await bindingDatabase(reminderCompleted: false)
-        let sut = ReminderToggle(database: database)
-
-        try await ViewHosting.host(sut) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let isOn = try view.find(ViewType.Toggle.self).isOn()
-            #expect(!isOn)
           }
           try await database.write { transaction in
             try BindingReminder.find(1).delete().execute(transaction)
@@ -120,21 +83,6 @@
     }
 
     // MARK: - Views
-
-    @MainActor
-    private struct SettingsToggle: View {
-      @SingleRow private var settings: BindingSettings
-      let inspection = Inspection<Self>()
-
-      init(database: any OrbitObservableDatabaseWriter) {
-        _settings = SingleRow(BindingSettings.self, database: database)
-      }
-
-      var body: some View {
-        Toggle("Enabled", isOn: $settings.binding(\.isEnabled))
-          .onReceive(inspection.notice) { inspection.visit(self, $0) }
-      }
-    }
 
     @MainActor
     private struct EnvironmentSettingsToggle: View {

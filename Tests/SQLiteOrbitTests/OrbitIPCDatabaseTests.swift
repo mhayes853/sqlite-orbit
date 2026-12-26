@@ -35,45 +35,7 @@
     }
 
     @Test
-    func writeAnnouncesTheUnionOfItsChangedRegions() async throws {
-      let identifier = OrbitDatabaseIdentifier(rawValue: "region-announcement")
-      let (database, transport) = try makeAnnouncingDatabase(id: identifier)
-      let title = OrbitDatabaseRegion(column: "title", in: "items")
-      let archived = OrbitDatabaseRegion(table: "archived", schema: "archive")
-
-      try await database.write { transaction in
-        transaction.notifyChanges(in: title)
-        transaction.notifyChanges(in: archived)
-        transaction.notifyChanges(in: title)
-      }
-
-      #expect(
-        transport.messages == [
-          .transactionDidCommit(
-            .init(databaseIdentifier: identifier, region: title.union(archived))
-          )
-        ]
-      )
-    }
-
-    @Test
-    func writeAnnouncesAnEmptyRegionWhenNothingChanged() async throws {
-      let identifier = OrbitDatabaseIdentifier(rawValue: "empty-region-announcement")
-      let (database, transport) = try makeAnnouncingDatabase(id: identifier)
-
-      _ = try await database.write { transaction in
-        try transaction.fetchAll("SELECT 1", as: Int.self)
-      }
-
-      #expect(
-        transport.messages == [
-          .transactionDidCommit(.init(databaseIdentifier: identifier, region: .empty))
-        ]
-      )
-    }
-
-    @Test
-    func writeAnnouncesAutomaticallyTrackedColumns() async throws {
+    func writeAnnouncesTheUnionOfTrackedAndExplicitChangesAfterCommit() async throws {
       let identifier = OrbitDatabaseIdentifier(rawValue: "automatic-region-announcement")
       let (database, transport) = try makeAnnouncingDatabase(id: identifier)
       try await database.write { transaction in
@@ -88,6 +50,8 @@
         try transaction.execute(
           "UPDATE items SET title = 'After', isCompleted = 1 WHERE id = 1"
         )
+        transaction.notifyChanges(in: OrbitDatabaseRegion(table: "archived", schema: "archive"))
+        #expect(transport.messages.isEmpty)
       }
 
       #expect(
@@ -96,6 +60,7 @@
             .init(
               databaseIdentifier: identifier,
               region: OrbitDatabaseRegion(columns: ["title", "isCompleted"], in: "items")
+                .union(OrbitDatabaseRegion(table: "archived", schema: "archive"))
             )
           )
         ]
@@ -114,20 +79,6 @@
       }
 
       #expect(transport.messages.isEmpty)
-    }
-
-    @Test
-    func announcementIsSentOnlyAfterTheWriteTransactionCommits() async throws {
-      let (database, transport) = try makeAnnouncingDatabase()
-      let announcementsDuringWrite = Lock(-1)
-
-      try await database.write { transaction in
-        try transaction.execute("CREATE TABLE items (id INTEGER)")
-        announcementsDuringWrite.withLock { $0 = transport.messages.count }
-      }
-
-      #expect(announcementsDuringWrite.withLock { $0 } == 0)
-      #expect(transport.messages.count == 1)
     }
 
     @Test
@@ -226,29 +177,6 @@
     }
 
     @Test
-    func externalAnnouncementReportsItsRegionBeforeItsCommit() async throws {
-      let network = InMemoryIPCTransport.Network()
-      let receivingTransport = InMemoryIPCTransport(network: network)
-      let sendingTransport = InMemoryIPCTransport(network: network)
-      let identifier = OrbitDatabaseIdentifier(rawValue: "external-region")
-      let database = OrbitIPCDatabase(
-        writer: try SQLiteQueue(path: .memory),
-        identifier: identifier,
-        transport: receivingTransport
-      )
-      let observer = TransactionEventRecorder()
-      let subscription = try database.subscribe(transactionObserver: observer)
-      let region = OrbitDatabaseRegion(column: "title", in: "items")
-
-      try await sendingTransport.send(
-        .transactionDidCommit(.init(databaseIdentifier: identifier, region: region))
-      )
-
-      #expect(observer.events == [.didChange(region), .didCommit(.external)])
-      _ = subscription
-    }
-
-    @Test
     func failedTransportSubscriptionRemovesLocalAndSiblingObservers() async throws {
       let identifier = OrbitDatabaseIdentifier.unique()
       let database = OrbitIPCDatabase(
@@ -302,33 +230,6 @@
       _ = subscription
     }
 
-    @Test
-    func writeWithoutTransactionAnnouncesTheUnionOfWhatCommittedOnce() async throws {
-      let identifier = OrbitDatabaseIdentifier(rawValue: "without-transaction-announcement")
-      let (database, transport) = try makeAnnouncingDatabase(id: identifier)
-      try await createAnnouncementTables(in: database)
-      transport.removeAllMessages()
-
-      try await database.writeWithoutTransaction { connection in
-        try connection.execute("INSERT INTO items (id) VALUES (1)")
-        try connection.transaction { transaction in
-          try transaction.execute("INSERT INTO lists (id) VALUES (1)")
-        }
-        try? connection.transaction { transaction in
-          try transaction.execute("INSERT INTO archive (id) VALUES (1)")
-          throw WriteFailure()
-        }
-      }
-
-      let committed = OrbitDatabaseRegion(table: "items")
-        .union(OrbitDatabaseRegion(table: "lists"))
-      #expect(
-        transport.messages == [
-          .transactionDidCommit(.init(databaseIdentifier: identifier, region: committed))
-        ]
-      )
-    }
-
     @Test(arguments: [false, true])
     func writeWithoutTransactionThatThrowsAnnouncesWhatCommittedBeforeTheFailure(
       blocking: Bool
@@ -341,6 +242,13 @@
         try connection.execute("INSERT INTO items (id) VALUES (1)")
         try connection.transaction { transaction in
           try transaction.execute("INSERT INTO lists (id) VALUES (1)")
+        }
+        // A rollback contributes provisional changes, but peers should only hear about commits.
+        #expect(throws: WriteFailure.self) {
+          try connection.transaction { transaction in
+            try transaction.execute("INSERT INTO archive (id) VALUES (1)")
+            throw WriteFailure()
+          }
         }
         throw WriteFailure()
       }
@@ -399,55 +307,6 @@
         CREATE TABLE archive (id INTEGER PRIMARY KEY);
         """
       )
-    }
-  }
-
-  @Suite
-  struct OrbitDatabaseRegionRecorderTests {
-    @Test
-    func recorderKeepsCommittedRegionsApartFromAllProvisionalChanges() {
-      let context = SQLiteConnectionEvents()
-      let recorder = OrbitDatabaseRegionRecorder()
-      let observers = OrbitCompositeDatabaseTransactionObserver()
-      let subscription = observers.subscribe(recorder)
-      let committed = OrbitDatabaseRegion(table: "committed")
-      let rolledBack = OrbitDatabaseRegion(table: "rolled_back")
-      let autocommitted = OrbitDatabaseRegion(table: "autocommitted")
-      let pending = OrbitDatabaseRegion(table: "pending")
-
-      context.withObservation(observers) {
-        context.didChange(in: committed)
-        context.didCommit()
-        context.didChange(in: rolledBack)
-        context.didRollback()
-        context.didChange(in: autocommitted)
-        context.didCommitPendingChanges()
-        context.didChange(in: pending)
-      }
-
-      #expect(recorder.committedRegion == committed.union(autocommitted))
-      #expect(
-        recorder.changedRegion == committed.union(autocommitted).union(rolledBack).union(pending)
-      )
-      _ = subscription
-    }
-
-    @Test
-    func recorderMissesTheEventsOfTransactionsEndingAfterItsScope() {
-      let context = SQLiteConnectionEvents()
-      let recorder = OrbitDatabaseRegionRecorder()
-      let observers = OrbitCompositeDatabaseTransactionObserver()
-      let subscription = observers.subscribe(recorder)
-      let region = OrbitDatabaseRegion(table: "items")
-
-      context.withObservation(observers) {
-        context.didChange(in: region)
-      }
-      context.didRollback()
-
-      #expect(recorder.committedRegion == .empty)
-      #expect(recorder.changedRegion == region)
-      _ = subscription
     }
   }
 

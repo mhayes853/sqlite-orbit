@@ -12,12 +12,16 @@
       let composite = OrbitCompositeDatabaseTransactionObserver()
       let first = TransactionEventRecorder()
       let second = TransactionEventRecorder()
+      let released = TransactionEventRecorder()
+      _ = composite.subscribe(released)
       let firstSubscription = composite.subscribe(first)
       let secondSubscription = composite.subscribe(
         second,
         region: OrbitDatabaseRegion(table: "elsewhere")
       )
 
+      composite.databaseDidRead(in: .empty)
+      composite.databaseDidChange(in: .empty)
       composite.databaseDidRead(in: items)
       composite.databaseDidChange(in: items)
       composite.databaseDidCommit(OrbitDatabaseCommit(origin: .external, region: items))
@@ -27,39 +31,14 @@
         #expect(recorder.readRegions == [items])
         #expect(recorder.events == [.didChange(items), .didCommit(.external), .didRollback])
       }
+      #expect(released.events.isEmpty)
       #expect(firstSubscription.region == .fullDatabase)
       #expect(secondSubscription.region == OrbitDatabaseRegion(table: "elsewhere"))
-    }
 
-    @Test
-    func emptyRegionsAreNotForwarded() {
-      let composite = OrbitCompositeDatabaseTransactionObserver()
-      let recorder = TransactionEventRecorder()
-      let subscription = composite.subscribe(recorder)
-      defer { subscription.cancel() }
-
-      composite.databaseDidRead(in: OrbitDatabaseRegion())
-      composite.databaseDidChange(in: OrbitDatabaseRegion())
-
-      #expect(recorder.readRegions.isEmpty)
-      #expect(recorder.events.isEmpty)
-    }
-
-    @Test
-    func aCancelledOrReleasedSubscriptionStopsForwarding() {
-      let composite = OrbitCompositeDatabaseTransactionObserver()
-      let cancelled = TransactionEventRecorder()
-      let released = TransactionEventRecorder()
-      let subscription = composite.subscribe(cancelled)
-      do {
-        _ = composite.subscribe(released)
-      }
-      subscription.cancel()
-
-      composite.databaseDidCommit(OrbitDatabaseCommit(origin: .local))
-
-      #expect(cancelled.events.isEmpty)
-      #expect(released.events.isEmpty)
+      firstSubscription.cancel()
+      composite.databaseDidChange(in: items)
+      #expect(first.events.last == .didRollback)
+      #expect(second.events.last == .didChange(items))
     }
 
     @Test

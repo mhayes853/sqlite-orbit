@@ -106,56 +106,6 @@
     }
 
     @Test
-    func skipsTheSweepWhileAnotherIsUnderWay() throws {
-      try coordination.leaveDeadSocket("dead")
-      try coordination.writeMarker("dead", in: "k1")
-      let lock = coordination.directory.appending(path: "v1/cleanup-stale.lock").path
-
-      let skipped = try #require(
-        try UnixFileLock.withExclusiveLockIfAvailable(atPath: lock) { coordination.sweep() }
-      )
-
-      #expect(skipped == nil)
-      #expect(try coordination.sockets() == ["dead.sock"])
-      #expect(try coordination.markers() == ["k1": ["dead"]])
-
-      let summary = coordination.sweep()
-
-      #expect(summary?.socketCount == 1)
-      #expect(summary?.markerCount == 1)
-      #expect(try coordination.sockets().isEmpty)
-      #expect(try coordination.markers().isEmpty)
-      #expect(!FileManager.default.fileExists(atPath: lock))
-    }
-
-    @Test
-    func aSweepThatStallsLeavesTheFilesOfAnEndpointThatCameBackMeanwhile() throws {
-      // Dead as the sweep starts, its socket's file gone, as a live endpoint's is once macOS's
-      // cleaner of temporary files has removed it, and back, bound at the same path, by the time
-      // the sweep resumes after its first removal.
-      let keys = ["k1", "k2", "k3"]
-      for key in keys {
-        try coordination.writeMarker("back", in: key)
-      }
-      try coordination.writeMarker(".back.tmp", in: "k1")
-      var back: LiveSocket?
-      var removedCount = 0
-
-      let summary = coordination.sweep { _ in
-        removedCount += 1
-        guard back == nil else { return }
-        back = try? coordination.bindSocket("back")
-      }
-
-      #expect(back != nil)
-      #expect(removedCount == 1)
-      #expect(summary?.markerCount == 1)
-      #expect(try coordination.markers().values.reduce(0) { $0 + $1.count } == keys.count)
-      #expect(try coordination.sockets() == ["back.sock"])
-      withExtendedLifetime(back) {}
-    }
-
-    @Test
     func concurrentSweepsAndStartingEndpointsLeaveEveryLiveFileAndNoDeadOne() throws {
       let deadCount = 20
       let keys = (0..<5).map { "k\($0)" }

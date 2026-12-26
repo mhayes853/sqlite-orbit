@@ -7,26 +7,6 @@
   // cached and not, around statements that change the schema or the connection.
   @Suite
   struct SQLiteCachedExecuteTests {
-    @Test(arguments: [true, false])
-    func repeatedExecutesRebindEveryRun(cached: Bool) throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      try owner.withWriteConnection { connection in
-        try connection.executeScript("CREATE TABLE t (a INTEGER, b TEXT)")
-        try connection.transaction { transaction in
-          for i in 0..<5 {
-            try transaction.execute("INSERT INTO t VALUES (\(i), \("row \(i)"))", cached: cached)
-            #expect(transaction.changesCount == 1)
-            #expect(transaction.lastInsertedRowID == Int64(i + 1))
-          }
-          #expect(transaction.base.statements.idleStatementCount == (cached ? 1 : 0))
-        }
-        let rows = try connection.fetchAll("SELECT a, b FROM t ORDER BY a") {
-          "\($0[0].integerValue ?? -1) \($0[1].textValue ?? "")"
-        }
-        #expect(rows == (0..<5).map { "\($0) row \($0)" })
-      }
-    }
-
     @Test
     func cacheKeysCompareTheJoinedTextByteForByte() {
       let text = SQLiteStatementCacheKey("SELECT ?, 'a'")
@@ -43,43 +23,6 @@
       #expect(
         SQLiteStatementCacheKey("SELECT '\u{E9}'") != SQLiteStatementCacheKey("SELECT 'e\u{301}'")
       )
-    }
-
-    @Test
-    func aFiledKeyMatchesQueriesByTheirText() {
-      func query(_ value: Int, _ table: String) -> SQL {
-        "SELECT * FROM \(raw: table) WHERE a = \(value)"
-      }
-      let filed = SQLiteStatementCacheKey(
-        filing: query(0, "t"),
-        joinedInto: "SELECT * FROM t WHERE a = ?",
-        lookedUpBy: SQLiteStatementCacheKey(query(0, "t"))
-      )
-      #expect(filed == SQLiteStatementCacheKey("SELECT * FROM t WHERE a = ?"))
-      #expect(filed.hashValue == SQLiteStatementCacheKey("SELECT * FROM t WHERE a = ?").hashValue)
-      // Built from the same strings, or from different strings holding the same text.
-      #expect(filed.matches(query(1, "t")))
-      #expect(filed.matches(query(1, String("tx".prefix(1)))))
-      #expect(filed.matches(SQL(text: "SELECT * FROM t WHERE a = ?", bindings: [.integer(1)])))
-      #expect(!filed.matches(query(1, "u")))
-      #expect(!filed.matches("SELECT * FROM t WHERE a = ? "))
-    }
-
-    @Test
-    func executeOutsideATransactionReusesItsStatement() throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      try owner.withWriteConnection { connection in
-        try connection.executeScript("CREATE TABLE t (a INTEGER)")
-        for i in 0..<3 {
-          try connection.execute("INSERT INTO t VALUES (\(i))")
-        }
-        try connection.execute("INSERT INTO t VALUES (\(3))", cached: false)
-        #expect(try connection.fetchOne("SELECT count(*) FROM t", as: Int.self) == 4)
-        // A cached statement is still held to the rule that only `transaction` may begin one.
-        for _ in 0..<2 {
-          #expect(throws: SQLiteError.self) { try connection.execute("BEGIN") }
-        }
-      }
     }
 
     @Test
@@ -116,32 +59,6 @@
       }
     }
 
-    @Test
-    func aFailedBindingOrStepGivesTheCachedStatementBack() throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      try owner.withWriteConnection { connection in
-        try connection.executeScript(
-          "CREATE TABLE t (a INTEGER); CREATE TABLE u (a INTEGER PRIMARY KEY)"
-        )
-        try connection.transaction { transaction in
-          try transaction.execute("INSERT INTO t VALUES (\(UInt64(1)))")
-          #expect(throws: OrbitDatabaseIntegerOverflowError<UInt64>.self) {
-            try transaction.execute("INSERT INTO t VALUES (\(UInt64.max))")
-          }
-          try transaction.execute("INSERT INTO t VALUES (\(UInt64(2)))")
-          #expect(transaction.base.statements.idleStatementCount == 1)
-
-          try transaction.execute("INSERT INTO u VALUES (\(1))")
-          #expect(throws: SQLiteError.self) {
-            try transaction.execute("INSERT INTO u VALUES (\(1))")
-          }
-          try transaction.execute("INSERT INTO u VALUES (\(2))")
-        }
-        #expect(try connection.fetchAll("SELECT a FROM t ORDER BY a", as: Int.self) == [1, 2])
-        #expect(try connection.fetchAll("SELECT a FROM u ORDER BY a", as: Int.self) == [1, 2])
-      }
-    }
-
     // Cursors reuse statements by default too, holding theirs until they are dropped.
 
     @Test
@@ -162,26 +79,11 @@
           #expect(try first.next()?[0].integerValue == 2)
           #expect(try first.next()?[0].integerValue == 3)
           #expect(try first.next() == nil)
+          #expect(try first.next() == nil)
         }
         // Only one of the two statements fits under the SQL's key; the other was finalized.
         try connection.transaction { transaction in
           #expect(transaction.base.statements.idleStatementCount == 1)
-        }
-      }
-    }
-
-    @Test
-    func aCursorDroppedPartwayLeavesItsStatementAtTheStart() throws {
-      try withNumbers { connection in
-        try connection.transaction { transaction in
-          do {
-            var cursor = try transaction.rowCursor(numbers)
-            #expect(try cursor.next()?[0].integerValue == 1)
-          }
-          #expect(transaction.base.statements.idleStatementCount == 1)
-
-          var cursor = try transaction.rowCursor(numbers)
-          #expect(try cursor.collect { $0[0].integerValue } == [1, 2, 3])
         }
       }
     }

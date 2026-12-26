@@ -19,28 +19,14 @@ struct OrbitValueObservationSchedulerTests {
   }
 
   @Test
-  func asyncSchedulerRunsOnItsActor() async throws {
+  func asyncSchedulerRunsInSubmissionOrderOnItsActor() async throws {
     let destination = Destination()
     let scheduler = OrbitAsyncValueObservationScheduler.async(on: destination)
-    let didRun = TestCounter()
-
-    scheduler.schedule(from: nil) {
-      destination.assumeIsolated { _ in
-        _ = didRun.increment()
-      }
-    }
-
-    try await didRun.waitForCount(1)
-  }
-
-  @Test
-  func asyncSchedulerPreservesSubmissionOrder() async throws {
-    let scheduler = OrbitAsyncValueObservationScheduler.async(on: Destination())
     let values = TestRecorder<Int>()
 
     for value in 0..<100 {
       scheduler.schedule(from: nil) {
-        values.append(value)
+        destination.assumeIsolated { _ in values.append(value) }
       }
     }
 
@@ -95,14 +81,5 @@ struct OrbitValueObservationSchedulerTests {
     #expect(didRun.value == 1)
     func acceptsMainActorScheduler(_: some OrbitValueObservationMainActorScheduler) {}
     acceptsMainActorScheduler(scheduler)
-  }
-
-  @Test
-  func asyncSchedulerWithoutAnActorDefersItsInitialValue() {
-    let scheduler = OrbitAsyncValueObservationScheduler.async()
-
-    let hasImmediateInitialValue = scheduler.immediateInitialValue(from: nil)
-
-    #expect(!hasImmediateInitialValue)
   }
 }

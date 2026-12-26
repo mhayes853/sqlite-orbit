@@ -53,7 +53,9 @@
       let failure = Failure()
       let database = try await itemsDatabase()
       let property = Fetch(wrappedValue: -1)
+      let inputs = TestRecorder<Int>()
       let observation = counts.map { value in
+        inputs.append(value)
         if value > 0 { throw failure }
         return value
       }
@@ -75,6 +77,11 @@
       #expect((error as? Failure) === failure)
       #expect((property.loadError as? Failure) === failure)
       #expect(property.wrappedValue == 0)
+
+      // The transform failed after the write committed, and no later write should run it.
+      try await insertItems(2, into: database)
+      #expect(try await database.rowCount(of: "items") == 2)
+      #expect(inputs.values == [0, 1])
       do {
         try await subscription.waitUntilFinished()
         Issue.record("A late waiter did not receive the observation error")

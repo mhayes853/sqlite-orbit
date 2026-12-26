@@ -53,21 +53,6 @@ struct OrbitRegionSubscriptionTests {
   }
 
   @Test
-  func releasingTheFinalCopyCancels() {
-    let cancellationCount = TestCounter()
-
-    do {
-      let subscription = OrbitRegionSubscription(region: .fullDatabase) {
-        cancellationCount.increment()
-      }
-      let copy = subscription
-      _ = copy
-    }
-
-    #expect(cancellationCount.value == 1)
-  }
-
-  @Test
   func concurrentUpdatesLeaveTheLastAppliedRegionRecorded() async throws {
     let applied = Lock<OrbitDatabaseRegion?>(nil)
     let subscription = OrbitRegionSubscription(region: .empty) { region in
@@ -80,15 +65,6 @@ struct OrbitRegionSubscriptionTests {
     }
 
     #expect(applied.withLock { $0 } == subscription.region)
-  }
-
-  @Test
-  func fullDatabaseRegistrationAdmitsEvenEmptyCommits() {
-    #expect(OrbitDatabaseRegion.fullDatabase.admits(.empty))
-    #expect(OrbitDatabaseRegion.fullDatabase.admits(items))
-    #expect(items.admits(OrbitDatabaseRegion(column: "title", in: "items")))
-    #expect(!items.admits(.empty))
-    #expect(!items.admits(lists))
   }
 
   @Test

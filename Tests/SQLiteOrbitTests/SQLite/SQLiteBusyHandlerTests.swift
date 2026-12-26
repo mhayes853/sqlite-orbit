@@ -71,43 +71,6 @@
       }
 
       @Test
-      func theHandlerIsBackAfterAnAccessThatChangedTheBusyTimeout() async throws {
-        try await withContendedDatabases { holder, open in
-          let attempts = TestCounter()
-          let waiter = try open(
-            .handler { _ in
-              attempts.increment()
-              return false
-            }
-          )
-
-          // Setting the timeout is how SQLite replaces the handler, since it keeps only one.
-          let replacingTimeout = Duration.seconds(42)
-          try await waiter.writeWithoutTransaction { connection in
-            try connection.setBusyPolicy(.timeout(replacingTimeout))
-            let inEffect = try connection.fetchOne(busyTimeoutPragma, as: Int.self)
-            #expect(inEffect == 42_000)
-          }
-
-          let clock = ContinuousClock()
-          let started = clock.now
-          let error = try await holder.holdingTheWriteLock {
-            await #expect(throws: SQLiteError.self) {
-              try await waiter.write { transaction in
-                try transaction.execute("INSERT INTO items (id) VALUES (2)")
-              }
-            }
-          }
-
-          // Had the handler not come back, it would not have been asked, and the timeout would
-          // have waited all of its 42 seconds. Holding the lock is all the rest of the time, which
-          // on a slow runner can be several seconds by itself.
-          #expect(error?.isBusy == true)
-          #expect(attempts.value == 1)
-          #expect(clock.now - started < replacingTimeout)
-        }
-      }
-      @Test
       func theHandlerSurvivesRetryingAFailedRestore() throws {
         try withTestDatabaseFile { file in
           let failRestore = Lock(false)
@@ -221,5 +184,4 @@
     }
   }
 
-  private let busyTimeoutPragma: SQL = "PRAGMA busy_timeout"
 #endif

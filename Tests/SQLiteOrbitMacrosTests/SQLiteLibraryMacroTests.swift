@@ -606,53 +606,25 @@ struct SQLiteLibraryMacroTests {
   }
 
   @Test
-  func moduleMustBeALiteralModuleName() {
+  func argumentsMustBeStaticLiterals() {
     assertMacro {
-      """
-      let module = "SQLCipher"
-      let library = #sqliteLibrary(module: module)
-      """
+      #"""
+      let renamed = #sqliteLibrary(module: module)
+      let configured = #sqliteLibrary(apis: apis)
+      let listed = #sqliteLibrary(apis: [authorizer])
+      """#
     } diagnostics: {
-      """
-      let module = "SQLCipher"
-      let library = #sqliteLibrary(module: module)
+      #"""
+      let renamed = #sqliteLibrary(module: module)
                                            ┬─────
                                            ╰─ 🛑 'module' must be a string literal containing a Swift module name
-      """
-    }
-  }
-
-  @Test
-  func APIsMustBeAStaticOptionSetExpression() {
-    assertMacro {
-      """
-      let apis: SQLiteLibrary.APIs = .standard
-      let library = #sqliteLibrary(apis: apis)
-      """
-    } diagnostics: {
-      """
-      let apis: SQLiteLibrary.APIs = .standard
-      let library = #sqliteLibrary(apis: apis)
-                                         ┬───
-                                         ╰─ 🛑 'apis' must be '.standard', '.all', '[]', or an array literal of API members
-      """
-    }
-  }
-
-  @Test
-  func apiArrayCannotReferenceVariables() {
-    assertMacro {
-      """
-      let authorizer: SQLiteLibrary.APIs = .encryption
-      let library = #sqliteLibrary(apis: [authorizer])
-      """
-    } diagnostics: {
-      """
-      let authorizer: SQLiteLibrary.APIs = .encryption
-      let library = #sqliteLibrary(apis: [authorizer])
-                                         ┬───────────
-                                         ╰─ 🛑 'apis' must be '.standard', '.all', '[]', or an array literal of API members
-      """
+      let configured = #sqliteLibrary(apis: apis)
+                                            ┬───
+                                            ╰─ 🛑 'apis' must be '.standard', '.all', '[]', or an array literal of API members
+      let listed = #sqliteLibrary(apis: [authorizer])
+                                        ┬───────────
+                                        ╰─ 🛑 'apis' must be '.standard', '.all', '[]', or an array literal of API members
+      """#
     }
   }
 }

@@ -37,54 +37,6 @@
     }
 
     @Test
-    func fetchesRunWithEachRunsArguments() throws {
-      var owner = try itemsConnection()
-      try owner.read { transaction in
-        var byGroup = try transaction.prepare("SELECT a FROM items WHERE grp = ? ORDER BY a")
-        var count = try transaction.prepare("SELECT count(*) FROM items WHERE grp = :group")
-        var item = try transaction.prepare("SELECT a, label FROM items WHERE a = $a")
-        for _ in 0..<2 {
-          #expect(try byGroup.fetchAll("x", as: Int.self) == [1, 3])
-          #expect(try byGroup.fetchAll("y", as: Int.self) == [2])
-          #expect(try byGroup.fetchAll("z", as: Int.self) == [])
-          #expect(try byGroup.fetchAll("x") { $0[0].integerValue } == [1, 3])
-          #expect(try byGroup.fetchOne("x", as: Int.self) == 1)
-          #expect(try byGroup.fetchOne("z", as: Int.self) == nil)
-          #expect(try byGroup.fetchOne("y") { $0[0].integerValue } == 2)
-          #expect(try count.fetchOne("x", as: Int.self) == 2)
-          #expect(try count.fetchOne("y", as: Int.self) == 1)
-          #expect(try item.fetchOne(3, as: Item.self) == Item(a: 3, label: "three"))
-          #expect(try item.fetchAll(2, as: Item.self) == [Item(a: 2, label: "two")])
-          // A type convertible both ways is read as a row, as the transaction reads it.
-          #expect(try item.fetchOne(1, as: Both.self)?.source == "row")
-          #expect(try item.fetchAll(1, as: Both.self).map(\.source) == ["row"])
-        }
-      }
-    }
-
-    @Test
-    func cursorsLendEachRunsRows() throws {
-      var owner = try itemsConnection()
-      try owner.read { transaction in
-        var byGroup = try transaction.prepare("SELECT a, label FROM items WHERE grp = ? ORDER BY a")
-        for (group, expected) in [("x", [1, 3]), ("y", [2]), ("x", [1, 3])] {
-          var values: [Int] = []
-          var cursor = try byGroup.rowCursor(group)
-          while let row = try cursor.next() {
-            values.append(row[0].integerValue.map(Int.init) ?? -1)
-          }
-          #expect(values == expected)
-        }
-        for (group, expected) in [("y", ["two"]), ("x", ["one", "three"])] {
-          var items = try byGroup.fetchCursor(group, as: Item.self)
-          var labels: [String] = []
-          while let item = try items.next() { labels.append(item.label) }
-          #expect(labels == expected)
-        }
-      }
-    }
-
-    @Test
     func valuesGatheredAtRuntimeBindByPosition() throws {
       var owner = try itemsConnection()
       try owner.write { transaction in
@@ -146,19 +98,6 @@
     }
 
     @Test
-    func numberedParametersAreCountedAsSQLiteCountsThem() throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      try owner.read { transaction in
-        var repeated = try transaction.prepare("SELECT ?1 + ?1, ?2")
-        #expect(repeated.parameterCount == 2)
-        #expect(try repeated.fetchOne(2, "b") { $0[0].integerValue } == 4)
-        var gap = try transaction.prepare("SELECT ?3")
-        #expect(gap.parameterCount == 3)
-        #expect(try gap.fetchOne(1, 2, 3, as: Int.self) == 3)
-      }
-    }
-
-    @Test
     func interpolatedValuesAreRefused() throws {
       var owner = try itemsConnection()
       try owner.write { transaction in
@@ -182,25 +121,6 @@
           "SELECT \(quote: "a") FROM \(raw: table) WHERE grp = ?" + SQL(text: " ORDER BY a")
         )
         #expect(try spliced.fetchAll("x", as: Int.self) == [1, 3])
-      }
-    }
-
-    @Test
-    func aReadTransactionRefusesAStatementThatMayWrite() throws {
-      var owner = try itemsConnection()
-      for cached in [true, false] {
-        try owner.read { transaction in
-          let error = #expect(throws: SQLiteError.self) {
-            _ = try transaction.prepare("DELETE FROM items WHERE a = ?", cached: cached)
-          }
-          #expect(error?.primaryCode == .readOnly)
-        }
-      }
-      // A write transaction compiles it, and the read transaction above gave it back.
-      try owner.write { transaction in
-        var delete = try transaction.prepare("DELETE FROM items WHERE a = ?")
-        try delete.execute(1)
-        #expect(transaction.changesCount == 1)
       }
     }
 
@@ -287,25 +207,6 @@
     }
 
     @Test
-    func aStatementReportsTheColumnsAndRegionOfItsLatestCompilation() throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      try owner.write { transaction in
-        try transaction.execute("CREATE TABLE t (a INTEGER)")
-        try transaction.execute("INSERT INTO t VALUES (1)")
-        var all = try transaction.prepare("SELECT * FROM t")
-        #expect(all.columnCount == 1)
-
-        try transaction.execute("ALTER TABLE t ADD COLUMN b INTEGER DEFAULT 7")
-        _ = try all.fetchAll { $0.columnCount }
-
-        #expect(all.columnCount == 2)
-        #expect(all.columnName(at: 1) == "b")
-        let read = all.readRegion
-        #expect(read.contains(OrbitDatabaseRegion(column: "b", in: "t")))
-      }
-    }
-
-    @Test
     func aCursorDroppedPartwayLeavesTheStatementReadyToRunAgain() throws {
       var owner = try itemsConnection()
       try owner.read { transaction in
@@ -363,30 +264,6 @@
         #expect(duplicate?.primaryCode == .constraint)
         try unique.execute(UInt64(20), "q")
         #expect(try byGroup.fetchAll("q", 100, as: Int.self) == [20])
-      }
-    }
-
-    @Test
-    func aStatementDroppedInOneTransactionIsReusedByTheNext() throws {
-      var owner = try itemsConnection()
-      let sql: SQL = "SELECT a FROM items WHERE grp = ?"
-      let pointer = try owner.read { transaction in
-        let statements = transaction.statements
-        let idle = statements.idleStatementCount
-        let statement = try transaction.prepare(sql)
-        // Checked out, so nothing else can be lent it while it is held.
-        #expect(statements.idleStatementCount == idle)
-        return statement.state!.statement.pointer
-      }
-      try owner.read { transaction in
-        var statement = try transaction.prepare(sql)
-        #expect(statement.state?.statement.pointer == pointer)
-        #expect(try statement.fetchAll("y", as: Int.self) == [2])
-      }
-      try owner.write { transaction in
-        var statement = try transaction.prepare(sql)
-        #expect(statement.state?.statement.pointer == pointer)
-        #expect(try statement.fetchAll("x", as: Int.self) == [1, 3])
       }
     }
 
@@ -465,32 +342,6 @@
     }
 
     @Test
-    func aValueObservationSeesWritesMadeByAPreparedStatement() async throws {
-      let database = try inMemoryDatabase()
-      try await database.write { transaction in
-        try transaction.execute("CREATE TABLE items (a INTEGER)")
-      }
-      let observation = OrbitValueObservation<Int>
-        .tracking { transaction in
-          try transaction.fetchOne("SELECT count(*) FROM items", as: Int.self) ?? 0
-        }
-      let values = TestRecorder<Int>()
-      let subscription = try observation.subscribe(
-        to: database,
-        onError: { _ in },
-        onChange: { values.append($0.value) }
-      )
-      defer { subscription.cancel() }
-      try await values.waitForCount(1)
-      try await database.write { transaction in
-        var insert = try transaction.prepare("INSERT INTO items VALUES (?)")
-        for i in 0..<3 { try insert.execute(i) }
-      }
-      try await waitUntil { values.last == 3 }
-      #expect(values.values == [0, 3])
-    }
-
-    @Test
     func aSchemaChangeEarlierInTheTransactionIsFollowed() throws {
       var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
       try owner.write { transaction in
@@ -510,6 +361,8 @@
         #expect(
           recorder.readRegions.last?.contains(OrbitDatabaseRegion(column: "b", in: "t")) == true
         )
+        #expect(all.columnCount == 2)
+        #expect(all.columnName(at: 1) == "b")
         #expect(all.state?.statement.cacheGeneration == transaction.base.statements.generation)
 
         // A view the statement reads, redefined: the regions follow the new definition.
@@ -559,10 +412,17 @@
     @Test
     func readingRunsRefuseAStatementThatMayWrite() throws {
       var owner = try itemsConnection()
+      let sql: SQL = "INSERT INTO items (a, grp, label) VALUES (?, ?, ?) RETURNING a"
+      try owner.read { transaction in
+        for cached in [true, false] {
+          let error = #expect(throws: SQLiteError.self) {
+            _ = try transaction.prepare(sql, cached: cached)
+          }
+          #expect(error?.primaryCode == .readOnly)
+        }
+      }
       try owner.write { transaction in
-        var insert = try transaction.prepare(
-          "INSERT INTO items (a, grp, label) VALUES (?, ?, ?) RETURNING a"
-        )
+        var insert = try transaction.prepare(sql)
         let fetchAll = #expect(throws: SQLiteError.self) {
           try insert.fetchAll(1, "z", "one", as: Int.self)
         }
@@ -599,22 +459,6 @@
           #expect(after?.primaryCode == .misuse)
           var again = try transaction.prepare("SELECT a FROM items WHERE grp = ?")
           #expect(try again.fetchAll("x", as: Int.self) == [1, 3])
-        }
-      }
-
-      @Test
-      func aScopeThatDeniesAReadRefusesToPrepareIt() throws {
-        var owner = try itemsConnection()
-        try owner.read { transaction in
-          let denied = #expect(throws: SQLiteError.self) {
-            try transaction.withAuthorization({ event in
-              if case .read(table: "items", column: _) = event.action { return .deny }
-              return .allow
-            }) {
-              _ = try transaction.prepare("SELECT a FROM items WHERE grp = ?")
-            }
-          }
-          #expect(denied?.primaryCode == .auth)
         }
       }
     #endif

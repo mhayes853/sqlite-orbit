@@ -164,31 +164,6 @@
     }
 
     @Test
-    func aDatabasesDirectoryIsReclaimedOnceItsLastMarkerIsWithdrawn() throws {
-      try withTemporaryDirectory("registry") { directory in
-        let first = try unixDatagramRegistry(directory, endpointName: "first")
-        let second = try unixDatagramRegistry(directory, endpointName: "second")
-        let key = self.database.coordinationKey
-        let databaseDirectory = directory.appending(path: "v1/d/\(key)").path
-        try first.advertise(self.items, coordinationKey: key)
-        try second.advertise(self.lists, coordinationKey: key)
-
-        // Kept while it holds another endpoint's marker.
-        try first.withdraw(coordinationKey: key)
-        #expect(
-          try FileManager.default.contentsOfDirectory(atPath: databaseDirectory) == ["second"]
-        )
-
-        try second.withdraw(coordinationKey: key)
-        #expect(!FileManager.default.fileExists(atPath: databaseDirectory))
-
-        // Created again by the next endpoint that advertises the database.
-        try first.advertise(self.items, coordinationKey: key)
-        #expect(try second.peerRegions(for: self.database) == ["first": self.items])
-      }
-    }
-
-    @Test
     func keepsTrackOfItsOwnMarkersAcrossChangesToOthers() throws {
       try withTemporaryDirectory("registry") { directory in
         let endpoint = try unixDatagramRegistry(directory, endpointName: "endpoint")

@@ -18,17 +18,13 @@
       try expectRoundTrip(id, .text(lowercase))
       try expectRoundTrip(OrbitBinaryUUIDV7(id), .blob(bytes))
       try expectRoundTrip(OrbitUppercaseUUIDV7(id), .text(uppercase))
+      #expect(try UUIDV7(orbitDatabaseValue: .text(uppercase)) == id)
+      #expect(try OrbitUppercaseUUIDV7(orbitDatabaseValue: .text(lowercase)).uuidV7 == id)
       try expectRoundTrip(UUIDV7?.none, .null)
       try expectRoundTrip(UUIDV7?.some(id), .text(lowercase))
       // The binary form is the identifier's bytes in order, the same order swift-uuidv7's
       // `BytesRepresentation` binds, so either can read the other.
       #expect(bytes == withUnsafeBytes(of: id.uuid, [UInt8].init))
-    }
-
-    @Test
-    func textInEitherCaseReadsAsEitherSpelling() throws {
-      #expect(try UUIDV7(orbitDatabaseValue: .text(uppercase)) == id)
-      #expect(try OrbitUppercaseUUIDV7(orbitDatabaseValue: .text(lowercase)).uuidV7 == id)
     }
 
     @Test(arguments: [OrbitDatabaseValue.null, .integer(1), .real(1), .text("1"), .blob([1])])
@@ -41,21 +37,6 @@
       }
       #expect(throws: OrbitDatabaseValueConversionError.self) {
         try OrbitUppercaseUUIDV7(orbitDatabaseValue: value)
-      }
-    }
-
-    @Test
-    func storageClassesOfAnotherFormAreRejected() {
-      let blob = #expect(throws: OrbitDatabaseValueConversionError.self) {
-        try UUIDV7(orbitDatabaseValue: .blob(bytes))
-      }
-      #expect(blob?.typeName == "UUIDV7")
-      #expect(blob?.reason == nil)
-      #expect(throws: OrbitDatabaseValueConversionError.self) {
-        try OrbitBinaryUUIDV7(orbitDatabaseValue: .text(lowercase))
-      }
-      #expect(throws: OrbitDatabaseValueConversionError.self) {
-        try OrbitUppercaseUUIDV7(orbitDatabaseValue: .blob(bytes))
       }
     }
 
@@ -122,22 +103,10 @@
         #expect(values.5 == uppercase)
         #expect(values.6 == "text blob text")
         #expect(values.7 == uppercase.filter { $0 != "-" })
-      }
 
-      #if StructuredQueries
-        @Test
-        func identifiersBoundHereDecodeThroughStructuredQueries() async throws {
-          let database = try inMemoryDatabase()
-          let (plain, binary, uppercased) = try await database.write { transaction in
-            try transaction.execute("CREATE TABLE ids (plain, binary, uppercase)")
-            try transaction.execute(
-              """
-              INSERT INTO ids VALUES (
-                \(id), \(OrbitBinaryUUIDV7(id)), \(OrbitUppercaseUUIDV7(id))
-              )
-              """
-            )
-            return (
+        #if StructuredQueries
+          let (plain, binary, uppercased) = try await database.read { transaction in
+            (
               try #sql("SELECT plain FROM ids", as: UUIDV7.self).fetchOne(transaction),
               try #sql("SELECT binary FROM ids", as: UUIDV7.BytesRepresentation.self)
                 .fetchOne(transaction),
@@ -148,8 +117,10 @@
           #expect(plain == id)
           #expect(binary == id)
           #expect(uppercased == id)
-        }
+        #endif
+      }
 
+      #if StructuredQueries
         @Test
         func identifiersBoundThroughStructuredQueriesReadHere() async throws {
           let database = try inMemoryDatabase()

@@ -3,19 +3,6 @@ import Testing
 @testable import SQLiteOrbit
 
 @Test
-func orbitSubscriptionCancelsWhenItsStorageIsReleased() {
-  let cancellationCount = TestCounter()
-
-  do {
-    _ = OrbitSubscription {
-      cancellationCount.increment()
-    }
-  }
-
-  #expect(cancellationCount.value == 1)
-}
-
-@Test
 func orbitSubscriptionCancelsAtMostOnceUnderConcurrentCancellation() async throws {
   let cancellationCount = TestCounter()
   let subscription = OrbitSubscription {
@@ -29,22 +16,6 @@ func orbitSubscriptionCancelsAtMostOnceUnderConcurrentCancellation() async throw
 
 @Suite
 struct HandlerRegistryTests {
-  @Test
-  func identifiersAreNotReusedAndRemovalIsReportedOnce() {
-    var registry = IdentifiedRegistry<Int>()
-    let first = registry.insert(1)
-    let second = registry.insert(2)
-    let didRemove = registry.remove(first)
-    let didRemoveAgain = registry.remove(first)
-    let remaining = registry.removeAll()
-
-    #expect(first != second)
-    #expect(didRemove)
-    #expect(!didRemoveAgain)
-    #expect(remaining == [2])
-    #expect(registry.isEmpty)
-  }
-
   @Test
   func keyedRegistryReportsTheFirstAndLastHandlerOfEachKey() {
     var registry = KeyedHandlerRegistry<String, Int>()

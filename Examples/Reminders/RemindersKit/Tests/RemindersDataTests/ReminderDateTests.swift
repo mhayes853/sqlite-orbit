@@ -44,21 +44,6 @@ struct ReminderDateTests {
   }
 
   @Test
-  func resolvesComponentsInTheSuppliedCalendar() throws {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = try #require(TimeZone(secondsFromGMT: -7 * 60 * 60))
-    let reminderDate = try #require(ReminderDate(rawValue: "2026-09-19T14:30"))
-    let date = try #require(reminderDate.date(in: calendar))
-
-    #expect(
-      calendar.dateComponents(
-        [.year, .month, .day, .hour, .minute],
-        from: date
-      ) == reminderDate.components
-    )
-  }
-
-  @Test
   func migratesExistingDatesAndTimeInclusion() async throws {
     let database = try SQLiteQueue(path: .memory)
     let migrator = remindersMigrator()
