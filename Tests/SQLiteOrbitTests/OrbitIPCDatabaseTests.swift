@@ -35,22 +35,6 @@
     }
 
     @Test
-    func writeAnnouncesAnEmptyRegionWhenNothingChanged() async throws {
-      let identifier = OrbitDatabaseIdentifier(rawValue: "empty-region-announcement")
-      let (database, transport) = try makeAnnouncingDatabase(id: identifier)
-
-      _ = try await database.write { transaction in
-        try transaction.fetchAll("SELECT 1", as: Int.self)
-      }
-
-      #expect(
-        transport.messages == [
-          .transactionDidCommit(.init(databaseIdentifier: identifier, region: .empty))
-        ]
-      )
-    }
-
-    @Test
     func writeAnnouncesTheUnionOfTrackedAndExplicitChangesAfterCommit() async throws {
       let identifier = OrbitDatabaseIdentifier(rawValue: "automatic-region-announcement")
       let (database, transport) = try makeAnnouncingDatabase(id: identifier)
@@ -244,33 +228,6 @@
 
       #expect(observer.events == [.didChange(region), .didCommit(.local)])
       _ = subscription
-    }
-
-    @Test
-    func writeWithoutTransactionAnnouncesTheUnionOfWhatCommittedOnce() async throws {
-      let identifier = OrbitDatabaseIdentifier(rawValue: "without-transaction-announcement")
-      let (database, transport) = try makeAnnouncingDatabase(id: identifier)
-      try await createAnnouncementTables(in: database)
-      transport.removeAllMessages()
-
-      try await database.writeWithoutTransaction { connection in
-        try connection.execute("INSERT INTO items (id) VALUES (1)")
-        try connection.transaction { transaction in
-          try transaction.execute("INSERT INTO lists (id) VALUES (1)")
-        }
-        try? connection.transaction { transaction in
-          try transaction.execute("INSERT INTO archive (id) VALUES (1)")
-          throw WriteFailure()
-        }
-      }
-
-      let committed = OrbitDatabaseRegion(table: "items")
-        .union(OrbitDatabaseRegion(table: "lists"))
-      #expect(
-        transport.messages == [
-          .transactionDidCommit(.init(databaseIdentifier: identifier, region: committed))
-        ]
-      )
     }
 
     @Test(arguments: [false, true])

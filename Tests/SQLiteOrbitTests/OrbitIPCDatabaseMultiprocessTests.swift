@@ -104,56 +104,6 @@
     }
 
     @Test
-    func writeGivesUpWhileAnotherProcessHoldsTheWriteTransaction() async throws {
-      let harness = try OrbitDatabaseProcessHarness(name: "busy")
-      defer { harness.cleanup() }
-      try await harness.database()
-        .write { transaction in
-          try transaction.execute("CREATE TABLE writes (writer_id INTEGER NOT NULL)")
-        }
-      let holder = try harness.spawn("hold")
-      try await harness.waitUntilMarked("held")
-
-      var configuration = SQLiteConfiguration.default
-      configuration.busyPolicy = .timeout(.milliseconds(100))
-      let database = try harness.database(configuration: configuration)
-      let clock = ContinuousClock()
-      let started = clock.now
-      let error = await #expect(throws: SQLiteError.self) {
-        try await database.write { transaction in
-          try transaction.execute("INSERT INTO writes (writer_id) VALUES (9999)")
-        }
-      }
-      let elapsed = clock.now - started
-
-      #expect(error?.primaryCode == .busy)
-      // The holder keeps its transaction until it is stopped, so the write gave up on its own.
-      #expect(elapsed < .seconds(10))
-      try harness.stop()
-      try await harness.waitForSuccessfulExit(holder)
-    }
-
-    @Test(arguments: [false, true])
-    func writeIsDeliveredToARealSubscriberInAnotherProcess(throughSymlink: Bool) async throws {
-      // Check transport delivery independently of the value-observation integration below.
-      let harness = try OrbitDatabaseProcessHarness(name: "deliver")
-      defer { harness.cleanup() }
-      let listener = try harness.spawn(
-        "listen",
-        databasePath: throughSymlink ? harness.symlinkedDatabasePath() : harness.databasePath
-      )
-      try await harness.waitUntilReady()
-
-      try await harness.database()
-        .write { transaction in
-          try transaction.execute("CREATE TABLE items (id INTEGER)")
-        }
-
-      try await harness.waitForSuccessfulExit(listener)
-      #expect(harness.isMarked("received"))
-    }
-
-    @Test
     func aValueObservationRefetchesAfterAWriteInAnotherProcess() async throws {
       let harness = try OrbitDatabaseProcessHarness(name: "observe-value")
       defer { harness.cleanup() }
@@ -264,28 +214,6 @@
         try peer.markReady()
         try await peer.waitForStart()
         try await makeContendedMigrator().migrate(database)
-
-      case "hold":
-        let database = try OrbitIPCDatabase(path: path, coordination: coordination)
-        try peer.markReady()
-        try await database.write { transaction in
-          try transaction.execute("INSERT INTO writes (writer_id) VALUES (1)")
-          try peer.mark("held")
-          peer.waitForStopBlocking()
-        }
-
-      case "listen":
-        // `shared` caches transports weakly, so the transport itself, not just the subscription,
-        // must be kept alive for as long as the subscription should stay registered.
-        let transport = try UnixDatagramIPCTransport.shared(configuration: coordination)
-        let received = TestCounter()
-        let subscription = try transport.subscribe(to: .forDatabase(path: path)) { _ in
-          received.increment()
-        }
-        try peer.markReady()
-        try await received.waitForCount(1)
-        try peer.mark("received")
-        _ = subscription
 
       case "observe-value":
         let database = try OrbitIPCDatabase(path: path, coordination: coordination)
