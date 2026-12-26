@@ -287,7 +287,21 @@ extension SQL {
   /// Hashes executable text, parameter values, and conversion validity.
   public func hash(into hasher: inout Hasher) {
     hasher.combine(text)
-    hasher.combine(bindings)
+    // Feed bindings in the same order regardless of how they were grouped. Combining the
+    // count last lets us collect it in the same pass without building a temporary array.
+    var bindingCount = 0
+    for part in parts {
+      switch part {
+      case .text: break
+      case .binding(let value):
+        hasher.combine(value)
+        bindingCount += 1
+      case .statement(_, let values):
+        for value in values { hasher.combine(value) }
+        bindingCount += values.count
+      }
+    }
+    hasher.combine(bindingCount)
     hasher.combine(bindingFailure == nil)
   }
 }

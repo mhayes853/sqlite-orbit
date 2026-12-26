@@ -142,6 +142,22 @@ struct SQLTests {
   }
 
   @Test
+  func hashingIgnoresBoundariesBetweenInterpolatedAndPreboundValues() {
+    let mixed = SQL(parts: [
+      .text("SELECT "), .binding(1),
+      .statement(text: ", ?, ?", bindings: [.null, .blob([0, 255])]),
+      .text(", "), .binding("é")
+    ])
+    let raw = SQL(
+      text: "SELECT ?, ?, ?, ?",
+      bindings: [1, .null, .blob([0, 255]), "e\u{301}"]
+    )
+    #expect(mixed == raw)
+    #expect(mixed.hashValue == raw.hashValue)
+    #expect(Set([mixed, raw]).count == 1)
+  }
+
+  @Test
   func debugDescriptionInlinesParametersOutsideQuotes() {
     let sql: SQL = "SELECT '?', \(1), \("it's"), \(nil as String?), \([0x0a] as [UInt8]), \(1.5)"
     #expect(sql.debugDescription == "SELECT '?', 1, 'it''s', NULL, X'0a', 1.5")
