@@ -744,15 +744,6 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     return result
   }
 
-  /// Returns the maximum remaining value, or `nil` if the cursor is empty.
-  ///
-  /// - Returns: The largest remaining value, or `nil`.
-  /// - Throws: Whatever ``next()`` throws.
-  @inlinable
-  public consuming func max() throws -> Element? where Element: Comparable {
-    try max(by: <)
-  }
-
   /// Returns the minimum remaining value according to a comparison predicate.
   ///
   /// - Parameter areInIncreasingOrder: Answers whether its first argument sorts before its second.
