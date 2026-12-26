@@ -798,23 +798,6 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     try min { try areInIncreasingOrder($1, $0) }
   }
 
-  /// Returns the minimum and maximum remaining values, or `nil` if the cursor is empty.
-  ///
-  /// One pass answers both, which is the point: a cursor cannot be walked twice.
-  ///
-  /// ```swift
-  /// var cursor = try Reminder.select(\.id).fetchCursor(transaction)
-  /// let bounds = try cursor.minMax()
-  /// ```
-  ///
-  /// - Returns: The smallest and largest remaining values, or `nil`.
-  /// - Throws: Whatever ``next()`` throws.
-  @inlinable
-  public consuming func minMax() throws -> (min: Element, max: Element)?
-  where Element: Comparable {
-    try minMax(by: <)
-  }
-
   /// Returns the minimum and maximum remaining values according to a comparison predicate.
   ///
   /// - Parameter areInIncreasingOrder: Answers whether its first argument sorts before its second.

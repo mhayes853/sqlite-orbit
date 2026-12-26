@@ -887,15 +887,11 @@ let incompleteCount = try Reminder.all.fetchCursor(transaction)
 
 let nextReminder = try Reminder.all.fetchCursor(transaction)
   .first { !$0.isCompleted }
-
-let bounds = try Reminder.all.fetchCursor(transaction)
-  .map(\.priority)
-  .minMax()
 ```
 
 Terminal operations consume the remaining cursor values. Operations such as `first`, `isEmpty`,
 `contains`, and `allSatisfy` stop as soon as their result is known; reductions and `min`/`max`
-visit every remaining value. `minMax` computes both extrema in one traversal.
+visit every remaining value.
 
 For the highest or lowest few rows, use `ORDER BY` with `LIMIT` so SQLite can use an index
 and the cursor only decodes the rows you need. Include a tie-breaker in the ordering when
