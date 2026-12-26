@@ -615,15 +615,6 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     try reduce(into: C()) { $0.insert($1) }
   }
 
-  /// Returns whether the cursor has no remaining values.
-  ///
-  /// - Returns: `true` when the statement produced no further row.
-  /// - Throws: Whatever ``next()`` throws.
-  @inlinable
-  public consuming func isEmpty() throws -> Bool {
-    try next() == nil
-  }
-
   /// Returns the first remaining value, or `nil` if the cursor is empty.
   ///
   /// Only one row is read, so this is the cheap way to ask for a single result.

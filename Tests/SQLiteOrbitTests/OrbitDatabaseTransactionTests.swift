@@ -263,13 +263,6 @@ func databaseCursorsSupportTerminalAlgorithms() async throws {
   #expect(state.visitedRowCount == 5)
 
   state.visitedRowCount = 0
-  let isEmpty = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).isEmpty()
-  }
-  #expect(!isEmpty)
-  #expect(state.visitedRowCount == 1)
-
-  state.visitedRowCount = 0
   let first = try withTestRead(state) { transaction in
     try transaction.fetchCursor(numbersSQL, as: Int.self).first()
   }
@@ -322,9 +315,9 @@ func databaseCursorsSupportTerminalAlgorithms() async throws {
 
   let emptyState = TestDatabaseState()
   let empty = try withTestRead(emptyState) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).isEmpty()
+    try transaction.fetchCursor(numbersSQL, as: Int.self).first()
   }
-  #expect(empty)
+  #expect(empty == nil)
   #expect(emptyState.visitedRowCount == 0)
 }
 

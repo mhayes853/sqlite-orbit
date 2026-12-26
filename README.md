@@ -889,9 +889,9 @@ let nextReminder = try Reminder.all.fetchCursor(transaction)
   .first { !$0.isCompleted }
 ```
 
-Terminal operations consume the remaining cursor values. Operations such as `first`, `isEmpty`,
-and `contains` stop as soon as their result is known; reductions
-visit every remaining value. Ask SQLite for `min`, `max`, and other aggregates it can compute.
+Terminal operations consume the remaining cursor values. `first` and `contains` stop as soon as
+their result is known; reductions visit every remaining value. Ask SQLite for `min`, `max`, and
+other aggregates it can compute.
 
 For the highest or lowest few rows, use `ORDER BY` with `LIMIT` so SQLite can use an index
 and the cursor only decodes the rows you need. Include a tie-breaker in the ordering when
