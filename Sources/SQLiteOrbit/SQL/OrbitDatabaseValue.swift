@@ -190,14 +190,5 @@ extension OrbitDatabaseValue: CustomDebugStringConvertible {
     public var dateValue: Date? {
       textValue.flatMap { try? Date(orbitISO8601String: $0) }
     }
-
-    /// The UUID this text spells, in either case, or `nil` for anything else.
-    ///
-    /// ```swift
-    /// let id = row[column: "id"]?.uuidValue
-    /// ```
-    public var uuidValue: UUID? {
-      textValue.flatMap(UUID.init(uuidString:))
-    }
   }
 #endif
