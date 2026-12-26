@@ -326,7 +326,7 @@ public struct OrbitDeferredInitialValueObservationScheduler<Base: OrbitValueObse
   private let base: Base
 
   /// Wraps a scheduler without changing where or in what order its callbacks run.
-  public init(base: Base) { self.base = base }
+  fileprivate init(base: Base) { self.base = base }
 
   public func immediateInitialValue(from isolation: isolated (any Actor)?) -> Bool { false }
 
