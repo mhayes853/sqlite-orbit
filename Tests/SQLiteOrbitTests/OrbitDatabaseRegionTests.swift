@@ -50,6 +50,9 @@ struct OrbitDatabaseRegionTests {
       title.union(completed),
       reminders,
       reminders.subtracting(title),
+      reminders.subtracting(completed),
+      title.union(tags),
+      OrbitDatabaseRegion.fullDatabase.subtracting(title),
       tags,
       OrbitDatabaseRegion.fullDatabase.subtracting(reminders),
       OrbitDatabaseRegion.fullDatabase
@@ -71,6 +74,7 @@ struct OrbitDatabaseRegionTests {
         #expect(
           lhs.symmetricDifference(rhs) == lhs.subtracting(rhs).union(rhs.subtracting(lhs))
         )
+        #expect(lhs.isDisjoint(with: rhs) == lhs.intersection(rhs).isEmpty)
         #expect(lhs.overlaps(rhs) == !lhs.intersection(rhs).isEmpty)
         #expect(lhs.subtracting(rhs).intersection(rhs) == .empty)
         #expect(lhs.subtracting(rhs).union(lhs.intersection(rhs)) == lhs)

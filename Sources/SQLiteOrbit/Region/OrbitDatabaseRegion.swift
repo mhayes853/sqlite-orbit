@@ -53,6 +53,15 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
       exceptions.insert(column)
     }
 
+    func isDisjoint(with other: Self) -> Bool {
+      switch (includesUnspecifiedColumns, other.includesUnspecifiedColumns) {
+      case (false, false): exceptions.isDisjoint(with: other.exceptions)
+      case (false, true): exceptions.isSubset(of: other.exceptions)
+      case (true, false): other.exceptions.isSubset(of: exceptions)
+      case (true, true): false  // Both include every column outside their finite exclusions.
+      }
+    }
+
     func combining(
       _ other: Self,
       with operation: (Bool, Bool) -> Bool
@@ -268,9 +277,27 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   ///
   /// - Parameter other: The region to compare with this one.
   public func overlaps(_ other: Self) -> Bool {
-    if isEmpty || other.isEmpty { return false }
-    if isFullDatabase || other.isFullDatabase { return true }
-    return !intersection(other).isEmpty
+    !isDisjoint(with: other)
+  }
+
+  /// Returns whether the regions have no columns in common.
+  public func isDisjoint(with other: Self) -> Bool {
+    if isEmpty || other.isEmpty { return true }
+    if isFullDatabase || other.isFullDatabase { return false }
+    // Two regions that include unspecified tables share every table neither lists.
+    if includesUnspecifiedTables && other.includesUnspecifiedTables { return false }
+
+    // Only tables in the finite region can overlap. When both are finite, scan the smaller one.
+    if includesUnspecifiedTables
+      || (!other.includesUnspecifiedTables && tableRegions.count > other.tableRegions.count)
+    {
+      return other.isDisjoint(with: self)
+    }
+    for (table, columns) in tableRegions {
+      let otherColumns = other.tableRegions[table] ?? other.unspecifiedTableRegion
+      if !columns.isDisjoint(with: otherColumns) { return false }
+    }
+    return true
   }
 
   /// Inserts a region into this region.
