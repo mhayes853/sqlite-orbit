@@ -666,7 +666,7 @@ func orbitQuoted(_ text: String, delimiter: Unicode.Scalar) -> String {
       case .uint(let integer):
         self = try integer.orbitDatabaseValue()
       case .uuid(let uuid):
-        self.init(uuid)
+        self = uuid.orbitDatabaseValue()
       case .invalid(let error):
         throw error.underlyingError
       }

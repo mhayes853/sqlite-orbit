@@ -159,16 +159,5 @@ extension OrbitDatabaseValue: CustomDebugStringConvertible {
     public init(_ date: Date) {
       self = .text(date.orbitISO8601String)
     }
-
-    /// Creates text spelling `uuid` in lowercase.
-    ///
-    /// ```swift
-    /// let value = OrbitDatabaseValue(UUID())
-    /// ```
-    ///
-    /// - Parameter uuid: The identifier to store.
-    public init(_ uuid: UUID) {
-      self = .text(uuid.uuidString.lowercased())
-    }
   }
 #endif

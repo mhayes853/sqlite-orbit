@@ -475,13 +475,13 @@ where Wrapped: ConvertibleFromOrbitDatabaseValue {}
   }
 
   extension UUID: OrbitDatabaseValueConvertible {
-    /// The identifier as lowercase text, as ``OrbitDatabaseValue/init(_:)-(UUID)`` spells it.
+    /// The identifier as lowercase text.
     ///
     /// ```swift
     /// let query: SQL = "SELECT title FROM reminders WHERE id = \(id)"
     /// ```
     public func orbitDatabaseValue() -> OrbitDatabaseValue {
-      OrbitDatabaseValue(self)
+      .text(uuidString.lowercased())
     }
 
     /// Reads text spelling a UUID, in either case.
