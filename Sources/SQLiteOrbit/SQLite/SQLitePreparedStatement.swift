@@ -498,27 +498,6 @@ extension SQLitePreparedStatement {
     return OrbitDatabaseRowDecodingCursor(base: runCursor())
   }
 
-  /// Runs the statement with values gathered at runtime and lends a cursor that initializes a
-  /// value from each row.
-  ///
-  /// ```swift
-  /// var reminders = try byList.fetchCursor(bindings: [.integer(listID)], as: Reminder.self)
-  /// ```
-  ///
-  /// - Parameters:
-  ///   - bindings: One value for each of the statement's parameters, in order.
-  ///   - type: The type to initialize from each row.
-  /// - Returns: A cursor over the run's values.
-  /// - Throws: A ``SQLiteError`` with the code ``SQLiteResultCode/range`` when the values do not
-  ///   match ``parameterCount``.
-  @_lifetime(&self)
-  public mutating func fetchCursor<Value: ConvertibleFromOrbitDatabaseRow>(
-    bindings: [OrbitDatabaseValue],
-    as type: Value.Type
-  ) throws -> OrbitDatabaseRowDecodingCursor<SQLiteRowCursor, Value> {
-    OrbitDatabaseRowDecodingCursor(base: try rowCursor(bindings: bindings))
-  }
-
   /// Runs the statement with the given arguments and returns a value made from each row.
   ///
   /// ```swift

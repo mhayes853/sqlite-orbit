@@ -62,8 +62,6 @@
         )
         var cursor = try byGroup.rowCursor(bindings: [.text("x")])
         #expect(try cursor.next()?[0].integerValue == 1)
-        var items = try byGroup.fetchCursor(bindings: [.text("y")], as: Item.self)
-        #expect(try items.next()?.label == "two")
       }
     }
 
