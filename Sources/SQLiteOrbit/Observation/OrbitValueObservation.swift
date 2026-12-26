@@ -1,7 +1,3 @@
-#if StructuredQueries
-  import StructuredQueriesSQLite
-#endif
-
 /// Why a value observation fetched a value.
 ///
 /// ```swift
@@ -302,43 +298,6 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
     )
     return Self(definition: definition)
   }
-
-  #if StructuredQueries
-    /// Creates an observation that fetches every row of a joined table query.
-    ///
-    /// Joined tables are decoded after the query's `FROM` table.
-    ///
-    /// ```swift
-    /// let remindersWithLists = OrbitValueObservation.trackingAll(
-    ///   Reminder.join(RemindersList.all) { $0.listID.eq($1.id) }
-    /// )
-    /// ```
-    ///
-    /// - Parameter query: The joined table query to observe and fetch.
-    /// - Returns: An observation of every joined row `query` selects.
-    @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
-    public static func trackingAll<
-      S: SelectStatement,
-      FirstJoin: Table,
-      each AdditionalJoin: Table
-    >(
-      _ query: S
-    ) -> Self
-    where
-      S.QueryValue == (), S.Joins == (FirstJoin, repeat each AdditionalJoin),
-      Value
-        == [(S.From.QueryOutput, FirstJoin.QueryOutput, repeat (each AdditionalJoin).QueryOutput)]
-    {
-      tracking(query.selectStar().allRowsRequest())
-    }
-
-    // A request lowers its query to SQL once, rather than every time the observation fetches. Its
-    // region is tracked automatically: the read-only row cursor reports the read region of the
-    // statement it runs, which a cached statement carries with it, so a refetch compiles nothing.
-    private static func tracking(_ request: OrbitStatementRequest<Value>) -> Self {
-      tracking { try request.fetch($0) }
-    }
-  #endif
 
   private func mapPipeline<Output: Sendable>(
     refetchController: (any OrbitValueObservationRefetchController)? = nil,

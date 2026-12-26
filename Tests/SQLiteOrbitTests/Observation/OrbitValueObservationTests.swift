@@ -1051,7 +1051,7 @@
 
     extension OrbitValueObservationTests {
       @Test
-      func everyStatementShapeResolvesToATrackingFactory() throws {
+      func joinedRequestsObserveAllRowsOrTheFirstRow() throws {
         let driver = try SQLiteQueue(path: .memory)
         try driver.executeBlocking(
           sql: """
@@ -1066,17 +1066,11 @@
             """
         )
 
-        // A joined table query infers its tuple of tables from the query rather than from a
-        // contextual type, which the parameter-pack overloads cannot be solved from.
-        let joined = OrbitValueObservation.trackingAll(
-          ObservedItem.join(ObservedGroup.all) { $0.groupID.eq($1.id) }.order { item, _ in item.id }
-        )
-        let firstJoined = ObservedItem.join(ObservedGroup.all) { $0.groupID.eq($1.id) }
+        let query = ObservedItem.join(ObservedGroup.all) { $0.groupID.eq($1.id) }
           .order { item, _ in item.id }
-          .limit(1)
           .selectStar()
-          .firstRowRequest()
-          .observation()
+        let joined = query.allRowsRequest().observation()
+        let firstJoined = query.limit(1).firstRowRequest().observation()
 
         func first<Value: Sendable>(_ observation: OrbitValueObservation<Value>) throws -> Value {
           let recorder = ObservationRecorder<Value>()

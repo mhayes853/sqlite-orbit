@@ -1658,6 +1658,11 @@ for try await reminders in reminders.values(in: database) {
 }
 ```
 
+Equal requests share an observation while it is alive. For an independent observation,
+use `OrbitValueObservation.tracking { try request.fetch($0) }`. Use `selectStar()` before
+building a request for all tables in a join. A first-row request runs the SQL as written,
+so add `limit(1)` when the table query should return at most one row.
+
 For a custom fetch, the observation tracks every region read by the closure and updates its region
 after each successful fetch. It also tracks properties read from Swift `Observable` values:
 
