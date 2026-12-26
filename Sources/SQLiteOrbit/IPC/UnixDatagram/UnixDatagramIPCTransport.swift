@@ -162,16 +162,6 @@
       /// The `errno` the call failed with.
       public let code: Int32
 
-      /// Creates an error for a failed system call.
-      ///
-      /// - Parameters:
-      ///   - operation: What was being done, usually the name of the system call.
-      ///   - code: The `errno` it failed with.
-      public init(operation: String, code: Int32) {
-        self.operation = operation
-        self.code = code
-      }
-
       /// Names the operation and the `errno` it failed with.
       public var description: String {
         "\(operation) failed with errno \(code)"
