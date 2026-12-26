@@ -234,46 +234,6 @@ where Base: ~Copyable & ~Escapable {
   }
 }
 
-/// A cursor that lazily skips a fixed number of values from a base cursor.
-///
-/// Created by ``OrbitDatabaseCursor/dropFirst(_:)``.
-///
-/// ```swift
-/// var afterTheFirstTen = try Reminder.all.fetchCursor(transaction).dropFirst(10)
-/// ```
-public struct OrbitDatabaseDropFirstCursor<Base: OrbitDatabaseCursor>:
-  OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable & ~Escapable {
-  /// The value this cursor produces for each row.
-  public typealias Element = Base.Element
-
-  @usableFromInline
-  internal var base: Base
-  @usableFromInline
-  internal var remaining: Int
-
-  @_lifetime(copy base)
-  @usableFromInline
-  internal init(base: consuming Base, count: Int) {
-    self.base = base
-    precondition(count >= 0, "Cannot drop a negative number of elements from a cursor")
-    self.remaining = count
-  }
-
-  /// Advances the cursor and returns the next value, or `nil` when exhausted.
-  @inlinable
-  public mutating func next() throws -> Base.Element? {
-    while remaining > 0 {
-      guard try base.next() != nil else {
-        remaining = 0
-        return nil
-      }
-      remaining -= 1
-    }
-    return try base.next()
-  }
-}
-
 /// A cursor that lazily limits iteration to a fixed number of values.
 ///
 /// Created by ``OrbitDatabaseCursor/prefix(_:)``.
@@ -410,16 +370,6 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     _ transform: @escaping (Element) throws -> Output?
   ) -> OrbitDatabaseCompactMapCursor<Self, Output> {
     OrbitDatabaseCompactMapCursor(base: consume self, transform: transform)
-  }
-
-  /// Lazily drops the first `count` values from this cursor.
-  ///
-  /// - Parameter count: How many values to skip. Must not be negative.
-  /// - Returns: A cursor over the values after the first `count`.
-  @_lifetime(copy self)
-  @inlinable
-  public consuming func dropFirst(_ count: Int) -> OrbitDatabaseDropFirstCursor<Self> {
-    OrbitDatabaseDropFirstCursor(base: consume self, count: count)
   }
 
   /// Lazily limits this cursor to at most `maxLength` values.

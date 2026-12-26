@@ -127,21 +127,6 @@ func databaseCursorsSupportLazySequenceAdapters() async throws {
   let state = TestDatabaseState(
     rows: [[.integer(1)], [.integer(2)], [.integer(3)], [.integer(4)], [.integer(5)]]
   )
-  let droppedValues = try withTestRead(state) { transaction in
-    var cursor =
-      try transaction.fetchCursor(numbersSQL, as: Int.self)
-      .dropFirst(2)
-    var values: [Int] = []
-    try cursor.forEach { value in
-      values.append(value)
-    }
-    return values
-  }
-
-  #expect(droppedValues == [3, 4, 5])
-  #expect(state.visitedRowCount == 5)
-
-  state.visitedRowCount = 0
   let prefixedValues = try withTestRead(state) { transaction in
     var cursor =
       try transaction.fetchCursor(numbersSQL, as: Int.self)
