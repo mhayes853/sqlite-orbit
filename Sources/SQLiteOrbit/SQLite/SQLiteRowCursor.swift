@@ -314,7 +314,7 @@ public struct SQLiteRow: OrbitDatabaseRow, ~Copyable, ~Escapable {
     return columnReader._withUnsafeGuaranteedRef { $0.value(statement, at: Int32(index)) }
   }
 
-  /// Converts a column, reading dates and UUIDs directly from SQLite's UTF-8 buffer.
+  /// Converts a column, reading dates, UUIDs, and data directly from SQLite's buffers.
   @inlinable
   @inline(__always)
   public subscript<Value: ConvertibleFromOrbitDatabaseValue>(
@@ -332,6 +332,14 @@ public struct SQLiteRow: OrbitDatabaseRow, ~Copyable, ~Escapable {
         if Value.self == UUID.self || Value.self == UUID?.self {
           return try decodedColumn(index, as: type, storage: .text) { reader, column in
             reader.withUTF8(statement, at: column, UUID.init(orbitUTF8:))
+          }
+        }
+        if Value.self == Data.self || Value.self == Data?.self {
+          return try decodedColumn(index, as: type, storage: .blob) { reader, column in
+            reader.withBlob(statement, at: column) { bytes in
+              guard let start = bytes.baseAddress else { return Data() }
+              return Data(bytes: start, count: bytes.count)
+            }
           }
         }
       #endif

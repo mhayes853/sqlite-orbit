@@ -93,13 +93,23 @@ final class SQLiteRowColumnReader {
     return try body(UnsafeBufferPointer(start: text, count: max(byteCount, 0)))
   }
 
-  // A column's bytes. A zero-length blob has no buffer to point at.
   @inlinable
   func blob(_ statement: OpaquePointer, at column: Int32) -> [UInt8] {
-    guard let bytes = columns.blob(statement, column) else { return [] }
+    withBlob(statement, at: column) { [UInt8]($0) }
+  }
+
+  // A column's bytes, valid only during `body`. A zero-length blob can have a null pointer.
+  @inlinable
+  func withBlob<Result>(
+    _ statement: OpaquePointer,
+    at column: Int32,
+    _ body: (UnsafeRawBufferPointer) -> Result
+  ) -> Result {
+    guard let bytes = columns.blob(statement, column) else {
+      return body(UnsafeRawBufferPointer(start: nil, count: 0))
+    }
     let byteCount = Int(columns.byteCount(statement, column))
-    guard byteCount > 0 else { return [] }
-    return [UInt8](UnsafeRawBufferPointer(start: bytes, count: byteCount))
+    return body(UnsafeRawBufferPointer(start: bytes, count: max(byteCount, 0)))
   }
 
   // MARK: - Names

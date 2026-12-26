@@ -215,6 +215,29 @@ struct OrbitDatabaseValueConvertibleTests {
       }
 
       @Test
+      func typedDataOwnsBlobBytesAndDistinguishesEmptyBlobsFromNull() async throws {
+        let database = try inMemoryDatabase()
+        let payload = Data(0...255)
+        let blobs = try await database.read { transaction in
+          let sql: SQL = "SELECT \(payload) AS bytes UNION ALL SELECT x''"
+          let optional = try transaction.fetchAll(sql, as: Data?.self)
+          #expect(optional == [payload, Data()])
+          #expect(try transaction.fetchOne("SELECT NULL", as: Data?.self) == .some(nil))
+          for value: OrbitDatabaseValue in [.null, .text("abc"), .integer(1)] {
+            let query: SQL = "SELECT \(value) AS bytes"
+            let error = #expect(throws: OrbitDatabaseColumnDecodingError.self) {
+              try transaction.fetchOne(query, as: Data.self)
+            }
+            #expect(error?.columnName == "bytes")
+            let conversion = error?.underlyingError as? OrbitDatabaseValueConversionError
+            #expect(conversion?.value == value)
+          }
+          return try transaction.fetchAll(sql, as: Data.self)
+        }
+        #expect(blobs == [payload, Data()])
+      }
+
+      @Test
       func datesStoredAsNumbersRoundTripAndAgreeWithSQLite() async throws {
         let date = Date(timeIntervalSince1970: 1_517_184_480.125)
         let unixTime = OrbitUnixTimeDate(date)
