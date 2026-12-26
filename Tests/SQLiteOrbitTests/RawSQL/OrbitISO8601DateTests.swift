@@ -84,7 +84,6 @@
           parsed?.timeIntervalSinceReferenceDate.bitPattern == bitPattern,
           "\(text.debugDescription)"
         )
-        #expect(OrbitDatabaseValue.text(text).dateValue == parsed)
         #expect((try? Date(orbitDatabaseValue: .text(text))) == parsed)
       }
     }

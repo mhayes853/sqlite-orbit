@@ -181,14 +181,5 @@ extension OrbitDatabaseValue: CustomDebugStringConvertible {
     public init(_ data: Data) {
       self = .blob([UInt8](data))
     }
-
-    /// The date this text spells as an ISO 8601 timestamp, or `nil` for anything else.
-    ///
-    /// ```swift
-    /// let dueDate = row[column: "due_date"]?.dateValue
-    /// ```
-    public var dateValue: Date? {
-      textValue.flatMap { try? Date(orbitISO8601String: $0) }
-    }
   }
 #endif
