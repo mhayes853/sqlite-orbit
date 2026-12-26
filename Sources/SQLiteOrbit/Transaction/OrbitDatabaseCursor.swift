@@ -765,20 +765,6 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     }
     return result
   }
-
-  /// Returns the maximum remaining value according to a comparison predicate.
-  ///
-  /// - Parameter areInIncreasingOrder: Answers whether its first argument sorts before its second.
-  /// - Returns: The largest remaining value, or `nil` when the cursor is empty.
-  /// - Throws: Whatever `areInIncreasingOrder` or ``next()`` throws.
-  @inlinable
-  public consuming func max(
-    by areInIncreasingOrder: (Element, Element) throws -> Bool
-  ) throws -> Element? {
-    // The largest value under an ordering is the smallest under its reverse, and reversing keeps
-    // the first of several equal values, exactly as `min` does.
-    try min { try areInIncreasingOrder($1, $0) }
-  }
 }
 
 // MARK: - Structured Queries
