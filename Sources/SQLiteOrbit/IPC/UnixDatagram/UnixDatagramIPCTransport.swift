@@ -479,16 +479,6 @@
     import _SQLiteOrbitFoundation
 
     extension UnixDatagramIPCTransport.Configuration {
-      /// The coordination directory used when a caller does not supply one, which is the
-      /// directory at ``defaultDirectoryPath``.
-      ///
-      /// ```swift
-      /// let directory = UnixDatagramIPCTransport.Configuration.defaultDirectory
-      /// ```
-      public static var defaultDirectory: URL {
-        URL(fileURLWithPath: Self.defaultDirectoryPath, isDirectory: true)
-      }
-
       /// The coordination directory this process shares with its peers, as a file URL.
       ///
       /// It is ``directoryPath`` spelled as a URL, and setting it sets ``directoryPath`` to the
