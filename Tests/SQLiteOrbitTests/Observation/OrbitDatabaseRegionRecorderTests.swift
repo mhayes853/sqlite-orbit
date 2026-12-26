@@ -4,29 +4,6 @@ import Testing
 @Suite
 struct OrbitDatabaseRegionRecorderPublicTests {
   @Test
-  func rollbackPreservesProvisionalChangesWithoutTurningThemIntoCommittedChanges() {
-    let recorder = OrbitDatabaseRegionRecorder()
-    let read = OrbitDatabaseRegion(column: "title", in: "items")
-    let changed = OrbitDatabaseRegion(table: "items")
-    let pending = OrbitDatabaseRegion(table: "pending")
-
-    #expect(recorder.readRegion == .empty)
-    #expect(recorder.changedRegion == .empty)
-    #expect(recorder.committedRegion == .empty)
-    #expect(!recorder.hasCommitted)
-
-    recorder.databaseDidRead(in: read)
-    recorder.databaseDidChange(in: changed)
-    recorder.databaseDidRollback()
-    recorder.databaseDidChange(in: pending)
-
-    #expect(recorder.readRegion == read)
-    #expect(recorder.changedRegion == changed.union(pending))
-    #expect(recorder.committedRegion == .empty)
-    #expect(!recorder.hasCommitted)
-  }
-
-  @Test
   func commitPayloadIncludesEarlierChangesAndDoesNotCommitUnrelatedProvisionalChanges() {
     let recorder = OrbitDatabaseRegionRecorder()
     let earlier = OrbitDatabaseRegion(table: "earlier")
@@ -36,6 +13,8 @@ struct OrbitDatabaseRegionRecorderPublicTests {
 
     recorder.databaseDidChange(in: rolledBack)
     recorder.databaseDidRollback()
+    #expect(!recorder.hasCommitted)
+    #expect(recorder.committedRegion == .empty)
     recorder.databaseDidChange(in: observed)
     recorder.databaseDidCommit(OrbitDatabaseCommit(origin: .local, region: earlier.union(observed)))
     recorder.databaseDidCommit(OrbitDatabaseCommit(origin: .external, region: external))

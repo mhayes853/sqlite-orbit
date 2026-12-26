@@ -122,13 +122,13 @@
     }
 
     @Test
-    func externalValueChangesRefetchAnObservation() async throws {
+    func manuallyImplementedSendableObservableChangesRefetchAnObservation() async throws {
       guard #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) else { return }
       let driver = try SQLiteQueue(path: .memory)
-      let external = OrbitExternalValue(false)
+      let external = LockedObservableFlag(false)
       let changes = TestRecorder<OrbitValueObservationChange<Bool>>()
       let subscription = try OrbitValueObservation<Bool>
-        .tracking { _ in external.value }
+        .tracking(region: .empty) { _ in external.value }
         .subscribe(
           to: driver,
           scheduling: .immediate,
@@ -141,28 +141,6 @@
 
       #expect(changes.values.map(\.value) == [false, true])
       #expect(changes.values.map(\.source) == [.initial, .observable])
-      _ = subscription
-    }
-
-    @Test
-    func manuallyImplementedSendableObservableChangesRefetchAnObservation() async throws {
-      guard #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) else { return }
-      let driver = try SQLiteQueue(path: .memory)
-      let external = LockedObservableFlag(false)
-      let values = TestRecorder<Bool>()
-      let subscription = try OrbitValueObservation<Bool>
-        .tracking(region: .empty) { _ in external.value }
-        .subscribe(
-          to: driver,
-          scheduling: .immediate,
-          onError: { _ in },
-          onChange: { change in values.append(change.value) }
-        )
-
-      external.value = true
-      try await values.waitForCount(2)
-
-      #expect(values.values == [false, true])
       _ = subscription
     }
 

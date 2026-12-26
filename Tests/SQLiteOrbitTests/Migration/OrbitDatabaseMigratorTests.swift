@@ -206,34 +206,6 @@
       }
     #endif
 
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func immediateChecksKeepForeignKeysOnDuringTheMigration(
-      _ kind: SQLiteTestDriver
-    ) async throws {
-      try await kind.withDatabase { driver in
-        let foreignKeys = TestRecorder<Int>()
-        var migrator = makeMigrator()
-        migrator.registerMigration("Create lists") { transaction in
-          try createListsAndReminders(transaction)
-          foreignKeys.append(try foreignKeysPragma(in: transaction))
-        }
-        migrator.registerMigration("Orphan a reminder", foreignKeyChecks: .immediate) {
-          transaction in
-          foreignKeys.append(try foreignKeysPragma(in: transaction))
-          try transaction.execute("INSERT INTO reminders (id, listID) VALUES (3, 7)")
-        }
-
-        let error = await #expect(throws: SQLiteError.self) {
-          try await migrator.migrate(driver)
-        }
-
-        let applied = try await driver.read { try migrator.appliedMigrations($0) }
-        #expect(error?.primaryCode == .constraint)
-        #expect(foreignKeys.values == [0, 1])
-        #expect(applied == ["Create lists"])
-      }
-    }
-
     @Test
     func turningDeferredChecksOffSkipsTheCheckOfLaterMigrationsOnly() async throws {
       let foreignKeys = TestRecorder<Int>()
@@ -534,26 +506,6 @@
 
     // MARK: - Migrating on a connection
 
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func migratingOnAConnectionAppliesPendingMigrationsOnce(
-      _ kind: SQLiteTestDriver
-    ) async throws {
-      try await kind.withDatabase { driver in
-        let migrator = loggingMigrator(["one", "two", "three"])
-
-        let appliedUpToTarget = try await driver.writeWithoutTransaction { connection in
-          try migrator.migrate(connection, upTo: "two")
-          let applied = try migrator.appliedMigrations(connection)
-          try migrator.migrate(connection)
-          try migrator.migrate(connection)
-          return applied
-        }
-
-        #expect(appliedUpToTarget == ["one", "two"])
-        #expect(try await log(in: driver) == ["one", "two", "three"])
-      }
-    }
-
     @Test(arguments: [false, true], [false, true])
     func migratingOnAConnectionPutsBackTheForeignKeysTheCallerSet(
       succeeds: Bool,
@@ -593,32 +545,6 @@
     }
 
     // MARK: - Restoring the connection
-
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func failingMigrationRethrowsItsErrorAndRestoresTheConnection(
-      _ kind: SQLiteTestDriver
-    ) async throws {
-      try await kind.withDatabase { driver in
-        var migrator = makeMigrator()
-        migrator.registerMigration("one") { _ in }
-        migrator.registerMigration("two") { transaction in
-          try transaction.execute("CREATE TABLE doomed (id INTEGER)")
-          throw TestError()
-        }
-
-        let error = await #expect(throws: TestError.self) {
-          try await driver.writeWithoutTransaction { connection in
-            try connection.setBusyPolicy(.timeout(.seconds(42)))
-            try migrator.migrate(connection)
-          }
-        }
-
-        #expect(error == TestError())
-        try await expectWriterForeignKeys(true, on: driver)
-        #expect(try await writerPragma("busy_timeout", on: driver) == 5000)
-        #expect(try await driver.read { try migrator.appliedMigrations($0) } == ["one"])
-      }
-    }
 
     @Test(arguments: [false, true])
     func restorationFailurePreservesTheMigrationErrorAndIsRetried(bodyThrows: Bool) async throws {

@@ -18,6 +18,8 @@
         region: OrbitDatabaseRegion(table: "elsewhere")
       )
 
+      composite.databaseDidRead(in: .empty)
+      composite.databaseDidChange(in: .empty)
       composite.databaseDidRead(in: items)
       composite.databaseDidChange(in: items)
       composite.databaseDidCommit(OrbitDatabaseCommit(origin: .external, region: items))
@@ -29,20 +31,6 @@
       }
       #expect(firstSubscription.region == .fullDatabase)
       #expect(secondSubscription.region == OrbitDatabaseRegion(table: "elsewhere"))
-    }
-
-    @Test
-    func emptyRegionsAreNotForwarded() {
-      let composite = OrbitCompositeDatabaseTransactionObserver()
-      let recorder = TransactionEventRecorder()
-      let subscription = composite.subscribe(recorder)
-      defer { subscription.cancel() }
-
-      composite.databaseDidRead(in: OrbitDatabaseRegion())
-      composite.databaseDidChange(in: OrbitDatabaseRegion())
-
-      #expect(recorder.readRegions.isEmpty)
-      #expect(recorder.events.isEmpty)
     }
 
     @Test

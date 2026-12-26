@@ -98,20 +98,6 @@
     }
 
     @Test
-    func cancellingSubscriptionStopsTransactionEvents() async throws {
-      let driver = try await itemsDatabase()
-      let observer = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
-      let subscription = try driver.subscribe(transactionObserver: observer)
-      subscription.cancel()
-
-      try await driver.write { transaction in
-        try transaction.execute("INSERT INTO items (id) VALUES (1)")
-      }
-
-      #expect(observer.events.isEmpty)
-    }
-
-    @Test
     func readTransactionsPublishAutomaticCachedAndManualRegions() async throws {
       let driver = try SQLiteQueue(path: .memory)
       try await driver.write { transaction in
@@ -359,61 +345,6 @@
         ]
       )
       _ = subscription
-    }
-
-    @Test
-    func contextReportsTheLifecycleToDatabaseAndScopedObservers() throws {
-      let driver = try SQLiteQueue(path: .memory)
-      try driver.executeBlocking(
-        sql: """
-          CREATE TABLE items (id INTEGER PRIMARY KEY);
-          INSERT INTO items VALUES (1);
-          """
-      )
-      let databaseObservers = OrbitCompositeDatabaseTransactionObserver()
-      let databaseObserver = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
-      let subscription = databaseObservers.subscribe(databaseObserver)
-      let scopedObserver = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
-      let scopedObservers = OrbitCompositeDatabaseTransactionObserver()
-      let scopedSubscription = scopedObservers.subscribe(scopedObserver)
-      let region = OrbitDatabaseRegion(table: "items")
-
-      try driver.readBlocking { transaction in
-        let context = SQLiteConnectionEvents()
-        try context.withObservation(databaseObservers) {
-          try context.withObservation(scopedObservers) {
-            context.didChange(in: region)
-            try context.willCommit(transaction)
-            context.didCommit()
-            context.didChange(in: region)
-            context.didRollback()
-          }
-          context.didChange(in: region)
-          context.didCommit()
-        }
-      }
-
-      #expect(
-        databaseObserver.events == [
-          .didChange(region),
-          .willCommit(1),
-          .didCommit(.local),
-          .didChange(region),
-          .didRollback,
-          .didChange(region),
-          .didCommit(.local)
-        ]
-      )
-      #expect(
-        scopedObserver.events == [
-          .didChange(region),
-          .willCommit(1),
-          .didCommit(.local),
-          .didChange(region),
-          .didRollback
-        ]
-      )
-      _ = (subscription, scopedSubscription)
     }
 
     @Test

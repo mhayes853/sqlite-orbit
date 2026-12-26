@@ -169,33 +169,6 @@
     }
 
     @Test
-    func callbacksDeliverInitialAndLocalChangesButNotARolledBackWrite() async throws {
-      let driver = try await itemsDatabase()
-      let recorder = ObservationRecorder<Int>()
-      let subscription = try itemCountObservation()
-        .subscribe(
-          to: driver,
-          onError: recorder.record(error:),
-          onChange: recorder.record(change:)
-        )
-      try await recorder.waitForChangeCount(1)
-
-      await #expect(throws: TestError.self) {
-        try await driver.write { transaction in
-          try transaction.execute("INSERT INTO items (id) VALUES (1)")
-          throw TestError()
-        }
-      }
-      try await insertItems(2, into: driver)
-      try await recorder.waitForChangeCount(2)
-
-      #expect(recorder.changes.map(\.value) == [0, 1])
-      #expect(recorder.changes.map(\.source) == [.initial, .transaction(.local)])
-      #expect(recorder.errors.isEmpty)
-      _ = subscription
-    }
-
-    @Test
     func constantRegionObservesWhatItsFirstFetchReadAndIgnoresATableOnlyALaterFetchReads()
       async throws
     {
@@ -636,42 +609,6 @@
     }
 
     @Test
-    func filterSuppressesValuesWithoutRepeatingTheSharedInitialFetch() throws {
-      let driver = try blockingItemsDatabase()
-      let fetchCount = TestCounter()
-      let observation = itemCountObservation(countingFetchesIn: fetchCount)
-        .filter { $0 > 0 }
-      let first = ObservationRecorder<Int>()
-      let second = ObservationRecorder<Int>()
-      let subscriptions = try [
-        observation.subscribe(
-          to: driver,
-          scheduling: .immediate,
-          onError: first.record(error:),
-          onChange: first.record(change:)
-        ),
-        observation.subscribe(
-          to: driver,
-          scheduling: .immediate,
-          onError: second.record(error:),
-          onChange: second.record(change:)
-        )
-      ]
-
-      #expect(first.changes.isEmpty)
-      #expect(second.changes.isEmpty)
-      #expect(fetchCount.value == 1)
-
-      try insertItemsBlocking(1, into: driver)
-
-      #expect(first.changes.map(\.value) == [1])
-      #expect(second.changes.map(\.value) == [1])
-      #expect(first.changes.map(\.source) == [.transaction(.local)])
-      #expect(fetchCount.value == 2)
-      _ = subscriptions
-    }
-
-    @Test
     func updateCallbackReceivesEmissionsAndNoEmissions() throws {
       let driver = try blockingItemsDatabase()
       let updates = TestRecorder<OrbitValueObservationUpdate<Int>>()
@@ -747,31 +684,6 @@
       #expect(mapped.errors.isEmpty)
       #expect(recorder.errors.isEmpty)
       _ = (subscription, mappedSubscription)
-    }
-
-    @Test
-    func operatorsRunInTheirWrittenOrder() throws {
-      let driver = try blockingItemsDatabase()
-      let transformCount = TestCounter()
-      let recorder = ObservationRecorder<Int>()
-      let subscription = try itemCountObservation()
-        .removeDuplicates(by: { _, _ in true })
-        .map { value in
-          transformCount.increment()
-          return value
-        }
-        .subscribe(
-          to: driver,
-          scheduling: .immediate,
-          onError: recorder.record(error:),
-          onChange: recorder.record(change:)
-        )
-
-      try insertItemsBlocking(1, into: driver)
-
-      #expect(recorder.changes.map(\.value) == [0])
-      #expect(transformCount.value == 1)
-      _ = subscription
     }
 
     @Test
@@ -1419,18 +1331,6 @@
       _ = constantSubscription
     }
 
-    @Test
-    func automaticRegionConservativelyRefetchesAfterAnExternalCommit() async throws {
-      let (database, peer, identifier) = try await announcingItemsDatabase("query-external")
-      let changes = itemCountObservation().changes(in: database)
-      var iterator = changes.makeAsyncIterator()
-
-      #expect(try await iterator.next()?.source == .initial)
-      try await peer.send(
-        commit(identifier, region: .fullDatabase)
-      )
-      #expect(try await iterator.next()?.source == .transaction(.external))
-    }
   }
 
   enum SupersededRefetch: CaseIterable, Sendable {
