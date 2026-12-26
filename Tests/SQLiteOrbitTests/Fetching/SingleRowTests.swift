@@ -112,6 +112,29 @@
         #expect($settings.saveError == nil)
       }
 
+      @MainActor
+      @Test(arguments: [false, true])
+      func updatingAStalePropertyPreservesAnotherWritersChanges(blocking: Bool) async throws {
+        try await withTestDatabaseFile { file in
+          let database = try await settingsDatabase(path: file.path)
+          @SingleRow(Settings.self, database: database) var settings
+          #expect(settings == .defaultValue)
+
+          // An independent queue commits without notifying this property.
+          let peer = try file.queue()
+          try await peer.write { try Settings(id: 0, theme: "dark", launchCount: 7).save(in: $0) }
+          #expect(settings == .defaultValue)
+
+          if blocking {
+            try $settings.updateBlocking { $0.launchCount += 1 }
+          } else {
+            try await $settings.update { $0.launchCount += 1 }
+          }
+          let persisted = try await peer.read { try Settings.find(in: $0) }
+          #expect(persisted == Settings(id: 0, theme: "dark", launchCount: 8))
+        }
+      }
+
       @Test
       func aDifferentPrimaryKeyIsRejectedAndReported() async throws {
         let database = try await settingsDatabase(enforceSingleton: false)
@@ -134,9 +157,10 @@
     }
 
     private func settingsDatabase(
+      path: OrbitDatabasePath = .memory,
       enforceSingleton: Bool = true
     ) async throws -> SQLiteQueue {
-      let database = try inMemoryDatabase()
+      let database = try SQLiteQueue(path: path)
       let constraint = enforceSingleton ? " CHECK (id = 0)" : ""
       try await database.write { transaction in
         try transaction.executeScript(

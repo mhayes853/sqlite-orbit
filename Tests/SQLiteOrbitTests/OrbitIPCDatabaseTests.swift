@@ -243,6 +243,13 @@
         try connection.transaction { transaction in
           try transaction.execute("INSERT INTO lists (id) VALUES (1)")
         }
+        // A rollback contributes provisional changes, but peers should only hear about commits.
+        #expect(throws: WriteFailure.self) {
+          try connection.transaction { transaction in
+            try transaction.execute("INSERT INTO archive (id) VALUES (1)")
+            throw WriteFailure()
+          }
+        }
         throw WriteFailure()
       }
 
