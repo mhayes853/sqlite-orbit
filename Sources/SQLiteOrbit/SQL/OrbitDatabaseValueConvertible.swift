@@ -444,7 +444,10 @@ where Wrapped: ConvertibleFromOrbitDatabaseValue {}
 
 #if Foundation
   extension Date: OrbitDatabaseValueConvertible {
-    /// The date as ISO 8601 text, as ``OrbitDatabaseValue/init(_:)-(Date)`` spells it.
+    /// The date as ISO 8601 text in UTC with millisecond precision, such as
+    /// `2026-01-29 00:08:00.000`.
+    ///
+    /// SQLite's own date functions read this form and it sorts correctly as text.
     ///
     /// Wrap a date in ``OrbitUnixTimeDate`` or ``OrbitJulianDayDate`` to store it as a
     /// number instead.
@@ -453,7 +456,7 @@ where Wrapped: ConvertibleFromOrbitDatabaseValue {}
     /// let query: SQL = "SELECT title FROM reminders WHERE due_date < \(Date())"
     /// ```
     public func orbitDatabaseValue() -> OrbitDatabaseValue {
-      OrbitDatabaseValue(self)
+      .text(orbitISO8601String)
     }
 
     /// Reads text spelling an ISO 8601 timestamp.

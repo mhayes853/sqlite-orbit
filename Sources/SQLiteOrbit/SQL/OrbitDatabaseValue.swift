@@ -141,23 +141,3 @@ extension OrbitDatabaseValue: CustomDebugStringConvertible {
     }
   }
 }
-
-// MARK: - Foundation
-
-#if Foundation
-  extension OrbitDatabaseValue {
-    /// Creates text spelling `date` as an ISO 8601 timestamp.
-    ///
-    /// The timestamp is in UTC with millisecond precision, such as `2026-01-29 00:08:00.000`,
-    /// which is the form SQLite's own date functions read and sort correctly as text.
-    ///
-    /// ```swift
-    /// let value = OrbitDatabaseValue(Date())
-    /// ```
-    ///
-    /// - Parameter date: The date to store.
-    public init(_ date: Date) {
-      self = .text(date.orbitISO8601String)
-    }
-  }
-#endif

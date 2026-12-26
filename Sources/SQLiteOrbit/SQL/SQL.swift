@@ -654,7 +654,7 @@ func orbitQuoted(_ text: String, delimiter: Unicode.Scalar) -> String {
       case .bool(let bool):
         self = .integer(bool ? 1 : 0)
       case .date(let date):
-        self.init(date)
+        self = date.orbitDatabaseValue()
       case .double(let double):
         self = .real(double)
       case .int(let integer):
