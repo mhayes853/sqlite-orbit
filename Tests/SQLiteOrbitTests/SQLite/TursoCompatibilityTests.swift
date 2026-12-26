@@ -377,13 +377,22 @@
   }
 
   @Test
-  func tursoUsesWholeDatabaseRegionsWithoutAnAuthorizer() throws {
-    let handle = try SQLiteConnection.open(
+  func tursoTracksWholeDatabaseRegionsAndRefusesWritesDuringReadsWithoutAnAuthorizer() throws {
+    var handle = try SQLiteConnection.open(
       path: .memory,
       flags: [.readWrite, .create, .memory, .noMutex],
       configuration: .turso
     )
     try handle.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL)")
+
+    #expect(throws: SQLiteError.self) {
+      try handle.read { transaction in
+        try transaction.fetchAll(
+          "INSERT INTO notes (title) VALUES ('hello') RETURNING id",
+          as: Int.self
+        )
+      }
+    }
 
     let read = try handle.statements.prepare("SELECT title FROM notes")
     defer { _ = handle.library.pointee.statements.execution.finalize(read.pointer) }

@@ -3,6 +3,35 @@ import Testing
 @testable import SQLiteOrbit
 
 @Suite
+struct OrbitValueObservationReadCoordinatorTests {
+  @Test
+  func aBurstOfInvalidationsCoalescesIntoOneFollowUpRead() throws {
+    var coordinator = OrbitValueObservationReadCoordinator()
+    let requested = coordinator.requireInitial()
+    try #require(requested)
+    let issued = coordinator.beginFetch()
+    let initial = try #require(issued)
+
+    // Nothing else can start while a read is in flight.
+    for origin in [OrbitDatabaseTransactionOrigin.local, .external, .external] {
+      coordinator.require(source: .transaction(origin))
+      let concurrent = coordinator.beginFetch()
+      #expect(concurrent == nil)
+    }
+
+    #expect(!coordinator.isCurrent(initial))
+    coordinator.finishFetch(published: false)
+    let reissued = coordinator.beginFetch()
+    let followUp = try #require(reissued)
+    #expect(followUp.source == .transaction(.external))
+    #expect(coordinator.isCurrent(followUp))
+    coordinator.finishFetch(published: true)
+    let remaining = coordinator.beginFetch()
+    #expect(remaining == nil)
+  }
+}
+
+@Suite
 struct OrbitValueObservationSubscriberRegistryTests {
   private func subscriber(
     onChange: @escaping @Sendable (OrbitValueObservationChange<Int>) -> Void = { _ in }

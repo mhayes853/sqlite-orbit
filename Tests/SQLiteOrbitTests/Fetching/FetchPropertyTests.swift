@@ -565,6 +565,10 @@
           storage.adoptIfNeeded(from: declaration("Milk"))
           #expect(storage.sourceID == missingID)
           #expect(storage.untrackedValue.isEmpty)
+
+          OrbitDefaultDatabase.set(database)
+          storage.attachIfNeeded(database: nil)
+          #expect(storage.value == ["Milk"])
         }
       }
 
