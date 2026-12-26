@@ -20,7 +20,7 @@ struct OrbitFetchSectionCollectionTests {
     #expect(visited == Array(keys.indices))
     #expect(sections.elements == elements)
     #expect(sections.map { $0.map(\.id) } == expected)
-    #expect(sections.sectionNames == expected.map { keys[$0[0]] })
+    #expect(sections.map(\.name) == expected.map { keys[$0[0]] })
     for (position, indices) in expected.enumerated() {
       let name = keys[indices[0]]
       #expect(sections.index(ofSectionNamed: name) == position)

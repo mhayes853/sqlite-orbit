@@ -244,7 +244,7 @@
         }
         #expect(calls == 3)
         #expect(sections.elements == ["A", "B", "C"])
-        #expect(sections.sectionNames == [2, nil])
+        #expect(sections.map(\.name) == [2, nil])
         #expect(sections[sectionName: 2]?.map { $0 } == ["A", "C"])
         let empty = try transaction.fetchSections(sql + " WHERE 0") { ($0[0], $0[1].integerValue) }
         #expect(empty.isEmpty && empty.elements.isEmpty)

@@ -79,11 +79,6 @@ public struct OrbitFetchSectionCollection<Element, SectionName: Hashable> {
     self.index = index
   }
 
-  /// The name of each section, in the order the sections appear.
-  public var sectionNames: [SectionName] {
-    index.sections.map(\.name)
-  }
-
   /// Returns the section with the given name, or `nil` when there is none.
   ///
   /// - Parameter name: The name of a section.

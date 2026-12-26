@@ -15,19 +15,19 @@
       #expect(Set([request, statement.sectionedRequest(by: \.bucket)]).count == 1)
       #expect(request.sql.bindings == [0])
       let sections = try database.readBlocking { try request.fetch($0) }
-      #expect(sections.sectionNames == [nil, 1, 2])
+      #expect(sections.map(\.name) == [nil, 1, 2])
       #expect(sections.elements.map(\.id) == [2, 4, 3, 1])
       #expect(sections[sectionName: 2]?.map(\.title) == ["A", "C"])
       let limited = try database.readBlocking {
         try statement.limit(3).sectionedRequest { $0.bucket.desc(nulls: .last) }.fetch($0)
       }
-      #expect(limited.sectionNames == [2, 1])
+      #expect(limited.map(\.name) == [2, 1])
       #expect(limited.elements.map(\.id) == [3, 1, 4])
       let offset = 10
       let expression = Item.all.sectionedRequest { $0.id + offset }
       #expect(expression.sql.bindings == [10, 10])
       let computed = try database.readBlocking { try expression.fetch($0) }
-      #expect(computed.sectionNames == [11, 12, 13, 14])
+      #expect(computed.map(\.name) == [11, 12, 13, 14])
       let empty = try database.readBlocking {
         try Item.where { $0.id.lt(0) }.sectionedRequest(by: \.bucket).fetch($0)
       }
@@ -88,9 +88,9 @@
       let (byTeam, byBucket, titles) = try database.readBlocking {
         (try joined.fetch($0), try from.fetch($0), try selected.fetch($0))
       }
-      #expect(byTeam.sectionNames == [1, 2])
+      #expect(byTeam.map(\.name) == [1, 2])
       #expect(byTeam.elements == ["C", "D", "A", "B"])
-      #expect(byBucket.sectionNames == [nil, 1, 2])
+      #expect(byBucket.map(\.name) == [nil, 1, 2])
       #expect(byBucket == titles)
       let multipleJoins = Item.join(Team.all) { $0.teamID.eq($1.id) }
         .join(Team.as(OtherTeam.self).all) { item, _, team in item.teamID.eq(team.id) }
@@ -102,7 +102,7 @@
       try database.writeBlocking { try $0.execute("UPDATE section_items SET title = 'same'") }
       let distinct = Item.select(\.title).distinct().sectionedRequest(by: \.bucket)
       let groupedDistinct = try database.readBlocking { try distinct.fetch($0) }
-      #expect(groupedDistinct.sectionNames == [nil, 1, 2])
+      #expect(groupedDistinct.map(\.name) == [nil, 1, 2])
       #expect(groupedDistinct.elements == ["same", "same", "same"])
     }
 
@@ -117,7 +117,7 @@
       )
       let sections = try database.writeBlocking { try request.fetch($0) }
       #expect(sections.elements == ["C", "B", "A", "D"])
-      #expect(sections.sectionNames == [2, nil, 1])
+      #expect(sections.map(\.name) == [2, nil, 1])
       #expect(sections[sectionName: 2]?.map { $0 } == ["C", "A"])
       let invalid = OrbitSectionedRequest(
         #sql("SELECT 'title', 'invalid integer'", as: (String, Int).self)
@@ -141,14 +141,14 @@
         )
       defer { subscription.cancel() }
       @Fetch(request, database: database) var sections = OrbitFetchSectionCollection<Item, Int?>()
-      #expect(sections.sectionNames == [nil, 1, 2])
+      #expect(sections.map(\.name) == [nil, 1, 2])
       #expect(received.values.last == sections)
       try await database.write {
         try $0.execute("UPDATE section_items SET bucket = 3 WHERE id = 3")
       }
       try await waitUntil {
-        sections.sectionNames == [nil, 1, 2, 3]
-          && received.values.last?.sectionNames == [nil, 1, 2, 3]
+        sections.map(\.name) == [nil, 1, 2, 3]
+          && received.values.last?.map(\.name) == [nil, 1, 2, 3]
       }
       #expect(sections[sectionName: 3]?.map(\.id) == [3])
     }

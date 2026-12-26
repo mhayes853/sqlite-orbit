@@ -796,11 +796,11 @@
 
         // Sectioned by a column of the table the statement selects from...
         #expect(byPriority.map(\.title) == ["Eggs", "Bread", "Milk"])
-        #expect($byPriority.sections.sectionNames == ["high", "low"])
+        #expect($byPriority.sections.map(\.name) == ["high", "low"])
         #expect($byPriority.sections[sectionName: "low"]?.map(\.tag) == ["work", "home"])
 
         // ...and by a column of the table it joins.
-        #expect($byTag.sections.sectionNames == ["errands", "home", "work"])
+        #expect($byTag.sections.map(\.name) == ["errands", "home", "work"])
         #expect($byTag.sections[sectionName: "home"]?.map(\.title) == ["Milk"])
       }
 
@@ -859,19 +859,19 @@
         var descending
 
         #expect(reminders.map(\.title) == ["Eggs", "Bread", "Milk"])
-        #expect($reminders.sections.sectionNames == ["high", "low"])
+        #expect($reminders.sections.map(\.name) == ["high", "low"])
         #expect($reminders.sections[sectionName: "low"]?.map(\.title) == ["Bread", "Milk"])
         #expect($reminders.sections.count == 2)
         #expect($reminders.sections[0].name == "high")
         #expect($reminders.sections[0].map(\.title) == ["Eggs"])
-        #expect($descending.sections.sectionNames == ["low", "high"])
+        #expect($descending.sections.map(\.name) == ["low", "high"])
 
         // The sections are regrouped after a write.
         try await database.write { transaction in
           try Reminder.insert { Reminder.Draft(title: "Tea", priority: "medium") }
             .execute(transaction)
         }
-        try await waitUntil { $reminders.sections.sectionNames == ["high", "low", "medium"] }
+        try await waitUntil { $reminders.sections.map(\.name) == ["high", "low", "medium"] }
       }
 
       @Test
@@ -888,8 +888,8 @@
         @FetchAll(Reminder.order(by: \.id), database: database) var reminders
         @FetchAll(Reminder.order(by: \.id), sectionBy: { _ in nil }, database: database)
         var nilSectioned
-        #expect($reminders.sections.sectionNames == [nil])
-        #expect($nilSectioned.sections.sectionNames == [nil])
+        #expect($reminders.sections.map(\.name) == [nil])
+        #expect($nilSectioned.sections.map(\.name) == [nil])
         #expect($nilSectioned.sections[0].map(\.title) == ["Milk", "Eggs"])
 
         try await $reminders.load(
@@ -897,12 +897,12 @@
           sectionBy: { $0.priority },
           database: database
         )
-        #expect($reminders.sections.sectionNames == ["high", "low"])
+        #expect($reminders.sections.map(\.name) == ["high", "low"])
         #expect(reminders.map(\.title) == ["Eggs", "Milk"])
 
         // Loading an unsectioned query puts every row back into one section.
         try await $reminders.load(Reminder.order(by: \.id), database: database)
-        #expect($reminders.sections.sectionNames == [nil])
+        #expect($reminders.sections.map(\.name) == [nil])
       }
 
       @Test
