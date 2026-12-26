@@ -110,7 +110,9 @@
         try await migrate()
         #expect(try await log(in: driver) == ["one", "two", "three"])
         #expect(
-          try await driver.read { try migrator.appliedMigrations($0) } == ["one", "two", "three"]
+          try await driver.read { try migrator.status(in: $0).appliedMigrations } == [
+            "one", "two", "three"
+          ]
         )
       }
     }
@@ -181,7 +183,9 @@
           )
           #expect(ranLast.value == 0)
           #expect(
-            try await driver.read { try migrator.appliedMigrations($0) } == ["Create lists"]
+            try await driver.read { try migrator.status(in: $0).appliedMigrations } == [
+              "Create lists"
+            ]
           )
           let reminders = try await driver.rowCount(of: "reminders")
           #expect(reminders == 2)
@@ -353,7 +357,9 @@
         )
         #expect(ranChecked.value == 0)
         #expect(
-          try await driver.read { try migrator.appliedMigrations($0) } == ["Create lists"]
+          try await driver.read { try migrator.status(in: $0).appliedMigrations } == [
+            "Create lists"
+          ]
         )
         let reminders = try await driver.rowCount(of: "reminders")
         #expect(reminders == 2)
@@ -384,7 +390,7 @@
         try await migrator.migrate(driver)
 
         #expect(
-          try await driver.read { try migrator.appliedMigrations($0) }
+          try await driver.read { try migrator.status(in: $0).appliedMigrations }
             == ["Create lists", "Unchecked"]
         )
         // Turso still enforces foreign keys statement by statement in an immediate migration.
@@ -477,7 +483,9 @@
 
       try await migrator.migrate(driver)
 
-      #expect(try await driver.read { try migrator.appliedMigrations($0) } == ["v1", "v2"])
+      #expect(
+        try await driver.read { try migrator.status(in: $0).appliedMigrations } == ["v1", "v2"]
+      )
       let columns = try await columnNames(of: "items", in: driver)
       #expect(columns == ["id", "title"])
     }
@@ -562,7 +570,7 @@
       #expect(held?.primaryCode == .ioError)
       failRestore.withLock { $0 = false }
       try await expectWriterForeignKeys(true, on: driver)
-      let applied = try await driver.read { try migrator.appliedMigrations($0) }
+      let applied = try await driver.read { try migrator.status(in: $0).appliedMigrations }
       #expect(applied == (bodyThrows ? [] : ["one"]))
     }
 
@@ -611,7 +619,7 @@
       await #expect(throws: CancellationError.self) {
         try await running.value
       }
-      #expect(try await driver.read { try migrator.appliedMigrations($0) } == ["one"])
+      #expect(try await driver.read { try migrator.status(in: $0).appliedMigrations } == ["one"])
       let items = try await driver.rowCount(of: "items")
       #expect(items == 0)
       try await expectWriterForeignKeys(true, on: driver)
@@ -762,7 +770,7 @@
         let values = TestRecorder<[String]>()
         let subscription =
           try OrbitValueObservation
-          .tracking { try migrator.appliedMigrations($0) }
+          .tracking { try migrator.status(in: $0).appliedMigrations }
           .subscribe(
             to: observingDatabase,
             onError: { _ in },
@@ -1003,7 +1011,9 @@
         let userVersion = try await driver.fetchOne(sql: "PRAGMA user_version", as: Int.self)
         #expect(userVersion == 0)
         #expect(
-          try await driver.read { try changed.appliedMigrations($0) } == ["Create items", "Seed"]
+          try await driver.read { try changed.status(in: $0).appliedMigrations } == [
+            "Create items", "Seed"
+          ]
         )
       }
     }
@@ -1228,7 +1238,7 @@
           as: String.self
         )
         #expect(runs == expected)
-        #expect(try await first.read { try migrator.appliedMigrations($0) } == expected)
+        #expect(try await first.read { try migrator.status(in: $0).appliedMigrations } == expected)
         let columns = try await columnNames(of: "runs", in: first)
         #expect(columns == ["migration", "note"])
       }
@@ -1315,7 +1325,7 @@
 
           #expect(try await itemsSnapshot(in: pool) == .init(columns: ["id", "note"], ids: [1]))
           #expect(
-            try await pool.read { try migrator.appliedMigrations($0) }
+            try await pool.read { try migrator.status(in: $0).appliedMigrations }
               == ["Create items", "Add note"]
           )
         }
@@ -1435,7 +1445,7 @@
     let (runs, applied) = try await writer.read { transaction in
       (
         try transaction.fetchAll("SELECT migration FROM runs ORDER BY rowid", as: String.self),
-        try migrator.appliedMigrations(transaction)
+        try migrator.status(in: transaction).appliedMigrations
       )
     }
     let expected = ["Create runs"] + (1...10).map { "Migration \($0)" }
@@ -1602,7 +1612,6 @@
   {
     let status = try migrator.status(in: transaction)
     #expect(try migrator.appliedIdentifiers(transaction) == status.appliedIdentifiers)
-    #expect(try migrator.appliedMigrations(transaction) == status.appliedMigrations)
     return status
   }
 #endif

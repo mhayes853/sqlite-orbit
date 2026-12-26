@@ -684,21 +684,6 @@ public struct OrbitDatabaseMigrator: Sendable {
     return Set(identifiers.compactMap { $0 })
   }
 
-  /// Returns the registered migrations the database has applied, in registration order.
-  ///
-  /// ```swift
-  /// let applied = try await database.read { try migrator.appliedMigrations($0) }
-  /// ```
-  ///
-  /// - Parameter transaction: A read or write transaction, or a connection.
-  /// - Returns: The identifiers of the registered migrations that have been applied.
-  /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func appliedMigrations(
-    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
-  ) throws -> [String] {
-    try status(in: transaction).appliedMigrations
-  }
-
   private func hasMigrationsTable(
     in transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
   ) throws -> Bool {
