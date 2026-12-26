@@ -156,7 +156,6 @@
         var iterated = try transaction.rowCursor("SELECT title FROM records ORDER BY id")
         try iterated.forEach { row in
           visited.append(row[0].textValue ?? "")
-          return visited.count == 2 ? .stop : .next
         }
         var updatedCursor = try transaction.executeRowCursor(
           "UPDATE records SET title = 'Cocoa' WHERE id = 2 RETURNING *"
@@ -173,7 +172,7 @@
       #expect(inserted.map(\.id) == [1, 2, 3])
       #expect(titles == ["Milk", "Tea", "Coffee"])
       #expect(firstID == 3)
-      #expect(visited == ["Milk", "Tea"])
+      #expect(visited == ["Milk", "Tea", "Coffee"])
       #expect(updated == .init(id: 2, title: "Cocoa", priority: 3))
       #expect(deleted.map(\.id).sorted() == [2, 3])
       #expect(

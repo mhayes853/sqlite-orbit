@@ -1,26 +1,3 @@
-/// Controls iteration over the rows returned by a query.
-///
-/// Returned from the body of ``OrbitDatabaseRowCursor/forEach(_:)`` to say whether the next row
-/// should be read.
-///
-/// ```swift
-/// try await database.write { transaction in
-///   var cursor = try transaction.executeRowCursor(
-///     "INSERT INTO reminders (title) VALUES (\("Get milk")) RETURNING id"
-///   )
-///   try cursor.forEach { row in
-///     print(row[0].integerValue ?? 0)
-///     return .stop
-///   }
-/// }
-/// ```
-public enum OrbitDatabaseRowIteration: Sendable {
-  /// Read the next row.
-  case next
-  /// Stop reading, leaving any remaining rows unread.
-  case stop
-}
-
 /// The low-level operations available inside a read transaction.
 ///
 /// Transactions are noncopyable and nonescapable so a database can safely lend a connection whose
@@ -332,29 +309,6 @@ extension OrbitDatabaseRowCursor where Self: ~Copyable & ~Escapable {
   ) throws -> Element? {
     guard var row = try next() else { return nil }
     return try transform(&row)
-  }
-
-  /// Lends each remaining row to `body` until it says to stop or the rows run out.
-  ///
-  /// ```swift
-  /// var cursor = try transaction.rowCursor("SELECT title FROM reminders ORDER BY title")
-  /// try cursor.forEach { row in
-  ///   print(row[0].textValue ?? "")
-  ///   return row[0].textValue == "Get milk" ? .stop : .next
-  /// }
-  /// ```
-  ///
-  /// - Parameter body: Receives each row and says whether to read the next. The row is only valid
-  ///   for the call.
-  /// - Throws: Whatever `body` throws, or a ``SQLiteError`` when the statement fails.
-  @inlinable
-  @_lifetime(self: copy self)
-  public mutating func forEach(
-    _ body: (inout Row) throws -> OrbitDatabaseRowIteration
-  ) throws {
-    while var row = try next() {
-      if try body(&row) == .stop { return }
-    }
   }
 
   /// Returns a value initialized from each remaining row.
