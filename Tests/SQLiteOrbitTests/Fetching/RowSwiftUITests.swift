@@ -52,7 +52,7 @@
       }
 
       @Test
-      func rowMemberBindingPersistsAndRedraws() async throws {
+      func rowBindingReflectsEditsAndDisappearsAfterDeletion() async throws {
         let database = try await bindingDatabase(reminderCompleted: false)
         let sut = ReminderToggle(database: database)
 
@@ -71,19 +71,6 @@
           try await sut.inspection.inspect(after: settle) { view in
             let isOn = try view.find(ViewType.Toggle.self).isOn()
             #expect(isOn)
-          }
-        }
-      }
-
-      @Test
-      func rowBindingDisappearsWhenTheRowIsDeleted() async throws {
-        let database = try await bindingDatabase(reminderCompleted: false)
-        let sut = ReminderToggle(database: database)
-
-        try await ViewHosting.host(sut) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let isOn = try view.find(ViewType.Toggle.self).isOn()
-            #expect(!isOn)
           }
           try await database.write { transaction in
             try BindingReminder.find(1).delete().execute(transaction)

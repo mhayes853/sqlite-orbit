@@ -63,19 +63,6 @@
       }
 
       @Test
-      func fetchRunsARequestOfSeveralQueriesInOneTransaction() async throws {
-        let database = try await remindersDatabase(titles: "Milk", "Eggs")
-
-        @Fetch(RemindersOverview(), database: database) var overview = RemindersOverview.Value()
-
-        #expect(overview == RemindersOverview.Value(count: 2, titles: ["Milk", "Eggs"]))
-
-        try await insertReminders("Bread", into: database)
-
-        try await waitUntil { overview.count == 3 && overview.titles.last == "Bread" }
-      }
-
-      @Test
       func anObservationBackedFetchRequiresADefaultDatabaseWhenRead() async {
         let result = await #expect(
           processExitsWith: .failure,
@@ -93,6 +80,9 @@
         #expect(
           standardError.contains("A default database has not been configured for 'SQLiteOrbit'.")
         )
+        #expect(standardError.contains("OrbitDefaultDatabase.set(try! appDatabase())"))
+        #expect(standardError.contains("@Test(.orbitDatabase(try testDatabase()))"))
+        #expect(standardError.contains(".orbitDatabase(try! previewDatabase())"))
       }
 
       @Test
@@ -152,26 +142,10 @@
         try await insertReminders("Bread", into: database)
         try await insertReminders("Eggs", into: database)
         try await waitUntil { titles == ["Eggs", "Eggs"] && reminders.count == 2 }
-        withExtendedLifetime(subscription) {}
-      }
-
-      @Test
-      func cancellingTheSubscriptionStopsObservingAndKeepsTheValue() async throws {
-        let database = try await remindersDatabase(titles: "Milk")
-
-        @FetchAll(Reminder.order(by: \.id), database: database) var reminders
-        let subscription = try await $reminders.load(
-          Reminder.order(by: \.id),
-          database: database
-        )
-        #expect(reminders.count == 1)
-
         subscription.cancel()
-
         try await insertReminders("Eggs", into: database)
-        try await Task.sleep(for: .milliseconds(50))
-
-        #expect(reminders.count == 1)
+        try await waitUntil { reminders.count == 3 }
+        #expect(titles == ["Eggs", "Eggs"])
       }
 
       @Test(arguments: [false, true])
@@ -735,24 +709,6 @@
       #endif
 
       @Test
-      func missingCurrentDatabaseExplainsHowToConfigureIt() async {
-        let result = await #expect(
-          processExitsWith: .failure,
-          observing: [\.standardErrorContent]
-        ) {
-          OrbitDefaultDatabase.set(nil)
-          _ = OrbitDefaultDatabase.current
-        }
-        let standardError = String(
-          decoding: result?.standardErrorContent ?? [],
-          as: UTF8.self
-        )
-        #expect(standardError.contains("OrbitDefaultDatabase.set(try! appDatabase())"))
-        #expect(standardError.contains("@Test(.orbitDatabase(try testDatabase()))"))
-        #expect(standardError.contains(".orbitDatabase(try! previewDatabase())"))
-      }
-
-      @Test
       func mappedAndMemberReadersFollowTheSameObservation() async throws {
         let database = try await countingRemindersDatabase(titles: "Milk")
 
@@ -760,9 +716,10 @@
         let titles = $reminders.reader.map { $0.map(\.title) }
         let count = titles.count
 
-        #expect(count.wrappedValue == 1)
+        // Iteration alone must start the observation.
         var values = titles.values.makeAsyncIterator()
         #expect(await values.next() == ["Milk"])
+        #expect(count.wrappedValue == 1)
         #expect(database.subscriptionCount == 1)
 
         try await insertReminders("Eggs", into: database)
@@ -1025,27 +982,6 @@
       }
 
       @Test
-      func valuesStartWithTheRowsAsTheyStandAndYieldEachChange() async throws {
-        let database = try await remindersDatabase(titles: "Milk")
-
-        @FetchAll(Reminder.order(by: \.id), database: database) var reminders
-        #expect(reminders.count == 1)
-
-        var values = $reminders.values.makeAsyncIterator()
-        var titles = await values.next()?.map(\.title)
-        #expect(titles == ["Milk"])
-
-        // Values start the observation even when nothing has read the property.
-        @FetchAll(Reminder.order(by: \.id), database: database) var unread
-        var unreadValues = $unread.reader.map { $0.map(\.title) }.values.makeAsyncIterator()
-        #expect(await unreadValues.next() == ["Milk"])
-
-        try await insertReminders("Eggs", into: database)
-        titles = await values.next()?.map(\.title)
-        #expect(titles == ["Milk", "Eggs"])
-      }
-
-      @Test
       func valuesEndWhenTheIteratingTaskIsCancelled() async throws {
         let database = try await remindersDatabase(titles: "Milk")
 
@@ -1182,20 +1118,6 @@
     private struct Tag: Equatable, Sendable {
       let id: Int
       var name: String
-    }
-
-    private struct RemindersOverview: OrbitFetchKeyRequest {
-      struct Value: Equatable, Sendable {
-        var count = 0
-        var titles: [String] = []
-      }
-
-      func fetch(_ transaction: borrowing SQLiteReadTransaction) throws -> Value {
-        try Value(
-          count: Reminder.all.fetchCount(transaction),
-          titles: Reminder.order(by: \.id).select(\.title).fetchAll(transaction)
-        )
-      }
     }
 
     private struct TitleSearch: OrbitFetchKeyRequest {

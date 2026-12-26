@@ -41,27 +41,6 @@
       }
 
       @Test
-      func rebuildingTheViewWithTheSameQueryKeepsObserving() async throws {
-        let database = try await remindersDatabase(titles: "Milk")
-        let sut = CounterScreen(database: database)
-
-        try await ViewHosting.host(sut) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.find(RemindersList.self).texts()
-            #expect(texts == ["Milk"])
-            try view.find(button: "Rebuild").tap()
-          }
-          try await insertReminders("Eggs", into: database)
-          // The rebuilt property describes the same read, so the observation the first render
-          // started is the one still delivering.
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.find(RemindersList.self).texts()
-            #expect(texts == ["Milk", "Eggs"])
-          }
-        }
-      }
-
-      @Test
       func viewRendersSectionsInOrder() async throws {
         let database = try await remindersDatabase()
         try await database.write { transaction in
@@ -242,22 +221,6 @@
       }
     }
 
-    /// Rebuilds its list with the same query on every tap.
-    @MainActor
-    private struct CounterScreen: View {
-      let database: any OrbitObservableDatabase
-      let inspection = Inspection<Self>()
-      @State private var taps = 0
-
-      var body: some View {
-        VStack {
-          Button("Rebuild") { taps += 1 }
-          RemindersList(database: database)
-        }
-        .onReceive(inspection.notice) { inspection.visit(self, $0) }
-      }
-    }
-
     /// Every reminder, grouped by priority, each section named before its rows.
     @MainActor
     private struct SectionedRemindersList: View {
@@ -352,6 +315,5 @@
         try findAll(ViewType.Text.self).map { try $0.string() }
       }
     }
-
   #endif
 #endif

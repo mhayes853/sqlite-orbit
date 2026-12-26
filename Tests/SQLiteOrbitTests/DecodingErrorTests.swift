@@ -22,21 +22,15 @@
       // `Int` reads through SQLite's 64-bit integer accessor, so that is the type asked for.
       #expect(error?.reason == "to decode Int64, but found TEXT")
       #expect(error?.sql?.contains("not a number") == true)
-    }
 
-    @Test
-    func missingRequiredColumnsNameTheColumnThatWasNull() async throws {
-      let database = try inMemoryDatabase()
-
-      let error = await #expect(throws: OrbitDatabaseColumnDecodingError.self) {
+      let missing = await #expect(throws: OrbitDatabaseColumnDecodingError.self) {
         try await database.read { transaction in
           try #sql("SELECT 1 AS id, NULL AS title", as: (Int, String).self).fetchAll(transaction)
         }
       }
-
-      #expect(error?.columnIndex == 1)
-      #expect(error?.columnName == "title")
-      #expect(error?.reason == "to not be NULL")
+      #expect(missing?.columnIndex == 1)
+      #expect(missing?.columnName == "title")
+      #expect(missing?.reason == "to not be NULL")
     }
 
     @Test

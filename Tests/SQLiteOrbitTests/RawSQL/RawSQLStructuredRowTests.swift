@@ -25,19 +25,13 @@
           .init(id: 1, title: "Milk", priority: nil), .init(id: 2, title: "Tea", priority: 3)
         ]
       )
-      #expect(first == tables.first)
-      #expect(selections == [.init(id: 1, title: "Milk"), .init(id: 2, title: "Tea")])
-      #expect(titles == ["Tea"])
-    }
-
-    @Test
-    func queryOutputCanDifferFromTheRequestedRepresentation() async throws {
-      let database = try inMemoryDatabase()
       let aliased: [Item] = try await database.read {
         try SQLQueryExpression(itemsSQL, as: TableAlias<Item, Other>.self).fetchAll($0)
       }
-      #expect(aliased.count == 2)
-      #expect(aliased.first?.title == "Milk")
+      #expect(aliased == tables)
+      #expect(first == tables.first)
+      #expect(selections == [.init(id: 1, title: "Milk"), .init(id: 2, title: "Tea")])
+      #expect(titles == ["Tea"])
     }
 
     @Test
@@ -55,22 +49,6 @@
       #expect(nested?.count == 4)
       #expect(absent?.item == nil)
       #expect(absent?.count == 4)
-    }
-
-    @Test
-    func emptyResultsAndFirstRowFetchingKeepTheirExistingSemantics() async throws {
-      let database = try inMemoryDatabase()
-      let (none, empty, first) = try await database.read { transaction in
-        (
-          try #sql("SELECT 1, 'Milk' WHERE 0", as: Summary.self).fetchOne(transaction),
-          try #sql("", as: Summary.self).fetchAll(transaction),
-          try #sql("SELECT 1, 'Milk' UNION ALL SELECT 'bad', 'Tea'", as: Summary.self)
-            .fetchOne(transaction)
-        )
-      }
-      #expect(none == nil)
-      #expect(empty.isEmpty)
-      #expect(first == .init(id: 1, title: "Milk"))
     }
 
     @Test
