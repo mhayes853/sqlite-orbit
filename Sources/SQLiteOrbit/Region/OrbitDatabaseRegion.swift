@@ -53,6 +53,26 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
       exceptions.insert(column)
     }
 
+    mutating func formUnion(_ other: Self) {
+      if self == .empty {
+        self = other
+        return
+      }
+      switch (includesUnspecifiedColumns, other.includesUnspecifiedColumns) {
+      case (false, false):
+        exceptions.formUnion(other.exceptions)
+      case (true, false):
+        exceptions.subtract(other.exceptions)
+      case (false, true):
+        self = Self(
+          includesUnspecifiedColumns: true,
+          exceptions: other.exceptions.subtracting(exceptions)
+        )
+      case (true, true):
+        exceptions.formIntersection(other.exceptions)
+      }
+    }
+
     func isSubset(of other: Self) -> Bool {
       switch (includesUnspecifiedColumns, other.includesUnspecifiedColumns) {
       case (false, false): exceptions.isSubset(of: other.exceptions)
@@ -97,7 +117,7 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   /// Whether columns in a table not listed in `tableRegions` belong to the region.
   let includesUnspecifiedTables: Bool
   /// Table regions that differ from the unspecified-table default.
-  let tableRegions: [TableIdentifier: TableRegion]
+  private(set) var tableRegions: [TableIdentifier: TableRegion]
 
   init(
     includesUnspecifiedTables: Bool,
@@ -203,19 +223,31 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   ///
   /// - Parameter other: The other region.
   public func union(_ other: Self) -> Self {
-    // Comparing the regions is left until last, since it is the one check that reads their
-    // tables, and a union with nothing, the most common, needs none of it.
-    if other.isEmpty || isFullDatabase { return self }
-    if isEmpty || other.isFullDatabase { return other }
-    if self == other { return self }
-    return combining(other, with: { $0 || $1 })
+    var result = self
+    result.formUnion(other)
+    return result
   }
 
   /// Adds everything in `other` to this region.
   ///
   /// - Parameter other: The region to add.
   public mutating func formUnion(_ other: Self) {
-    self = union(other)
+    if other.isEmpty || isFullDatabase { return }
+    if isEmpty || other.isFullDatabase {
+      self = other
+      return
+    }
+    if self == other { return }
+    if includesUnspecifiedTables || other.includesUnspecifiedTables {
+      self = combining(other, with: { $0 || $1 })
+      return
+    }
+
+    // Recorded accesses name specific tables. Only those in the incoming region can change,
+    // and merging nonempty table regions can never produce an empty entry to remove.
+    for (table, columns) in other.tableRegions {
+      tableRegions[table, default: .empty].formUnion(columns)
+    }
   }
 
   /// Returns a region containing only what is present in both regions.

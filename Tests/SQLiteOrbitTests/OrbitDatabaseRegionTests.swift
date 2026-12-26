@@ -68,6 +68,9 @@ struct OrbitDatabaseRegionTests {
       #expect(lhs.symmetricDifference(lhs) == .empty)
       #expect(lhs.subtracting(lhs) == .empty)
       for rhs in regions {
+        var accumulated = lhs
+        accumulated.formUnion(rhs)
+        #expect(accumulated == lhs.subtracting(rhs).symmetricDifference(rhs))
         #expect(lhs.union(rhs) == rhs.union(lhs))
         #expect(lhs.intersection(rhs) == rhs.intersection(lhs))
         #expect(lhs.symmetricDifference(rhs) == rhs.symmetricDifference(lhs))
