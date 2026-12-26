@@ -53,6 +53,45 @@ struct SQLiteConnectionCancellationTests {
     cancellation.cancel()
     #expect(releases.value == 1)
   }
+
+  #if !os(WASI)
+    @Test
+    func anAccessCannotFinishBeforeItsInFlightInterruptHasBeenDelivered() async throws {
+      let cancellation = SQLiteConnectionCancellation()
+      let body = TestGate()
+      let interrupt = TestGate()
+      let bodyFinished = TestCounter()
+      let accessFinished = TestCounter()
+      let onInterrupt: @Sendable () -> Void = { try? interrupt.enter() }
+      defer {
+        body.open()
+        interrupt.open()
+      }
+
+      let access = Task {
+        try await withDeadline {
+          try cancellation.withInterruption(interrupt: onInterrupt) {
+            try body.enter()
+            bodyFinished.increment()
+          }
+          accessFinished.increment()
+        }
+      }
+      try await body.waitUntilEntered()
+      let cancel = Task { try await withDeadline { cancellation.cancel() } }
+      try await interrupt.waitUntilEntered()
+      body.open()
+      try await bodyFinished.waitForCount(1)
+      // Let the access reach its deferred disarm while the interrupt's thread is still blocked.
+      for _ in 0..<5000 { await Task.yield() }
+      #expect(accessFinished.value == 0)
+
+      interrupt.open()
+      try await cancel.value
+      try await access.value
+      #expect(accessFinished.value == 1)
+    }
+  #endif
 }
 
 private final class InterruptCapture: Sendable {

@@ -20,7 +20,8 @@
   @Suite(.timeLimit(.minutes(1)))
   struct SQLiteConnectionExecutorTests {
     @Test func onlyAsynchronousJobsStartTheWorkerAndReuseIt() async {
-      let executor = SQLiteConnectionExecutor(path: .memory)
+      // A busy machine can leave the default idle timeout to pass between the two jobs.
+      let executor = SQLiteConnectionExecutor(path: .memory, idleTimeout: .seconds(60))
       let caller = ThreadID.current
       let ranOn = executor.sync {
         executor.checkIsolated()
