@@ -1605,7 +1605,6 @@
     #expect(try migrator.appliedMigrations(transaction) == status.appliedMigrations)
     #expect(try migrator.completedMigrations(transaction) == status.completedMigrations)
     #expect(try migrator.hasCompletedMigrations(transaction) == status.isComplete)
-    #expect(try migrator.hasBeenSuperseded(transaction) == status.isSuperseded)
     return status
   }
 #endif

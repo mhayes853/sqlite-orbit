@@ -1518,13 +1518,9 @@ it in GRDB's own `grdb_migrations` table:
 var migrator = OrbitDatabaseMigrator.grdb
 ```
 
-The inspection methods read that table from any read or write transaction, or from a connection
-lent outside one, and take it unlabeled as GRDB's do: `appliedIdentifiers(_:)`,
-`appliedMigrations(_:)`, `completedMigrations(_:)`, `hasCompletedMigrations(_:)`, and
-`hasBeenSuperseded(_:)`. A database no migrator has run on has applied nothing, and reading it
-creates no table. `migrations` lists the registered identifiers.
-
-`status(in:)` reads the same history once and returns an `OrbitDatabaseMigrationStatus` snapshot:
+`migrations` lists the registered identifiers. Call `status(in:)` on a read or write transaction
+or a connection to read the history once. If the table is missing, the snapshot reports no
+applied identifiers and the read leaves the database untouched.
 
 ```swift
 let status = try await database.read { try migrator.status(in: $0) }
@@ -1532,9 +1528,10 @@ print(status.pendingMigrations)
 print(status.unrecognizedIdentifiers)
 ```
 
-The snapshot also exposes registered and applied identifiers, applied migrations in registration
-order, the contiguous completed prefix, `isComplete`, and `isSuperseded`. The existing inspection
-methods remain available and derive their answers from this same snapshot.
+On the `OrbitDatabaseMigrationStatus` snapshot, `appliedIdentifiers` includes identifiers missing
+from `registeredIdentifiers`. `appliedMigrations` lists known applied migrations in registration
+order. `completedMigrations` stops at the first gap. `isComplete` tells you whether
+all registered migrations have run.
 
 ### Several processes
 
@@ -1552,11 +1549,11 @@ try await database.writeWithoutTransaction { connection in
 ```
 
 A migration applied by a newer build of the application is tolerated: an older build migrates the
-ones it knows and leaves the rest alone. `hasBeenSuperseded(_:)` tells the older build that it is
-running against a schema it does not fully know:
+ones it knows and leaves the rest alone. An older build can check `isSuperseded` to detect
+a schema it does not fully know.
 
 ```swift
-if try await database.read({ try migrator.hasBeenSuperseded($0) }) {
+if try await database.read({ try migrator.status(in: $0).isSuperseded }) {
   showUpdateRequiredAlert()
 }
 ```

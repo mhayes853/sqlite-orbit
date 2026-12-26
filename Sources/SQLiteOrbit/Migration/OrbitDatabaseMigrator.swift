@@ -30,8 +30,8 @@
 /// ``SQLiteWriteConnection/busyPolicy`` waits longer, with
 /// ``migrate(_:upTo:)-(SQLiteWriteConnection,_)``. An applied migration this migrator does not
 /// register, which is what an older build of the application sees after a newer one has migrated
-/// the database, is tolerated unless ``eraseDatabaseOnSchemaChange`` is on;
-/// ``hasBeenSuperseded(_:)`` detects it.
+/// the database, is tolerated unless ``eraseDatabaseOnSchemaChange`` is on. Check
+/// ``OrbitDatabaseMigrationStatus/isSuperseded`` on the snapshot from ``status(in:)`` to detect it.
 ///
 /// The applied migrations are kept in a table named `orbit_migrations` by default, laid out as
 /// GRDB lays out its own, so ``grdb`` continues the history of a database that GRDB's
@@ -730,26 +730,6 @@ public struct OrbitDatabaseMigrator: Sendable {
     _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
   ) throws -> Bool {
     try status(in: transaction).isComplete
-  }
-
-  /// Returns whether the database has applied a migration this migrator does not register.
-  ///
-  /// That is what an older build of an application finds after a newer one has migrated the
-  /// database, and a sign that the schema may hold more than this build expects.
-  ///
-  /// ```swift
-  /// if try await database.read({ try migrator.hasBeenSuperseded($0) }) {
-  ///   showUpdateRequiredAlert()
-  /// }
-  /// ```
-  ///
-  /// - Parameter transaction: A read or write transaction, or a connection.
-  /// - Returns: `true` when an applied migration is not registered here.
-  /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func hasBeenSuperseded(
-    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
-  ) throws -> Bool {
-    try status(in: transaction).isSuperseded
   }
 
   private func hasMigrationsTable(
