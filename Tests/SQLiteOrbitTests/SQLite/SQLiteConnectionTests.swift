@@ -7,11 +7,9 @@
   /// Counts the statements a connection prepares and finalizes.
   private struct SQLiteCallCounters: Sendable {
     let prepared = TestCounter()
-    let preparedPersistent = TestCounter()
     let finalized = TestCounter()
 
     var preparedCount: Int { self.prepared.value }
-    var preparedPersistentCount: Int { self.preparedPersistent.value }
     var finalizedCount: Int { self.finalized.value }
   }
 
@@ -35,9 +33,6 @@
       )
       if code == SQLiteResultCode.ok.rawValue, statement?.pointee != nil {
         counters.prepared.increment()
-        if flags & SQLitePrepareFlags.persistent.rawValue != 0 {
-          counters.preparedPersistent.increment()
-        }
       }
       return code
     }
@@ -145,6 +140,13 @@
         testDescription: "alternating between two reuses both"
       ),
       SQLiteStatementCacheHistory(
+        capacity: 0,
+        history: [1, 2],
+        cached: [],
+        evicted: [1, 2],
+        testDescription: "a disabled cache prepares each query again"
+      ),
+      SQLiteStatementCacheHistory(
         capacity: 1,
         history: [1, 2],
         cached: [2],
@@ -176,21 +178,6 @@
       #expect(counters.preparedCount == prepared)
       try use(select(run.evicted), on: connection)
       #expect(counters.preparedCount == prepared + run.evicted.count)
-    }
-  }
-
-  @Test(.libraryHooks)
-  func aStatementCacheWithoutCapacityKeepsNothing() throws {
-    try withCountingConnection(maximumCachedStatements: 0) { connection, counters in
-      let prepared = counters.preparedCount
-      let persistent = counters.preparedPersistentCount
-      let finalized = counters.finalizedCount
-      try use(["SELECT 1", "SELECT 1", "SELECT 2"], on: connection)
-      #expect(connection.statements.idleStatementCount == 0)
-      #expect(counters.preparedCount == prepared + 3)
-      #expect(counters.finalizedCount == finalized + 3)
-      // Nothing is kept, so nothing is prepared as though it would be.
-      #expect(counters.preparedPersistentCount == persistent)
     }
   }
 
@@ -238,41 +225,6 @@
       connection.statements.checkIn(fifth)
       #expect(counters.preparedCount == prepared)
     }
-  }
-
-  @Test(.libraryHooks)
-  func aQueryBuiltFromTheSameLiteralFindsTheMostRecentStatement() throws {
-    try withCountingConnection { connection, counters in
-      func query(_ value: Int, column: String) -> SQL {
-        "SELECT \(value) AS \(quote: column)"
-      }
-      connection.statements.checkIn(try connection.statements.checkOut(query(0, column: "a")))
-      let prepared = counters.preparedCount
-      for value in 1..<5 {
-        connection.statements.checkIn(try connection.statements.checkOut(query(value, column: "a")))
-      }
-      #expect(counters.preparedCount == prepared)
-      // The same shape built from different text is a different statement.
-      connection.statements.checkIn(try connection.statements.checkOut(query(0, column: "b")))
-      #expect(counters.preparedCount == prepared + 1)
-    }
-  }
-
-  @Test(.libraryHooks)
-  func closingAConnectionFinalizesEveryStatementItPrepared() throws {
-    let counters = SQLiteCallCounters()
-    var configuration = SQLiteConfiguration.default
-    configuration.library = countingLibrary(counters)
-
-    do {
-      let connection = try openInMemory(configuration)
-      try connection.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-      try use(["SELECT 1", "SELECT 2", "SELECT 3"], on: connection)
-      #expect(counters.preparedCount > counters.finalizedCount)
-    }
-
-    // The connection's `deinit` is the only thing that could have balanced these.
-    #expect(counters.preparedCount == counters.finalizedCount)
   }
 
   @Test

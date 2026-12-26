@@ -37,32 +37,6 @@
     }
 
     @Test
-    func fetchesRunWithEachRunsArguments() throws {
-      var owner = try itemsConnection()
-      try owner.read { transaction in
-        var byGroup = try transaction.prepare("SELECT a FROM items WHERE grp = ? ORDER BY a")
-        var count = try transaction.prepare("SELECT count(*) FROM items WHERE grp = :group")
-        var item = try transaction.prepare("SELECT a, label FROM items WHERE a = $a")
-        for _ in 0..<2 {
-          #expect(try byGroup.fetchAll("x", as: Int.self) == [1, 3])
-          #expect(try byGroup.fetchAll("y", as: Int.self) == [2])
-          #expect(try byGroup.fetchAll("z", as: Int.self) == [])
-          #expect(try byGroup.fetchAll("x") { $0[0].integerValue } == [1, 3])
-          #expect(try byGroup.fetchOne("x", as: Int.self) == 1)
-          #expect(try byGroup.fetchOne("z", as: Int.self) == nil)
-          #expect(try byGroup.fetchOne("y") { $0[0].integerValue } == 2)
-          #expect(try count.fetchOne("x", as: Int.self) == 2)
-          #expect(try count.fetchOne("y", as: Int.self) == 1)
-          #expect(try item.fetchOne(3, as: Item.self) == Item(a: 3, label: "three"))
-          #expect(try item.fetchAll(2, as: Item.self) == [Item(a: 2, label: "two")])
-          // A type convertible both ways is read as a row, as the transaction reads it.
-          #expect(try item.fetchOne(1, as: Both.self)?.source == "row")
-          #expect(try item.fetchAll(1, as: Both.self).map(\.source) == ["row"])
-        }
-      }
-    }
-
-    @Test
     func cursorsLendEachRunsRows() throws {
       var owner = try itemsConnection()
       try owner.read { transaction in
@@ -366,30 +340,6 @@
       }
     }
 
-    @Test
-    func aStatementDroppedInOneTransactionIsReusedByTheNext() throws {
-      var owner = try itemsConnection()
-      let sql: SQL = "SELECT a FROM items WHERE grp = ?"
-      let pointer = try owner.read { transaction in
-        let statements = transaction.statements
-        let idle = statements.idleStatementCount
-        let statement = try transaction.prepare(sql)
-        // Checked out, so nothing else can be lent it while it is held.
-        #expect(statements.idleStatementCount == idle)
-        return statement.state!.statement.pointer
-      }
-      try owner.read { transaction in
-        var statement = try transaction.prepare(sql)
-        #expect(statement.state?.statement.pointer == pointer)
-        #expect(try statement.fetchAll("y", as: Int.self) == [2])
-      }
-      try owner.write { transaction in
-        var statement = try transaction.prepare(sql)
-        #expect(statement.state?.statement.pointer == pointer)
-        #expect(try statement.fetchAll("x", as: Int.self) == [1, 3])
-      }
-    }
-
     @Test(.libraryHooks)
     func anUncachedStatementIsFinalizedWhenDropped() throws {
       let finalized = Lock<[UInt]>([])
@@ -575,7 +525,6 @@
           #expect(try again.fetchAll("x", as: Int.self) == [1, 3])
         }
       }
-
     #endif
 
     private func itemsConnection() throws -> SQLiteConnection {

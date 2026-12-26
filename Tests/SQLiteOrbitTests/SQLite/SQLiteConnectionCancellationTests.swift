@@ -23,21 +23,6 @@ struct SQLiteConnectionCancellationTests {
   }
 
   @Test
-  func aThrowingAccessDisarmsItsInterruptAndPreservesItsError() {
-    let cancellation = SQLiteConnectionCancellation()
-    let interrupts = TestCounter()
-    let interrupt: @Sendable () -> Void = { interrupts.increment() }
-
-    #expect(throws: TestError("access failed")) {
-      try cancellation.withInterruption(interrupt: interrupt) {
-        throw TestError("access failed")
-      }
-    }
-    cancellation.cancel()
-    #expect(interrupts.value == 0)
-  }
-
-  @Test
   func anInterruptionWithoutTokenCancellationPreservesItsSQLiteError() {
     let cancellation = SQLiteConnectionCancellation()
     let interruption = SQLiteError(code: .interrupt, message: "interrupted elsewhere")

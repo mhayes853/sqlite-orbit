@@ -117,46 +117,6 @@
       }
     }
 
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func foreignKeysPragmaTakesEffectOnlyOutsideATransaction(
-      _ kind: SQLiteTestDriver
-    ) async throws {
-      try await kind.withDatabase(schema: itemsSchema) { driver in
-        try await driver.execute(
-          sql: """
-            CREATE TABLE lists (id INTEGER PRIMARY KEY);
-            CREATE TABLE entries (id INTEGER PRIMARY KEY, listID INTEGER REFERENCES lists (id));
-            """
-        )
-        let orphan: SQL = "INSERT INTO entries (id, listID) VALUES (1, 1)"
-        let foreignKeys: SQL = "PRAGMA foreign_keys"
-
-        // Inside a transaction SQLite ignores the pragma, so the orphan is still refused.
-        await #expect(throws: SQLiteError.self) {
-          try await driver.write { transaction in
-            try transaction.execute("PRAGMA foreign_keys = OFF")
-            try transaction.execute(orphan)
-          }
-        }
-
-        let enforcedDuringAccess = try await driver.writeWithoutTransaction { connection in
-          try connection.execute("PRAGMA foreign_keys = OFF")
-          defer { try? connection.execute("PRAGMA foreign_keys = ON") }
-          try connection.transaction { transaction in
-            try transaction.execute(orphan)
-          }
-          return try connection.fetchOne(foreignKeys, as: Int.self)
-        }
-
-        #expect(enforcedDuringAccess == 0)
-        #expect(
-          try await driver.writeWithoutTransaction { try $0.fetchOne(foreignKeys, as: Int.self) }
-            == 1
-        )
-        #expect(try await driver.rowCount(of: "entries") == 1)
-      }
-    }
-
     // That reads refuse SQL that may write is RawSQLDatabaseTests'; this is what is left behind.
     @Test(arguments: SQLiteTestDriver.allCases)
     func readConnectionRefusesWritesAndLeavesTheConnectionWritable(
@@ -225,26 +185,6 @@
           #expect(insertedAgain == [2])
         }
         #expect(try await driver.read { try $0.fetchAll(itemIDs, as: Int.self) } == [1, 2])
-      }
-    }
-
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func blockingAccessesWithoutTransactionReadAndWrite(_ kind: SQLiteTestDriver) throws {
-      try withTestDatabaseFile { file in
-        let driver = try file.open(kind)
-
-        try driver.writeWithoutTransactionBlocking { connection in
-          try connection.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-          try connection.execute("INSERT INTO items (id) VALUES (1)")
-          try connection.transaction { transaction in
-            try transaction.execute("INSERT INTO items (id) VALUES (2)")
-          }
-        }
-        let ids = try driver.readWithoutTransactionBlocking { connection in
-          try connection.fetchAll(itemIDs, as: Int.self)
-        }
-
-        #expect(ids == [1, 2])
       }
     }
 

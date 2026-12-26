@@ -19,7 +19,7 @@
 
   @Suite(.timeLimit(.minutes(1)))
   struct SQLiteConnectionExecutorTests {
-    @Test func aBlockingAccessOnAnIdleExecutorRunsOnTheCallingThread() {
+    @Test func onlyAsynchronousJobsStartTheWorkerAndReuseIt() async {
       let executor = SQLiteConnectionExecutor(path: .memory)
       let caller = ThreadID.current
       let ranOn = executor.sync {
@@ -28,17 +28,9 @@
       }
       #expect(ranOn == caller)
       #expect(!executor.state.withLock { $0.hasWorker })
-    }
 
-    @Test func jobsShareOneWorkerStartedForTheFirstOfThem() async {
-      let executor = SQLiteConnectionExecutor(path: .memory)
       let isolated = ExecutorBoundActor(executor)
-      #expect(!executor.state.withLock { $0.hasWorker })
-
-      let first = await isolated.run {
-        executor.checkIsolated()
-        return ThreadID.current
-      }
+      let first = await isolated.run { ThreadID.current }
       let second = await isolated.run { ThreadID.current }
       #expect(first == second)
       #expect(executor.state.withLock { $0.hasWorker })

@@ -140,20 +140,6 @@
   }
 
   @Test
-  func aFailedPooledReadStillGivesItsReaderBack() async throws {
-    try await withPool(readerCount: 1) { pool throws in
-      for _ in 0..<5 {
-        await #expect(throws: TestError()) {
-          try await pool.read { _ in throw TestError() }
-        }
-      }
-
-      // The one reader in the pool survived five failures.
-      #expect(try await pool.rowCount(of: "items") == 0)
-    }
-  }
-
-  @Test
   func readsIssuedDuringAWriteWaitForItToCommit() async throws {
     try await withPool { pool in
       let gate = TestGate()

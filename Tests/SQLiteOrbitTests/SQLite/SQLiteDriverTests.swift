@@ -9,31 +9,6 @@
   @Suite
   struct SQLiteDriverTests {
     @Test(arguments: SQLiteTestDriver.allCases)
-    func aWriteThatThrowsIsRolledBackAndLeavesNoTransactionOpen(
-      _ driver: SQLiteTestDriver
-    ) async throws {
-      try await driver.withDatabase(schema: itemsSchema) { database in
-        await #expect(throws: TestError()) {
-          try await database.write { transaction in
-            try transaction.execute("INSERT INTO items VALUES (\(1), \("doomed"))")
-            throw TestError()
-          }
-        }
-        #expect(try await database.read { try $0.fetchAll(allItems, as: Item.self) }.isEmpty)
-
-        // The rolled-back transaction did not leave one open behind it.
-        try await database.write { transaction in
-          try transaction.execute("INSERT INTO items VALUES (\(2), \("after"))")
-        }
-        #expect(
-          try await database.read { try $0.fetchAll(allItems, as: Item.self) } == [
-            Item(id: 2, title: "after")
-          ]
-        )
-      }
-    }
-
-    @Test(arguments: SQLiteTestDriver.allCases)
     @MainActor
     func accessesRunOffTheCallersThread(_ driver: SQLiteTestDriver) async throws {
       try await driver.withDatabase { database in

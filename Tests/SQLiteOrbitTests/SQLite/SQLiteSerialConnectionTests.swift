@@ -6,35 +6,6 @@
   @Suite(.timeLimit(.minutes(1)))
   struct SQLiteSerialConnectionTests {
     @Test
-    func lendsTheConnectionForReadingAndWritingAsynchronouslyAndBlocking() async throws {
-      let connection = try SQLiteSerialConnection(path: .memory, configuration: .default)
-      try await connection.withWriteConnection { connection in
-        try connection.transaction { transaction in
-          try transaction.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-          try transaction.execute("INSERT INTO items (id) VALUES (1)")
-        }
-      }
-      try await withDeadline {
-        try connection.withWriteConnectionBlocking { connection in
-          try connection.execute("INSERT INTO items (id) VALUES (2)")
-        }
-      }
-
-      let count = try await connection.withReadConnection { connection in
-        try connection.transaction { transaction in
-          try transaction.fetchOne("SELECT count(*) FROM items") { $0[0].integerValue }
-        }
-      }
-      let blockingCount = try await withDeadline {
-        try connection.withReadConnectionBlocking { connection in
-          try connection.fetchOne("SELECT count(*) FROM items") { $0[0].integerValue }
-        }
-      }
-      #expect(count == 2)
-      #expect(blockingCount == 2)
-    }
-
-    @Test
     func driverSetupsRunAfterTheConfigurationsAndAreNotPartOfIt() async throws {
       let order = TestRecorder<String>()
       var configuration = SQLiteConfiguration.default

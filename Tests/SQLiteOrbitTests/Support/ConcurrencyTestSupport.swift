@@ -145,42 +145,6 @@ final class TestRecorder<Value: Sendable>: Sendable {
   }
 }
 
-/// Tracks how many callers are inside a region at once, and the most there ever were.
-///
-/// ```swift
-/// let overlap = OverlapTracker()
-/// try await concurrently(50) { _ in
-///   try await driver.read { _ in overlap.track { ... } }
-/// }
-/// #expect(overlap.peak == 1)
-/// ```
-final class OverlapTracker: Sendable {
-  private let state = Lock((inFlight: 0, peak: 0))
-
-  init() {}
-
-  /// The most callers that were ever inside at once.
-  var peak: Int { self.state.withLock { $0.peak } }
-
-  func enter() {
-    self.state.withLock { state in
-      state.inFlight += 1
-      state.peak = max(state.peak, state.inFlight)
-    }
-  }
-
-  func leave() {
-    self.state.withLock { $0.inFlight -= 1 }
-  }
-
-  /// Runs `body` counted as inside.
-  func track<Result>(_ body: () throws -> Result) rethrows -> Result {
-    self.enter()
-    defer { self.leave() }
-    return try body()
-  }
-}
-
 /// Runs `body` `count` times at once, each in a child task of its own, and waits for them all.
 ///
 /// ```swift

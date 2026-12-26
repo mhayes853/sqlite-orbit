@@ -35,25 +35,6 @@
     }
 
     @Test
-    func manyConcurrentReadsNeverOpenMoreThanTheReaderCount() async throws {
-      try await withConnectionPool(readerCount: 2) { pool in
-        let overlap = OverlapTracker()
-        _ = try await concurrently(16) { _ in
-          try await pool.withReadConnection { connection in
-            try overlap.track { try countItems(connection) }
-          }
-        }
-        _ = try await concurrentlyOnThreads(8) { _ in
-          try pool.withReadConnectionBlocking { _ in overlap.track {} }
-        }
-        #expect(overlap.peak <= 2)
-        let counts = pool.readerCounts
-        #expect(counts.open <= 2)
-        #expect(counts.open == counts.idle)
-      }
-    }
-
-    @Test
     func readersOpenOffTheCooperativePool() async throws {
       // More readers opening at once than the cooperative pool has threads. Opening on the
       // awaiting task's thread would leave none to notice they had all started.

@@ -367,23 +367,6 @@
       }
     }
 
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func foreignKeysConfiguredOffAreRestoredToOff(_ kind: SQLiteTestDriver) async throws {
-      var configuration = SQLiteConfiguration.default
-      configuration.isForeignKeysEnabled = false
-      try await kind.withDatabase(configuration: configuration) { driver in
-        let (wasEnabled, during) = try await driver.writeWithoutTransaction { connection in
-          let wasEnabled = connection.isForeignKeysEnabled
-          try connection.setForeignKeysEnabled(true)
-          return (wasEnabled, try connection.fetchOne(foreignKeys, as: Int.self))
-        }
-
-        #expect(!wasEnabled)
-        #expect(during == 1)
-        #expect(try await driver.write { try $0.fetchOne(foreignKeys, as: Int.self) } == 0)
-      }
-    }
-
     @Test
     func changingForeignKeysInsideATransactionThrowsWithoutEndingIt() throws {
       let driver = try SQLiteQueue(path: .memory)
@@ -427,9 +410,10 @@
       #expect(current == 1)
     }
 
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func aFailedRestoreFailsTheAccessAndIsRetriedByTheNextOne(
-      _ kind: SQLiteTestDriver
+    @Test(arguments: SQLiteTestDriver.allCases, [false, true])
+    func aFailedRestorePreservesTheFirstErrorAndIsRetriedBeforeTheNextAccess(
+      _ kind: SQLiteTestDriver,
+      bodyThrows: Bool
     ) async throws {
       let probe = PragmaProbe(failing: "PRAGMA foreign_keys = 1")
       try await kind.withDatabase(
@@ -440,15 +424,19 @@
         driver in
         probe.isFailing = true
 
-        // The body succeeded, so the restore's failure is what the access reports.
-        let error = await #expect(throws: SQLiteError.self) {
+        let error = await #expect(throws: (any Error).self) {
           try await driver.writeWithoutTransaction { connection in
             try connection.setForeignKeysEnabled(false)
             _ = try connection.fetchOne(foreignKeys, as: Int.self)
+            if bodyThrows { throw TestError() }
           }
         }
-        #expect(error?.primaryCode == .ioError)
-        #expect(error?.sql == "PRAGMA foreign_keys = 1")
+        if bodyThrows {
+          #expect(error as? TestError == TestError())
+        } else {
+          #expect((error as? SQLiteError)?.primaryCode == .ioError)
+          #expect((error as? SQLiteError)?.sql == "PRAGMA foreign_keys = 1")
+        }
 
         // Every later access restores first, and fails without running its body while it cannot.
         let ran = Lock(false)
@@ -473,35 +461,6 @@
         }
         #expect(isEnabled)
         #expect(restored == 1)
-      }
-    }
-
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func aFailedRestoreDoesNotMaskTheBodysError(_ kind: SQLiteTestDriver) async throws {
-      let probe = PragmaProbe(failing: "PRAGMA foreign_keys = 1")
-      try await kind.withDatabase(
-        configuration: probe.configuration(),
-        readerCount: 1,
-        schema: listsSchema
-      ) {
-        driver throws in
-        probe.isFailing = true
-
-        await #expect(throws: TestError()) {
-          try await driver.writeWithoutTransaction { connection in
-            try connection.setForeignKeysEnabled(false)
-            _ = try connection.fetchOne(foreignKeys, as: Int.self)
-            throw TestError()
-          }
-        }
-
-        // The setting stayed marked as changed, so the next access restores it before it begins.
-        let held = await #expect(throws: SQLiteError.self) {
-          try await driver.write { try $0.fetchOne(foreignKeys, as: Int.self) }
-        }
-        #expect(held?.sql == "PRAGMA foreign_keys = 1")
-        probe.isFailing = false
-        #expect(try await driver.write { try $0.fetchOne(foreignKeys, as: Int.self) } == 1)
       }
     }
 

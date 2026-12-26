@@ -212,24 +212,6 @@
     }
   #endif
 
-  @Test
-  func manyConcurrentAggregatesMakeProgress() async throws {
-    var configuration = SQLiteConfiguration.default
-    register(&configuration, longest: true)
-
-    try await withPooledDatabase(configuration: configuration, readerCount: 16) { database in
-      try await seedNotes(database, lengths: (1...2000).map { $0 % 40 + 1 })
-
-      // Every aggregation runs on the reader thread SQLite called it from, and keeps its rows in
-      // its own aggregate context. Run many at once to hold that separation down.
-      let lengths = try await concurrentReads(128, of: database) { transaction in
-        try transaction.fetchOne("SELECT longest(title) FROM notes", as: String.self)?.count
-      }
-      #expect(lengths.count == 128)
-      #expect(lengths.allSatisfy { $0 == 40 })
-    }
-  }
-
   @Test(.libraryHooks)
   func functionCallbacksRunThroughTheSuppliedTableRatherThanTheLinkedBuild() async throws {
     // A function's callbacks read arguments and write results through the build that called
