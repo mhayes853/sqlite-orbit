@@ -717,21 +717,6 @@ public struct OrbitDatabaseMigrator: Sendable {
     try status(in: transaction).completedMigrations
   }
 
-  /// Returns whether the database has applied every registered migration.
-  ///
-  /// ```swift
-  /// let isUpToDate = try await database.read { try migrator.hasCompletedMigrations($0) }
-  /// ```
-  ///
-  /// - Parameter transaction: A read or write transaction, or a connection.
-  /// - Returns: `true` when no registered migration is pending.
-  /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func hasCompletedMigrations(
-    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
-  ) throws -> Bool {
-    try status(in: transaction).isComplete
-  }
-
   private func hasMigrationsTable(
     in transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
   ) throws -> Bool {

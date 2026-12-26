@@ -325,7 +325,7 @@
 
       #expect(foreignKeys.values == [0])
       try await expectWriterForeignKeys(false, on: driver)
-      #expect(try await driver.read { try migrator.hasCompletedMigrations($0) })
+      #expect(try await driver.read { try migrator.status(in: $0).isComplete })
     }
 
     #if Turso
@@ -393,7 +393,7 @@
           try transaction.execute("INSERT INTO reminders (id, listID) VALUES (3, 7)")
         }
         await #expect(throws: SQLiteError.self) { try await orphaning.migrate(driver) }
-        #expect(try await driver.read { try orphaning.hasCompletedMigrations($0) } == false)
+        #expect(try await driver.read { try orphaning.status(in: $0).isComplete } == false)
       }
     #endif
 
@@ -1604,7 +1604,6 @@
     #expect(try migrator.appliedIdentifiers(transaction) == status.appliedIdentifiers)
     #expect(try migrator.appliedMigrations(transaction) == status.appliedMigrations)
     #expect(try migrator.completedMigrations(transaction) == status.completedMigrations)
-    #expect(try migrator.hasCompletedMigrations(transaction) == status.isComplete)
     return status
   }
 #endif
