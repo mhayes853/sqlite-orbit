@@ -116,6 +116,32 @@ struct SQLTests {
   }
 
   @Test
+  func equalityIgnoresWhereTextAndBindingsAreSplit() {
+    let first = SQL(parts: [.text("SEL"), .text("ECT "), .binding(1)])
+    let second = SQL(parts: [.text("SE"), .text("LECT "), .binding(1)])
+    #expect(first == second)
+
+    let lhs = SQL(parts: [
+      .statement(text: "SELECT ?", bindings: [1]),
+      .statement(text: ", ?", bindings: [2])
+    ])
+    let rhs = SQL(parts: [
+      .statement(text: "SELECT ?", bindings: []),
+      .statement(text: ", ?", bindings: [1, 2])
+    ])
+    #expect(lhs == rhs)
+    #expect(lhs != SQL(text: lhs.text, bindings: [2, 1]))
+  }
+
+  @Test
+  func equalityDistinguishesFailedBindingsFromNullEvenWithIdenticalParts() {
+    let failed: SQL = "SELECT \(FailingValue())"
+    let null: SQL = "SELECT \(OrbitDatabaseValue.null)"
+    #expect(failed != null)
+    #expect(failed == "SELECT \(FailingValue())")
+  }
+
+  @Test
   func debugDescriptionInlinesParametersOutsideQuotes() {
     let sql: SQL = "SELECT '?', \(1), \("it's"), \(nil as String?), \([0x0a] as [UInt8]), \(1.5)"
     #expect(sql.debugDescription == "SELECT '?', 1, 'it''s', NULL, X'0a', 1.5")

@@ -259,8 +259,29 @@ extension SQL {
   /// Compares executable text, parameter values, and whether binding conversion succeeded.
   /// Construction boundaries and the particular conversion error do not affect equality.
   public static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.text == rhs.text && lhs.bindings == rhs.bindings
-      && (lhs.bindingFailure == nil) == (rhs.bindingFailure == nil)
+    guard (lhs.bindingFailure == nil) == (rhs.bindingFailure == nil) else { return false }
+    if let equal = lhs.compareMatchingParts(of: rhs) { return equal }
+    return lhs.text == rhs.text && lhs.bindings == rhs.bindings
+  }
+
+  // Queries built from the same literal can compare bindings in place. As soon as the parts
+  // stop lining up, only the complete text and binding list can settle equality.
+  private func compareMatchingParts(of other: Self) -> Bool? {
+    guard parts.count == other.parts.count else { return nil }
+    for index in parts.indices {
+      switch (parts[index], other.parts[index]) {
+      case (.text(let lhs), .text(let rhs)):
+        guard lhs == rhs else { return nil }
+      case (.binding(let lhs), .binding(let rhs)):
+        guard lhs == rhs else { return false }
+      case (.statement(let lhs, let values), .statement(let rhs, let others)):
+        guard lhs == rhs, values.count == others.count else { return nil }
+        guard values.elementsEqual(others) else { return false }
+      default:
+        return nil
+      }
+    }
+    return true
   }
 
   /// Hashes executable text, parameter values, and conversion validity.
