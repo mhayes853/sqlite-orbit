@@ -148,9 +148,8 @@ reads match UTF-8 bytes exactly, including case, and choose the first duplicate 
 columns throw even for optional properties; SQL `NULL` can produce `nil`. The native cursor
 prepares its column-name mapping on the first named read and shares it across subsequent rows.
 Reordered and extra columns are supported. Initialized values own their data, while cursors must
-be consumed inside their transaction. For `RETURNING` results, a write transaction's
-`executeCursor(_:as:)` initializes values lazily, and any row cursor collects them with
-`collect(as:)` or `first(as:)`.
+be consumed inside their transaction. For `RETURNING` results, collect a
+write transaction's `executeRowCursor(_:)` with `collect(as:)` or `first(as:)`.
 
 The row protocol and macros are available without `StructuredQueries` or `Foundation`. Stored
 instance properties must have explicit types conforming to `ConvertibleFromOrbitDatabaseValue`.
