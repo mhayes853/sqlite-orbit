@@ -332,31 +332,6 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
       tracking(query.selectStar().allRowsRequest())
     }
 
-    /// Creates an observation that fetches the first row of a joined table query.
-    ///
-    /// Joined tables are decoded after the query's `FROM` table. The query is limited to one row
-    /// before it runs.
-    ///
-    /// - Parameter query: The joined table query to observe and fetch.
-    /// - Returns: An observation of the first joined row `query` selects, or `nil`.
-    @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
-    public static func trackingOne<
-      S: SelectStatement,
-      FirstJoin: Table,
-      each AdditionalJoin: Table
-    >(
-      _ query: S
-    ) -> Self
-    where
-      S.QueryValue == (), S.Joins == (FirstJoin, repeat each AdditionalJoin),
-      Value
-        == (
-          S.From.QueryOutput, FirstJoin.QueryOutput, repeat (each AdditionalJoin).QueryOutput
-        )?
-    {
-      tracking(query.asSelect().limit(1).selectStar().firstRowRequest())
-    }
-
     // A request lowers its query to SQL once, rather than every time the observation fetches. Its
     // region is tracked automatically: the read-only row cursor reports the read region of the
     // statement it runs, which a cached statement carries with it, so a refetch compiles nothing.
