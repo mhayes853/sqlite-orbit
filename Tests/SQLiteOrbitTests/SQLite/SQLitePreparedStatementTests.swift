@@ -45,17 +45,10 @@
         try insert.execute(bindings: [.integer(5), .text("y"), .null])
 
         var byGroup = try transaction.prepare("SELECT a, label FROM items WHERE grp = ? ORDER BY a")
-        #expect(try byGroup.fetchAll(bindings: [.text("y")], as: Int.self) == [2, 4, 5])
         #expect(
           try byGroup.fetchAll(bindings: [.text("y")]) { $0[1].textValue } == ["two", "four", nil]
         )
         #expect(try byGroup.fetchOne(bindings: [.text("x")]) { $0[1].textValue } == "one")
-        #expect(try byGroup.fetchAll(bindings: [.text("x")], as: Item.self).map(\.a) == [1, 3])
-        #expect(
-          try byGroup.fetchAll(bindings: [.text("x")], as: Both.self).map(\.source) == [
-            "row", "row"
-          ]
-        )
         var cursor = try byGroup.rowCursor(bindings: [.text("x")])
         #expect(try cursor.next()?[0].integerValue == 1)
       }
