@@ -170,16 +170,5 @@ extension OrbitDatabaseValue: CustomDebugStringConvertible {
     public init(_ uuid: UUID) {
       self = .text(uuid.uuidString.lowercased())
     }
-
-    /// Creates a blob holding `data`'s bytes.
-    ///
-    /// ```swift
-    /// let value = OrbitDatabaseValue(Data([0xde, 0xad]))
-    /// ```
-    ///
-    /// - Parameter data: The bytes to store.
-    public init(_ data: Data) {
-      self = .blob([UInt8](data))
-    }
   }
 #endif

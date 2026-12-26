@@ -500,7 +500,7 @@ where Wrapped: ConvertibleFromOrbitDatabaseValue {}
 
   extension Data: OrbitDatabaseValueConvertible {
     public func orbitDatabaseValue() -> OrbitDatabaseValue {
-      OrbitDatabaseValue(self)
+      .blob([UInt8](self))
     }
 
     public init(orbitDatabaseValue value: OrbitDatabaseValue) throws {
