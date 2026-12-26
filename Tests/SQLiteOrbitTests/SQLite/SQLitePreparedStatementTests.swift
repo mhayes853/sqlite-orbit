@@ -48,7 +48,6 @@
         #expect(
           try byGroup.fetchAll(bindings: [.text("y")]) { $0[1].textValue } == ["two", "four", nil]
         )
-        #expect(try byGroup.fetchOne(bindings: [.text("x")]) { $0[1].textValue } == "one")
         var cursor = try byGroup.rowCursor(bindings: [.text("x")])
         #expect(try cursor.next()?[0].integerValue == 1)
       }

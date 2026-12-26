@@ -568,26 +568,6 @@ extension SQLitePreparedStatement {
     try bindArguments(repeat each arguments)
     return try withOrbitCursor(runCursor()) { try $0.first(transform) }
   }
-
-  /// Runs the statement with values gathered at runtime and returns a value made from the first
-  /// row, or `nil` when it returns none.
-  ///
-  /// ```swift
-  /// let first = try title.fetchOne(bindings: [.integer(id)]) { $0[0].textValue }
-  /// ```
-  ///
-  /// - Parameters:
-  ///   - bindings: One value for each of the statement's parameters, in order.
-  ///   - transform: Makes a value from the row. The row is only valid for the call.
-  /// - Returns: The value, or `nil` when the run returned no rows.
-  /// - Throws: Whatever `transform` throws, or a ``SQLiteError`` when the statement fails or the
-  ///   values do not match ``parameterCount``.
-  public mutating func fetchOne<Element>(
-    bindings: [OrbitDatabaseValue],
-    _ transform: (inout SQLiteRow) throws -> Element
-  ) throws -> Element? {
-    try withOrbitCursor(try rowCursor(bindings: bindings)) { try $0.first(transform) }
-  }
 }
 
 // The `as:` fetches, which convert rows as the transaction's do: a value type reads the first
