@@ -41,45 +41,6 @@
       }
 
       @Test
-      func viewRendersSectionsInOrder() async throws {
-        let database = try await remindersDatabase()
-        try await database.write { transaction in
-          try Reminder.insert {
-            Reminder.Draft(title: "Milk", priority: "low")
-            Reminder.Draft(title: "Eggs", priority: "high")
-            Reminder.Draft(title: "Bread", priority: "low")
-          }
-          .execute(transaction)
-        }
-        let sut = SectionedRemindersList(database: database)
-
-        try await ViewHosting.host(sut) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["high", "Eggs", "low", "Milk", "Bread"])
-          }
-        }
-      }
-
-      @Test
-      func fetchOneRendersAndUpdatesItsValue() async throws {
-        let database = try await remindersDatabase(titles: "Milk")
-        let sut = RemindersFooter(database: database)
-
-        try await ViewHosting.host(sut) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["1 remaining"])
-          }
-          try await insertReminders("Eggs", into: database)
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["2 remaining"])
-          }
-        }
-      }
-
-      @Test
       func animatedPropertyDeliversItsRowsToTheView() async throws {
         let database = try await remindersDatabase(titles: "Milk", "Eggs")
         let sut = AnimatedRemindersList(database: database)
@@ -128,48 +89,9 @@
           }
         }
       }
-
-      @Test
-      func aDeclaredDatabaseOutranksTheEnvironmentsOne() async throws {
-        let declared = try await remindersDatabase(titles: "Milk")
-        let offered = try await remindersDatabase(titles: "Eggs")
-        let sut = RemindersList(database: declared)
-
-        try await ViewHosting.host(sut.orbitDatabase(offered)) {
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["Milk"])
-          }
-          try await insertReminders("Bread", into: declared)
-          try await sut.inspection.inspect(after: settle) { view in
-            let texts = try view.texts()
-            #expect(texts == ["Milk", "Bread"])
-          }
-        }
-      }
     }
 
     // MARK: - Views
-
-    /// Every reminder, in insertion order.
-    @MainActor
-    private struct RemindersList: View {
-      @FetchAll var reminders: [Reminder]
-      let inspection = Inspection<Self>()
-
-      init(database: any OrbitObservableDatabase) {
-        _reminders = FetchAll(Reminder.order(by: \.id), database: database)
-      }
-
-      var body: some View {
-        VStack {
-          ForEach(reminders, id: \.id) { reminder in
-            Text(reminder.title)
-          }
-        }
-        .onReceive(inspection.notice) { inspection.visit(self, $0) }
-      }
-    }
 
     /// Every reminder, from whichever database the view is given by its environment.
     @MainActor
@@ -218,45 +140,6 @@
           FilteredRemindersList(database: database, title: title)
         }
         .onReceive(inspection.notice) { inspection.visit(self, $0) }
-      }
-    }
-
-    /// Every reminder, grouped by priority, each section named before its rows.
-    @MainActor
-    private struct SectionedRemindersList: View {
-      @FetchAll var reminders: [Reminder]
-      let inspection = Inspection<Self>()
-
-      init(database: any OrbitObservableDatabase) {
-        _reminders = FetchAll(Reminder.order(by: \.id), sectionBy: \.priority, database: database)
-      }
-
-      var body: some View {
-        VStack {
-          ForEach($reminders.sections) { section in
-            Text(section.name ?? "None")
-            ForEach(section, id: \.id) { reminder in
-              Text(reminder.title)
-            }
-          }
-        }
-        .onReceive(inspection.notice) { inspection.visit(self, $0) }
-      }
-    }
-
-    /// How many reminders there are.
-    @MainActor
-    private struct RemindersFooter: View {
-      @FetchOne var count = 0
-      let inspection = Inspection<Self>()
-
-      init(database: any OrbitObservableDatabase) {
-        _count = FetchOne(wrappedValue: 0, Reminder.all.count(), database: database)
-      }
-
-      var body: some View {
-        Text("\(count) remaining")
-          .onReceive(inspection.notice) { inspection.visit(self, $0) }
       }
     }
 

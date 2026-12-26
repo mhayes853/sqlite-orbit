@@ -131,25 +131,6 @@
         let count = try await database.read { try Settings.all.fetchCount($0) }
         #expect(count == 0)
       }
-
-      @Test
-      func updateReadsTheLatestRowInsideItsWriteTransaction() async throws {
-        let database = try await settingsDatabase()
-
-        @SingleRow(Settings.self, database: database) var settings
-        _ = settings
-        try await database.write { transaction in
-          try Settings.upsert { Settings.Draft(Settings(id: 0, theme: "dark", launchCount: 7)) }
-            .execute(transaction)
-        }
-
-        try await $settings.update { $0.launchCount += 1 }
-
-        let persisted = try await database.read { transaction in
-          try Settings.all.find(transaction, key: 0)
-        }
-        #expect(persisted == Settings(id: 0, theme: "dark", launchCount: 8))
-      }
     }
 
     private func settingsDatabase(

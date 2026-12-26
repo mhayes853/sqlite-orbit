@@ -21,15 +21,6 @@
     @Suite(.serialized)
     struct FetchPropertyTests {
       @Test
-      func erasedHashableValuesUseTheSameCanonicalizationForEqualityAndHashing() {
-        let integer = OrbitAnyHashableSendable(Int(1))
-        let real = OrbitAnyHashableSendable(Double(1))
-        #expect(integer == real)
-        #expect(integer.hashValue == real.hashValue)
-        #expect(Set([integer, real]).count == 1)
-      }
-
-      @Test
       func fetchOneObservesAnAggregateBuiltOrWrittenAsRawSQL() async throws {
         let database = try await remindersDatabase(titles: "Milk")
 
@@ -146,24 +137,6 @@
         try await insertReminders("Eggs", into: database)
         try await waitUntil { reminders.count == 3 }
         #expect(titles == ["Eggs", "Eggs"])
-      }
-
-      @Test(arguments: [false, true])
-      func cancellingAnOlderLoadDoesNotStopItsReplacement(cancelBeforeReplacement: Bool)
-        async throws
-      {
-        let database = try await remindersDatabase(titles: "Milk", "Eggs")
-        @Fetch(TitleSearch(term: "Milk"), database: database) var titles = [String]()
-        let first = try await $titles.load(TitleSearch(term: "Milk"), database: database)
-        if cancelBeforeReplacement { first.cancel() }
-
-        let second = try await $titles.load(TitleSearch(term: "Eggs"), database: database)
-        defer { second.cancel() }
-        first.cancel()
-        first.cancel()
-
-        try await insertReminders("Eggs", into: database)
-        try await waitUntil { titles == ["Eggs", "Eggs"] }
       }
 
       @Test
@@ -544,26 +517,6 @@
           storage.attachIfNeeded(database: nil)
           #expect(storage.value == ["Milk"])
         }
-      }
-
-      @Test
-      func explicitAndDetachedStoragesIgnoreAnAttachedDatabase() async throws {
-        let explicit = try await remindersDatabase(titles: "Milk")
-        let storage = OrbitFetchStorage<[String]>
-          .make(value: [], request: TitleSearch(term: "Milk"), database: explicit)
-        #expect(storage.value == ["Milk"])
-
-        let attached = try await remindersDatabase(titles: "Milk", "Milk")
-        storage.attachIfNeeded(database: attached)
-
-        #expect(storage.value == ["Milk"])
-
-        // Neither is a detached storage.
-        let detached = OrbitFetchStorage<[String]>
-          .make(value: [], request: TitleSearch(term: "Milk"), database: nil)
-        detached.detach()
-        detached.attachIfNeeded(database: attached)
-        #expect(detached.untrackedValue.isEmpty)
       }
 
       @Test

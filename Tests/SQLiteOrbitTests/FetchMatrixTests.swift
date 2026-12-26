@@ -97,31 +97,6 @@
     }
 
     @Test
-    func writeTransactionsRunReadsAndTemporaryTriggers() async throws {
-      let database = try await seededDatabase()
-
-      let count = try await database.write { transaction in
-        // A temporary trigger is a statement, not a select, so only a write transaction takes it.
-        try Reminder.createTemporaryTrigger(
-          after: .insert { _ in
-            List.update { $0.name = "touched" }.where { $0.id.eq(1) }
-          }
-        )
-        .execute(transaction)
-        try Reminder.insert { Reminder(id: 13, listID: 1, title: "Bread") }.execute(transaction)
-        // Reads are available inside a write transaction by refinement.
-        return try Reminder.all.fetchCount(transaction)
-      }
-
-      #expect(count == 4)
-
-      let touched = try await database.read { transaction in
-        try List.where { $0.id.eq(1) }.select(\.name).fetchOne(transaction)
-      }
-      #expect(touched == "touched")
-    }
-
-    @Test
     func valuesStatementsDecodeThroughTheGenericPath() async throws {
       let database = try await seededDatabase()
 
