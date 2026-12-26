@@ -107,6 +107,10 @@ struct OrbitDatabaseRegionTests {
 
     let literal: OrbitDatabaseRegion = [title, completed]
     #expect(literal == both)
+    #expect(OrbitDatabaseRegion(EmptyCollection<OrbitDatabaseRegion>()) == .empty)
+    let regions = [title, title, .empty, completed, both]
+    #expect(OrbitDatabaseRegion(regions.lazy) == both)
+    #expect(OrbitDatabaseRegion([both, .fullDatabase, title]) == .fullDatabase)
 
     var region = OrbitDatabaseRegion.empty
     let insertion = region.insert(title)

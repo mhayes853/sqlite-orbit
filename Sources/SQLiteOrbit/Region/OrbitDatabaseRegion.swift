@@ -143,6 +143,12 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
     self.init(includesUnspecifiedTables: false, tableRegions: [:])
   }
 
+  /// Creates the union of a sequence of regions.
+  public init<S: Sequence>(_ regions: S) where S.Element == Self {
+    // SetAlgebra's default calls insert, which also computes whether each region added columns.
+    self = regions.reduce(into: .empty) { $0.formUnion($1) }
+  }
+
   /// Creates a region containing every column in a table.
   ///
   /// - Parameters:
