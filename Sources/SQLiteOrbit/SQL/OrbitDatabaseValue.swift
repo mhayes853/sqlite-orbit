@@ -199,14 +199,5 @@ extension OrbitDatabaseValue: CustomDebugStringConvertible {
     public var uuidValue: UUID? {
       textValue.flatMap(UUID.init(uuidString:))
     }
-
-    /// The bytes of this blob as `Data`, or `nil` for any other storage class.
-    ///
-    /// ```swift
-    /// let thumbnail = row[column: "thumbnail"]?.dataValue
-    /// ```
-    public var dataValue: Data? {
-      blobValue.map { Data($0) }
-    }
   }
 #endif

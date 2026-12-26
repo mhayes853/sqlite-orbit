@@ -32,10 +32,9 @@
       )
       #expect(bindings[0].dateValue == date)
       #expect(bindings[1].uuidValue == uuid)
-      #expect(bindings[2].dataValue == data)
+      #expect(try Data(orbitDatabaseValue: bindings[2]) == data)
       #expect(bindings[3].dateValue == nil)
       #expect(bindings[0].uuidValue == nil)
-      #expect(bindings[1].dataValue == nil)
     }
 
     #if StructuredQueries
