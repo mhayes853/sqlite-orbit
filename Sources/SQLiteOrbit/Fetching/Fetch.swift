@@ -42,8 +42,9 @@
 /// runtime:
 ///
 /// ```swift
-/// let titles = OrbitValueObservation
-///   .trackingAll(Reminder.order(by: \.title))
+/// let titles = Reminder.order(by: \.title)
+///   .allRowsRequest()
+///   .observation()
 ///   .map { $0.map(\.title) }
 ///   .removeDuplicates()
 ///

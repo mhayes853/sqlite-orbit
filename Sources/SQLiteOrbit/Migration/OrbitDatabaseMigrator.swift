@@ -30,8 +30,8 @@
 /// ``SQLiteWriteConnection/busyPolicy`` waits longer, with
 /// ``migrate(_:upTo:)-(SQLiteWriteConnection,_)``. An applied migration this migrator does not
 /// register, which is what an older build of the application sees after a newer one has migrated
-/// the database, is tolerated unless ``eraseDatabaseOnSchemaChange`` is on;
-/// ``hasBeenSuperseded(_:)`` detects it.
+/// the database, is tolerated unless ``eraseDatabaseOnSchemaChange`` is on. Check
+/// ``OrbitDatabaseMigrationStatus/isSuperseded`` on the snapshot from ``status(in:)`` to detect it.
 ///
 /// The applied migrations are kept in a table named `orbit_migrations` by default, laid out as
 /// GRDB lays out its own, so ``grdb`` continues the history of a database that GRDB's
@@ -265,24 +265,6 @@ public struct OrbitDatabaseMigrator: Sendable {
         migrate: migrate
       )
     )
-  }
-
-  /// Returns a copy of this migrator whose ``defersForeignKeyChecks`` is `false`.
-  ///
-  /// This is here for compatibility with GRDB's `DatabaseMigrator`, so code written against it
-  /// carries over unchanged. Setting ``defersForeignKeyChecks`` does the same without the copy.
-  /// This migrator is left as it was.
-  ///
-  /// ```swift
-  /// migrator = migrator.disablingDeferredForeignKeyChecks()
-  /// migrator.registerMigration("Rebuild reminders", migrate: rebuildReminders)
-  /// ```
-  ///
-  /// - Returns: A copy whose deferred migrations registered from now on skip their check.
-  public func disablingDeferredForeignKeyChecks() -> Self {
-    var migrator = self
-    migrator.defersForeignKeyChecks = false
-    return migrator
   }
 
   // MARK: - Migrating
@@ -679,19 +661,7 @@ public struct OrbitDatabaseMigrator: Sendable {
     )
   }
 
-  /// Returns the identifier of every migration the database has applied, including any this
-  /// migrator does not register.
-  ///
-  /// A database no migrator has run on yet has applied nothing.
-  ///
-  /// ```swift
-  /// let applied = try await database.read { try migrator.appliedIdentifiers($0) }
-  /// ```
-  ///
-  /// - Parameter transaction: A read or write transaction, or a connection.
-  /// - Returns: Every recorded identifier.
-  /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func appliedIdentifiers(
+  private func appliedIdentifiers(
     _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
   ) throws -> Set<String> {
     // A read cannot create the table, so a missing one is read as nothing applied yet.
@@ -700,74 +670,6 @@ public struct OrbitDatabaseMigrator: Sendable {
       $0[0].textValue
     }
     return Set(identifiers.compactMap { $0 })
-  }
-
-  /// Returns the registered migrations the database has applied, in registration order.
-  ///
-  /// ```swift
-  /// let applied = try await database.read { try migrator.appliedMigrations($0) }
-  /// ```
-  ///
-  /// - Parameter transaction: A read or write transaction, or a connection.
-  /// - Returns: The identifiers of the registered migrations that have been applied.
-  /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func appliedMigrations(
-    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
-  ) throws -> [String] {
-    try status(in: transaction).appliedMigrations
-  }
-
-  /// Returns the registered migrations the database has applied up to the first one it has not.
-  ///
-  /// This differs from ``appliedMigrations(_:)`` only when a migration was applied out of order,
-  /// which only happens when one is registered between two that have already shipped.
-  ///
-  /// ```swift
-  /// let completed = try await database.read { try migrator.completedMigrations($0) }
-  /// ```
-  ///
-  /// - Parameter transaction: A read or write transaction, or a connection.
-  /// - Returns: The identifiers of the leading registered migrations that have all been applied.
-  /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func completedMigrations(
-    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
-  ) throws -> [String] {
-    try status(in: transaction).completedMigrations
-  }
-
-  /// Returns whether the database has applied every registered migration.
-  ///
-  /// ```swift
-  /// let isUpToDate = try await database.read { try migrator.hasCompletedMigrations($0) }
-  /// ```
-  ///
-  /// - Parameter transaction: A read or write transaction, or a connection.
-  /// - Returns: `true` when no registered migration is pending.
-  /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func hasCompletedMigrations(
-    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
-  ) throws -> Bool {
-    try status(in: transaction).isComplete
-  }
-
-  /// Returns whether the database has applied a migration this migrator does not register.
-  ///
-  /// That is what an older build of an application finds after a newer one has migrated the
-  /// database, and a sign that the schema may hold more than this build expects.
-  ///
-  /// ```swift
-  /// if try await database.read({ try migrator.hasBeenSuperseded($0) }) {
-  ///   showUpdateRequiredAlert()
-  /// }
-  /// ```
-  ///
-  /// - Parameter transaction: A read or write transaction, or a connection.
-  /// - Returns: `true` when an applied migration is not registered here.
-  /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func hasBeenSuperseded(
-    _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
-  ) throws -> Bool {
-    try status(in: transaction).isSuperseded
   }
 
   private func hasMigrationsTable(

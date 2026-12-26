@@ -78,15 +78,6 @@ extension OrbitDatabaseValue: ExpressibleByStringLiteral {
 }
 
 extension OrbitDatabaseValue {
-  /// Whether this is SQL `NULL`.
-  ///
-  /// ```swift
-  /// let isMissing = row[column: "due_date"]?.isNull ?? true
-  /// ```
-  public var isNull: Bool {
-    self == .null
-  }
-
   /// The integer this holds, or `nil` for any other storage class.
   ///
   /// ```swift
@@ -150,72 +141,3 @@ extension OrbitDatabaseValue: CustomDebugStringConvertible {
     }
   }
 }
-
-// MARK: - Foundation
-
-#if Foundation
-  extension OrbitDatabaseValue {
-    /// Creates text spelling `date` as an ISO 8601 timestamp.
-    ///
-    /// The timestamp is in UTC with millisecond precision, such as `2026-01-29 00:08:00.000`,
-    /// which is the form SQLite's own date functions read and sort correctly as text.
-    ///
-    /// ```swift
-    /// let value = OrbitDatabaseValue(Date())
-    /// ```
-    ///
-    /// - Parameter date: The date to store.
-    public init(_ date: Date) {
-      self = .text(date.orbitISO8601String)
-    }
-
-    /// Creates text spelling `uuid` in lowercase.
-    ///
-    /// ```swift
-    /// let value = OrbitDatabaseValue(UUID())
-    /// ```
-    ///
-    /// - Parameter uuid: The identifier to store.
-    public init(_ uuid: UUID) {
-      self = .text(uuid.uuidString.lowercased())
-    }
-
-    /// Creates a blob holding `data`'s bytes.
-    ///
-    /// ```swift
-    /// let value = OrbitDatabaseValue(Data([0xde, 0xad]))
-    /// ```
-    ///
-    /// - Parameter data: The bytes to store.
-    public init(_ data: Data) {
-      self = .blob([UInt8](data))
-    }
-
-    /// The date this text spells as an ISO 8601 timestamp, or `nil` for anything else.
-    ///
-    /// ```swift
-    /// let dueDate = row[column: "due_date"]?.dateValue
-    /// ```
-    public var dateValue: Date? {
-      textValue.flatMap { try? Date(orbitISO8601String: $0) }
-    }
-
-    /// The UUID this text spells, in either case, or `nil` for anything else.
-    ///
-    /// ```swift
-    /// let id = row[column: "id"]?.uuidValue
-    /// ```
-    public var uuidValue: UUID? {
-      textValue.flatMap(UUID.init(uuidString:))
-    }
-
-    /// The bytes of this blob as `Data`, or `nil` for any other storage class.
-    ///
-    /// ```swift
-    /// let thumbnail = row[column: "thumbnail"]?.dataValue
-    /// ```
-    public var dataValue: Data? {
-      blobValue.map { Data($0) }
-    }
-  }
-#endif

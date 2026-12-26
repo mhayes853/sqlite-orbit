@@ -79,36 +79,3 @@ extension OrbitDatabaseReadTransaction where Self: ~Copyable & ~Escapable {
     OrbitDatabaseRowDecodingCursor(base: try rowCursor(sql, cached: cached))
   }
 }
-
-extension OrbitDatabaseWriteTransaction where Self: ~Copyable & ~Escapable {
-  /// Creates a cursor that lazily initializes a value from each row SQL that may write returns,
-  /// such as from a `RETURNING` clause.
-  ///
-  /// The cursor must be consumed inside this transaction.
-  ///
-  /// ```swift
-  /// try await database.write { transaction in
-  ///   var cursor = try transaction.executeCursor(
-  ///     "DELETE FROM reminders WHERE is_completed RETURNING id, title",
-  ///     as: ReminderSummary.self
-  ///   )
-  ///   let deleted = try cursor.collect()
-  /// }
-  /// ```
-  ///
-  /// - Parameters:
-  ///   - sql: The SQL to run.
-  ///   - type: The type to initialize from each row.
-  ///   - cached: Whether the driver may reuse a prepared statement for this SQL. See
-  ///     ``OrbitDatabaseReadTransaction/rowCursor(_:cached:)``.
-  /// - Returns: A cursor over the initialized values, valid until this transaction ends.
-  /// - Throws: A ``SQLiteError`` when the statement cannot be prepared or bound.
-  @_lifetime(borrow self)
-  public borrowing func executeCursor<Value: ConvertibleFromOrbitDatabaseRow>(
-    _ sql: SQL,
-    as type: Value.Type,
-    cached: Bool = true
-  ) throws -> OrbitDatabaseRowDecodingCursor<RowCursor, Value> {
-    OrbitDatabaseRowDecodingCursor(base: try executeRowCursor(sql, cached: cached))
-  }
-}

@@ -94,11 +94,6 @@
       fetch.reader.map { $0.elements }
     }
 
-    /// A read-only view onto the sections.
-    public var sectionsReader: OrbitFetchReader<OrbitFetchSectionCollection<Element, String?>> {
-      fetch.reader
-    }
-
     /// Returns a reader of one member of the rows.
     ///
     /// You do not call this subscript. Swift calls it when a member of the collection is reached

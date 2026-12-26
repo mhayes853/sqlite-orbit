@@ -126,7 +126,7 @@
       let queue = try SQLiteQueue(path: .memory, configuration: configuration)
       let scoped = await #expect(throws: SQLiteFeatureUnavailableError.self) {
         try await queue.writeWithoutTransaction { connection in
-          try connection.withBusyPolicy(.handler { _ in false }) {}
+          try connection.setBusyPolicy(.handler { _ in false })
         }
       }
       #expect(scoped?.feature == .busyHandler)

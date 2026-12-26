@@ -29,13 +29,8 @@
     #expect(SQLiteOpenFlags.uri.rawValue == SQLITE_OPEN_URI)
     #expect(SQLiteOpenFlags.memory.rawValue == SQLITE_OPEN_MEMORY)
     #expect(SQLiteOpenFlags.noMutex.rawValue == SQLITE_OPEN_NOMUTEX)
-    #expect(SQLiteOpenFlags.fullMutex.rawValue == SQLITE_OPEN_FULLMUTEX)
-    #expect(SQLiteOpenFlags.sharedCache.rawValue == SQLITE_OPEN_SHAREDCACHE)
-    #expect(SQLiteOpenFlags.privateCache.rawValue == SQLITE_OPEN_PRIVATECACHE)
 
     #expect(SQLitePrepareFlags.persistent.rawValue == UInt32(SQLITE_PREPARE_PERSISTENT))
-    #expect(SQLitePrepareFlags.normalize.rawValue == UInt32(SQLITE_PREPARE_NORMALIZE))
-    #expect(SQLitePrepareFlags.noVirtualTable.rawValue == UInt32(SQLITE_PREPARE_NO_VTAB))
 
     #expect(SQLiteColumnType.integer.rawValue == SQLITE_INTEGER)
     #expect(SQLiteColumnType.float.rawValue == SQLITE_FLOAT)
@@ -50,15 +45,9 @@
   }
 
   @Test
-  func resultCodesReportSuccessThroughTheirExtendedBits() {
-    #expect(SQLiteResultCode.ok.isSuccess)
-    #expect(SQLiteResultCode.row.isSuccess)
-    #expect(SQLiteResultCode.done.isSuccess)
+  func primaryResultCodesStripExtendedBits() {
     // `SQLITE_OK_LOAD_PERMANENTLY` is 256; `SQLITE_BUSY_SNAPSHOT` is 517.
-    #expect(SQLiteResultCode(rawValue: 256).isSuccess)
     #expect(SQLiteResultCode(rawValue: 256).primary == .ok)
-    #expect(!SQLiteResultCode.busy.isSuccess)
-    #expect(!SQLiteResultCode(rawValue: 517).isSuccess)
     #expect(SQLiteResultCode(rawValue: 517).primary == .busy)
   }
 #endif

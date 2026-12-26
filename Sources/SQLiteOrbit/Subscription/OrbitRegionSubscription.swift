@@ -19,7 +19,7 @@
 ///   region: OrbitDatabaseRegion(table: "reminders")
 /// )
 /// // Also start logging commits that touch tags.
-/// try subscription.updateRegion(subscription.region.union(Tag.databaseRegion))
+/// try subscription.updateRegion(subscription.region.union(OrbitDatabaseRegion(Tag.self)))
 /// ```
 public struct OrbitRegionSubscription: Sendable {
   private let storage: Storage
@@ -69,7 +69,7 @@ public struct OrbitRegionSubscription: Sendable {
   ///
   /// When `false`, every commit is reported regardless of the region. When `true`, commits
   /// overlapping the region are reported, and commits outside it may also be reported.
-  public var filtersByRegion: Bool {
+  var filtersByRegion: Bool {
     self.storage.onUpdateRegion != nil
   }
 

@@ -80,8 +80,9 @@
       func aSuppressedInitialValueFinishesLoadingAndKeepsEachPlaceholder() async throws {
         let database = try await remindersDatabase()
         let observation =
-          OrbitValueObservation
-          .trackingAll(Reminder.order(by: \.id))
+          Reminder.order(by: \.id)
+          .allRowsRequest()
+          .observation()
           .map { $0.map(\.title) }
           .filter { !$0.isEmpty }
 
@@ -112,8 +113,9 @@
       func loadingARequestOrAnObservationReplacesWhatIsObserved() async throws {
         let database = try await remindersDatabase(titles: "Milk", "Eggs")
         let eggs =
-          OrbitValueObservation
-          .trackingAll(Reminder.where { $0.title.eq("Eggs") })
+          Reminder.where { $0.title.eq("Eggs") }
+          .allRowsRequest()
+          .observation()
           .map { $0.map(\.title) }
 
         @Fetch(TitleSearch(term: "Milk"), database: database) var titles = [String]()
@@ -383,7 +385,7 @@
         let forwarding = OrbitFetchScheduler(held)
         let delivered = Lock([Int]())
         forwarding.schedule(from: nil) { delivered.withLock { $0.append(1) } }
-        forwarding.replace(with: OrbitImmediateValueObservationScheduler())
+        forwarding.replace(with: .immediate)
         forwarding.schedule(from: nil) { delivered.withLock { $0.append(2) } }
         held.release()
         #expect(delivered.withLock { $0 } == [2])
@@ -541,8 +543,9 @@
         // Properties given the same observation share its runtime across schedulers too, while
         // properties describing different reads do not share.
         let observation =
-          OrbitValueObservation
-          .trackingAll(Reminder.order(by: \.id))
+          Reminder.order(by: \.id)
+          .allRowsRequest()
+          .observation()
           .map { $0.map(\.title) }
         @Fetch(observation, database: database) var immediate = [String]()
         @Fetch(observation, database: database, scheduler: .async()) var asynchronous = [String]()
@@ -572,8 +575,9 @@
       func theScopedOrProcessDefaultDatabaseIsUsedWhenNoneIsGiven() async throws {
         let database = try await remindersDatabase(titles: "Milk")
         let observation =
-          OrbitValueObservation
-          .trackingAll(Reminder.order(by: \.id))
+          Reminder.order(by: \.id)
+          .allRowsRequest()
+          .observation()
           .map { $0.map(\.title) }
 
         OrbitDefaultDatabase.withValue(database) {
@@ -796,11 +800,11 @@
 
         // Sectioned by a column of the table the statement selects from...
         #expect(byPriority.map(\.title) == ["Eggs", "Bread", "Milk"])
-        #expect($byPriority.sections.sectionNames == ["high", "low"])
+        #expect($byPriority.sections.map(\.name) == ["high", "low"])
         #expect($byPriority.sections[sectionName: "low"]?.map(\.tag) == ["work", "home"])
 
         // ...and by a column of the table it joins.
-        #expect($byTag.sections.sectionNames == ["errands", "home", "work"])
+        #expect($byTag.sections.map(\.name) == ["errands", "home", "work"])
         #expect($byTag.sections[sectionName: "home"]?.map(\.title) == ["Milk"])
       }
 
@@ -859,19 +863,19 @@
         var descending
 
         #expect(reminders.map(\.title) == ["Eggs", "Bread", "Milk"])
-        #expect($reminders.sections.sectionNames == ["high", "low"])
+        #expect($reminders.sections.map(\.name) == ["high", "low"])
         #expect($reminders.sections[sectionName: "low"]?.map(\.title) == ["Bread", "Milk"])
         #expect($reminders.sections.count == 2)
         #expect($reminders.sections[0].name == "high")
         #expect($reminders.sections[0].map(\.title) == ["Eggs"])
-        #expect($descending.sections.sectionNames == ["low", "high"])
+        #expect($descending.sections.map(\.name) == ["low", "high"])
 
         // The sections are regrouped after a write.
         try await database.write { transaction in
           try Reminder.insert { Reminder.Draft(title: "Tea", priority: "medium") }
             .execute(transaction)
         }
-        try await waitUntil { $reminders.sections.sectionNames == ["high", "low", "medium"] }
+        try await waitUntil { $reminders.sections.map(\.name) == ["high", "low", "medium"] }
       }
 
       @Test
@@ -888,8 +892,8 @@
         @FetchAll(Reminder.order(by: \.id), database: database) var reminders
         @FetchAll(Reminder.order(by: \.id), sectionBy: { _ in nil }, database: database)
         var nilSectioned
-        #expect($reminders.sections.sectionNames == [nil])
-        #expect($nilSectioned.sections.sectionNames == [nil])
+        #expect($reminders.sections.map(\.name) == [nil])
+        #expect($nilSectioned.sections.map(\.name) == [nil])
         #expect($nilSectioned.sections[0].map(\.title) == ["Milk", "Eggs"])
 
         try await $reminders.load(
@@ -897,12 +901,12 @@
           sectionBy: { $0.priority },
           database: database
         )
-        #expect($reminders.sections.sectionNames == ["high", "low"])
+        #expect($reminders.sections.map(\.name) == ["high", "low"])
         #expect(reminders.map(\.title) == ["Eggs", "Milk"])
 
         // Loading an unsectioned query puts every row back into one section.
         try await $reminders.load(Reminder.order(by: \.id), database: database)
-        #expect($reminders.sections.sectionNames == [nil])
+        #expect($reminders.sections.map(\.name) == [nil])
       }
 
       @Test

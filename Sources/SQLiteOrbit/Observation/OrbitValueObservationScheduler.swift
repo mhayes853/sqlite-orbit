@@ -63,9 +63,6 @@ public protocol OrbitValueObservationScheduler: Sendable {
 ///
 /// All instances compare equal and have the same hash value.
 public struct OrbitImmediateValueObservationScheduler: OrbitValueObservationScheduler, Hashable {
-  /// Creates an immediate scheduler.
-  public init() {}
-
   /// Always reports that the initial value should be delivered before subscription returns.
   ///
   /// - Parameter isolation: The actor subscription was started from, if any.
@@ -329,7 +326,7 @@ public struct OrbitDeferredInitialValueObservationScheduler<Base: OrbitValueObse
   private let base: Base
 
   /// Wraps a scheduler without changing where or in what order its callbacks run.
-  public init(base: Base) { self.base = base }
+  fileprivate init(base: Base) { self.base = base }
 
   public func immediateInitialValue(from isolation: isolated (any Actor)?) -> Bool { false }
 

@@ -1669,14 +1669,14 @@ function cdInfo(id, d) {
   if (!present) h += `<div class="banner${gone ? ' gone' : ''}">${gone ? `Just ${esc(gone)}: it is gone after this step.` : 'Not there at this step. This is what it is when it exists.'}</div>`;
   switch (id) {
     case 'root':
-      h += sec('What it is', `<p>The coordination directory, <code>Configuration.directory</code>. The default, <code>Configuration.defaultDirectory</code>, is <code>FileManager.default.temporaryDirectory</code> + <code>sqlite-orbit/</code>: <code>/tmp/sqlite-orbit/</code> on Linux without <code>TMPDIR</code>, and a per-user <code>/var/folders/…/T/sqlite-orbit/</code> on Darwin. Processes coordinate only if they share it, so sandboxed apps pass one both can reach, such as an App Group container.</p>`);
+      h += sec('What it is', `<p>The coordination directory, <code>Configuration.directory</code>. The default, <code>Configuration.defaultDirectoryPath</code>, is <code>FileManager.default.temporaryDirectory</code> + <code>sqlite-orbit/</code>: <code>/tmp/sqlite-orbit/</code> on Linux without <code>TMPDIR</code>, and a per-user <code>/var/folders/…/T/sqlite-orbit/</code> on Darwin. Processes coordinate only if they share it, so sandboxed apps pass one both can reach, such as an App Group container.</p>`);
       h += sec('Contents', `<p><code>open-locks/</code>, used by <code>SQLitePool</code>, and <code>v1/</code>, the transport's layout. Nothing reads the directory itself.</p>`);
       h += sec('Created', `<p>By <code>createDirectory(withIntermediateDirectories: true)</code> in <code>UnixDatagramEndpointRegistry.init</code> (for <code>v1/s/</code> and <code>v1/d/</code>) or in <code>OrbitDatabaseOpenLock.withLock</code> (for <code>open-locks/</code>), whichever runs first.</p>`);
       h += sec('Removed', '<p>Never, by the library. Every running endpoint watches it for its own sake (scene 07), and if it disappears, the endpoint\'s repair creates it again, along with <code>v1/</code>, <code>v1/s/</code> and the endpoint\'s own files.</p>');
       break;
     case 'locks':
       h += sec('What it is', `<p>One lock file per database opened through <code>SQLitePool</code> with this directory. It sits outside <code>v1/</code> because it belongs to the pool, not the transport.</p>`);
-      h += sec('Created', `<p>By <code>OrbitDatabaseOpenLock.withLock</code> on every pool open. <code>OrbitIPCDatabase</code> passes <code>coordination.directory</code>. A <code>SQLitePool</code> created with <code>coordinationDirectory: nil</code> uses <code>Configuration.defaultDirectory</code>, so even a pool that never uses IPC creates this directory.</p>`);
+      h += sec('Created', `<p>By <code>OrbitDatabaseOpenLock.withLock</code> on every pool open. <code>OrbitIPCDatabase</code> passes <code>coordination.directory</code>. A <code>SQLitePool</code> created with <code>coordinationDirectory: nil</code> uses <code>Configuration.defaultDirectoryPath</code>, so even a pool that never uses IPC creates this directory.</p>`);
       h += sec('Contents', '<p>Only the lock files being held right now, because each is unlinked as it is released, and any left by a process that died holding one, which the next sweep removes. Most of the time it is empty.</p>');
       h += sec('Removed', '<p>Never, even when empty.</p>');
       break;

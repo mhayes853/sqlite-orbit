@@ -162,16 +162,6 @@
       /// The `errno` the call failed with.
       public let code: Int32
 
-      /// Creates an error for a failed system call.
-      ///
-      /// - Parameters:
-      ///   - operation: What was being done, usually the name of the system call.
-      ///   - code: The `errno` it failed with.
-      public init(operation: String, code: Int32) {
-        self.operation = operation
-        self.code = code
-      }
-
       /// Names the operation and the `errno` it failed with.
       public var description: String {
         "\(operation) failed with errno \(code)"
@@ -205,25 +195,6 @@
 
       /// How many live peers the message could not be sent to at all.
       public let failedPeerCount: Int
-
-      /// Creates an error describing a partial broadcast.
-      ///
-      /// - Parameters:
-      ///   - discoveredPeerCount: How many peers were advertised.
-      ///   - deliveredPeerCount: How many peers accepted the message.
-      ///   - deferredPeerCount: How many peers had no room for it, and are owed its region.
-      ///   - failedPeerCount: How many live peers it could not be sent to at all.
-      public init(
-        discoveredPeerCount: Int,
-        deliveredPeerCount: Int,
-        deferredPeerCount: Int,
-        failedPeerCount: Int
-      ) {
-        self.discoveredPeerCount = discoveredPeerCount
-        self.deliveredPeerCount = deliveredPeerCount
-        self.deferredPeerCount = deferredPeerCount
-        self.failedPeerCount = failedPeerCount
-      }
     }
 
     private typealias Handlers = KeyedHandlerRegistry<OrbitDatabaseIdentifier, OrbitIPCHandler>
@@ -326,7 +297,7 @@
     /// ```swift
     /// let subscription = try transport.subscribe(
     ///   to: database.id,
-    ///   region: Reminder.databaseRegion
+    ///   region: OrbitDatabaseRegion(Reminder.self)
     /// ) { _ in refreshReminders() }
     /// ```
     ///
@@ -508,16 +479,6 @@
     import _SQLiteOrbitFoundation
 
     extension UnixDatagramIPCTransport.Configuration {
-      /// The coordination directory used when a caller does not supply one, which is the
-      /// directory at ``defaultDirectoryPath``.
-      ///
-      /// ```swift
-      /// let directory = UnixDatagramIPCTransport.Configuration.defaultDirectory
-      /// ```
-      public static var defaultDirectory: URL {
-        URL(fileURLWithPath: Self.defaultDirectoryPath, isDirectory: true)
-      }
-
       /// The coordination directory this process shares with its peers, as a file URL.
       ///
       /// It is ``directoryPath`` spelled as a URL, and setting it sets ``directoryPath`` to the

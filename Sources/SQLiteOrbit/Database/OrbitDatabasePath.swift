@@ -69,7 +69,7 @@ public struct OrbitDatabasePath: Hashable, Sendable {
   ///
   /// Such a database cannot be pooled — a pool's readers would each open a different, empty
   /// database — and cannot be shared with another process.
-  public var isPrivateToConnection: Bool {
+  var isPrivateToConnection: Bool {
     if case .file = storage { false } else { true }
   }
 }
@@ -118,16 +118,6 @@ extension OrbitDatabasePath: CustomStringConvertible {
       #else
         Self(storage: .file(FilePath(url.standardizedFileURL.path)))
       #endif
-    }
-
-    /// The file this database lives in, or `nil` when it has none.
-    ///
-    /// ```swift
-    /// let path = OrbitDatabasePath("reminders.sqlite")
-    /// let url = path.fileURL  // file:///current/directory/reminders.sqlite
-    /// ```
-    public var fileURL: URL? {
-      self.filePath.map { URL(fileURLWithPath: $0.string) }
     }
   }
 #endif

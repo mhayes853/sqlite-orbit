@@ -127,32 +127,6 @@ func databaseCursorsSupportLazySequenceAdapters() async throws {
   let state = TestDatabaseState(
     rows: [[.integer(1)], [.integer(2)], [.integer(3)], [.integer(4)], [.integer(5)]]
   )
-  let droppedValues = try withTestRead(state) { transaction in
-    var cursor =
-      try transaction.fetchCursor(numbersSQL, as: Int.self)
-      .dropFirst(2)
-    var values: [Int] = []
-    try cursor.forEach { value in
-      values.append(value)
-    }
-    return values
-  }
-
-  #expect(droppedValues == [3, 4, 5])
-  #expect(state.visitedRowCount == 5)
-
-  state.visitedRowCount = 0
-  let firstAfterDropWhile = try withTestRead(state) { transaction in
-    var cursor =
-      try transaction.fetchCursor(numbersSQL, as: Int.self)
-      .drop { $0 < 3 }
-    return try cursor.next()
-  }
-
-  #expect(firstAfterDropWhile == 3)
-  #expect(state.visitedRowCount == 3)
-
-  state.visitedRowCount = 0
   let prefixedValues = try withTestRead(state) { transaction in
     var cursor =
       try transaction.fetchCursor(numbersSQL, as: Int.self)
@@ -181,25 +155,6 @@ func databaseCursorsSupportLazySequenceAdapters() async throws {
 
   #expect(prefixedWhileValues == [1, 2])
   #expect(state.visitedRowCount == 3)
-
-  state.visitedRowCount = 0
-  let enumeratedValues = try withTestRead(state) { transaction in
-    var cursor =
-      try transaction.fetchCursor(numbersSQL, as: Int.self)
-      .prefix(2)
-      .enumerated()
-    var offsets: [Int] = []
-    var values: [Int] = []
-    try cursor.forEach { value in
-      offsets.append(value.offset)
-      values.append(value.element)
-    }
-    return (offsets, values)
-  }
-
-  #expect(enumeratedValues.0 == [0, 1])
-  #expect(enumeratedValues.1 == [1, 2])
-  #expect(state.visitedRowCount == 2)
 }
 
 @Test
@@ -255,21 +210,6 @@ func databaseCursorsSupportTerminalAlgorithms() async throws {
   #expect(state.visitedRowCount == 5)
 
   state.visitedRowCount = 0
-  let oddCount = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self)
-      .count { $0 % 2 == 1 }
-  }
-  #expect(oddCount == 4)
-  #expect(state.visitedRowCount == 5)
-
-  state.visitedRowCount = 0
-  let isEmpty = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).isEmpty()
-  }
-  #expect(!isEmpty)
-  #expect(state.visitedRowCount == 1)
-
-  state.visitedRowCount = 0
   let first = try withTestRead(state) { transaction in
     try transaction.fetchCursor(numbersSQL, as: Int.self).first()
   }
@@ -292,14 +232,6 @@ func databaseCursorsSupportTerminalAlgorithms() async throws {
   #expect(containsMatch)
   #expect(state.visitedRowCount == 3)
 
-  state.visitedRowCount = 0
-  let allPositive = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self)
-      .allSatisfy { $0 > 0 }
-  }
-  #expect(allPositive)
-  #expect(state.visitedRowCount == 5)
-
   let sum = try withTestRead(state) { transaction in
     try transaction.fetchCursor(numbersSQL, as: Int.self)
       .reduce(0, +)
@@ -314,49 +246,15 @@ func databaseCursorsSupportTerminalAlgorithms() async throws {
   }
   #expect(collectedSum == 14)
 
-  let minimum = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).min()
-  }
-  #expect(minimum == 1)
-
-  let maximum = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).max()
-  }
-  #expect(maximum == 5)
-
-  let reverseMinimum = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).min(by: >)
-  }
-  #expect(reverseMinimum == 5)
-
-  let reverseMaximum = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).max(by: >)
-  }
-  #expect(reverseMaximum == 1)
-
-  state.visitedRowCount = 0
-  let minimumAndMaximum = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).minMax()
-  }
-  #expect(minimumAndMaximum?.min == 1)
-  #expect(minimumAndMaximum?.max == 5)
-  #expect(state.visitedRowCount == 5)
-
-  let reverseMinimumAndMaximum = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).minMax(by: >)
-  }
-  #expect(reverseMinimumAndMaximum?.min == 5)
-  #expect(reverseMinimumAndMaximum?.max == 1)
-
   state.visitedRowCount = 0
   #expect(throws: TestError.self) {
     _ = try withTestRead(state) { transaction in
       try transaction.fetchCursor(numbersSQL, as: Int.self)
-        .count { value in
+        .contains { value in
           if value == 4 {
             throw TestError()
           }
-          return true
+          return false
         }
     }
   }
@@ -364,98 +262,10 @@ func databaseCursorsSupportTerminalAlgorithms() async throws {
 
   let emptyState = TestDatabaseState()
   let empty = try withTestRead(emptyState) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).isEmpty()
+    try transaction.fetchCursor(numbersSQL, as: Int.self).first()
   }
-  #expect(empty)
+  #expect(empty == nil)
   #expect(emptyState.visitedRowCount == 0)
-}
-
-@Test
-func databaseCursorsSelectTopKValues() async throws {
-  let state = TestDatabaseState(
-    rows: [[.integer(3)], [.integer(1)], [.integer(4)], [.integer(1)], [.integer(5)]]
-  )
-
-  state.visitedRowCount = 0
-  let topTwo = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).topK(2)
-  }
-  #expect(topTwo == [5, 4])
-  #expect(state.visitedRowCount == 5)
-
-  let reverseTopTwo = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).topK(2, by: >)
-  }
-  #expect(reverseTopTwo == [1, 1])
-
-  // Ranks even values above odd ones, so the two "largest" are 4 and then 5.
-  let topTwoEvenFirst = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self)
-      .topK(2) { ($0 % 2 == 0 ? 1 : 0, $0) < ($1 % 2 == 0 ? 1 : 0, $1) }
-  }
-  #expect(topTwoEvenFirst == [4, 5])
-
-  state.visitedRowCount = 0
-  let extremes = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).minMaxK(2)
-  }
-  #expect(extremes.min == [1, 1])
-  #expect(extremes.max == [5, 4])
-  #expect(state.visitedRowCount == 5)
-
-  let reverseExtremes = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).minMaxK(2, by: >)
-  }
-  #expect(reverseExtremes.min == [5, 4])
-  #expect(reverseExtremes.max == [1, 1])
-
-  let emptyState = TestDatabaseState()
-  let emptyTop = try withTestRead(emptyState) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).topK(3)
-  }
-  #expect(emptyTop.isEmpty)
-
-  let emptyExtremes = try withTestRead(emptyState) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).minMaxK(3)
-  }
-  #expect(emptyExtremes.min.isEmpty)
-  #expect(emptyExtremes.max.isEmpty)
-
-  // The heap has to agree with a full sort for every `k`, on inputs in arbitrary order.
-  let seed: UInt64 = 0x5351_4C49_5445
-  var generator = CursorTestRandomGenerator(state: seed)
-  for _ in 0..<20 {
-    let values = (0..<25).map { _ in Int.random(in: -1000...1000, using: &generator) }
-    let shuffledState = TestDatabaseState(rows: values.map { [.integer(Int64($0))] })
-    let sorted = values.sorted()
-    for k in 0...(values.count + 2) {
-      let top = try withTestRead(shuffledState) { transaction in
-        try transaction.fetchCursor(numbersSQL, as: Int.self).topK(k)
-      }
-      #expect(top == sorted.suffix(k).reversed(), "seed=\(seed), k=\(k), input=\(values)")
-
-      let extremes = try withTestRead(shuffledState) { transaction in
-        try transaction.fetchCursor(numbersSQL, as: Int.self).minMaxK(k)
-      }
-      #expect(extremes.min == Array(sorted.prefix(k)), "seed=\(seed), k=\(k), input=\(values)")
-      #expect(
-        extremes.max == sorted.suffix(k).reversed(),
-        "seed=\(seed), k=\(k), input=\(values)"
-      )
-    }
-  }
-
-  #expect(throws: TestError.self) {
-    _ = try withTestRead(state) { transaction in
-      try transaction.fetchCursor(numbersSQL, as: Int.self)
-        .topK(2) { lhs, rhs in
-          if lhs == 5 || rhs == 5 {
-            throw TestError()
-          }
-          return lhs < rhs
-        }
-    }
-  }
 }
 
 private func withTestRead<Result>(
@@ -604,19 +414,6 @@ private final class TestDatabaseState: Sendable {
 
   init(rows: [[OrbitDatabaseValue]] = []) {
     self.state = Lock(State(rows: rows))
-  }
-}
-
-// SplitMix64 keeps the generated corpus reproducible without depending on system entropy.
-private struct CursorTestRandomGenerator: RandomNumberGenerator {
-  var state: UInt64
-
-  mutating func next() -> UInt64 {
-    state &+= 0x9E37_79B9_7F4A_7C15
-    var value = state
-    value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
-    value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
-    return value ^ (value >> 31)
   }
 }
 

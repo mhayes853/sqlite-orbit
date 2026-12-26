@@ -30,12 +30,9 @@
           .text("deadbeef-dead-beef-dead-beefdeadbeef")
         ]
       )
-      #expect(bindings[0].dateValue == date)
-      #expect(bindings[1].uuidValue == uuid)
-      #expect(bindings[2].dataValue == data)
-      #expect(bindings[3].dateValue == nil)
-      #expect(bindings[0].uuidValue == nil)
-      #expect(bindings[1].dataValue == nil)
+      #expect(try Date(orbitDatabaseValue: bindings[0]) == date)
+      #expect(try UUID(orbitDatabaseValue: bindings[1]) == uuid)
+      #expect(try Data(orbitDatabaseValue: bindings[2]) == data)
     }
 
     #if StructuredQueries

@@ -539,6 +539,6 @@ extension SQLiteLibrary {
 }
 
 /// Steps `statement` in place of `sqlite3_step`, by calling `next` or not, and returns the result
-/// code, as the connections' `withStatementStepInterceptor(_:perform:)` takes it.
+/// code.
 typealias SQLiteStatementStepInterceptor =
   @Sendable (_ statement: OpaquePointer?, _ next: (OpaquePointer?) -> Int32) -> Int32

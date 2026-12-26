@@ -16,7 +16,6 @@
     func everyBusyOrLockedCodeIsBusy(_ code: Int32) {
       let error = SQLiteError(code: SQLiteResultCode(rawValue: code))
       #expect(error.isBusy)
-      #expect(!error.isInterruption)
     }
 
     @Test(
@@ -29,10 +28,9 @@
         2067
       ] as [Int32]
     )
-    func otherCodesAreNotBusyAndOnlyAnInterruptIsAnInterruption(_ code: Int32) {
+    func otherCodesAreNotBusy(_ code: Int32) {
       let error = SQLiteError(code: SQLiteResultCode(rawValue: code))
       #expect(!error.isBusy)
-      #expect(error.isInterruption == (code == SQLiteResultCode.interrupt.rawValue))
     }
   }
 #endif

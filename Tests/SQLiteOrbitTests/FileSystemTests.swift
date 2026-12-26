@@ -241,16 +241,10 @@ struct FileSystemTests {
   #if Foundation
     @Test
     func aFileURLNamesTheDatabaseItsPathDoes() {
-      let directory = currentDirectoryPath()
       for path in ["db.sqlite", "a/../db.sqlite", "/tmp//x/./db.sqlite/"] {
         let url = URL(fileURLWithPath: path)
         #expect(OrbitDatabasePath.file(url) == OrbitDatabasePath(path), "\(path)")
-        #expect(
-          OrbitDatabasePath(path).fileURL
-            == URL(fileURLWithPath: OrbitDatabasePath(path).sqlitePath)
-        )
       }
-      #expect(OrbitDatabasePath("db.sqlite").fileURL?.path == directory + "/db.sqlite")
     }
 
     #if BuiltInSQLite && (canImport(Darwin) || os(Linux) || os(Android))

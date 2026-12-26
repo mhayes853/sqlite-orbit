@@ -53,7 +53,7 @@
         var replacement = Settings.defaultValue
         replacement.theme = "dark"
         if blocking {
-          try $settings.saveBlocking(replacement)
+          try $settings.updateBlocking { [replacement] in $0 = replacement }
         } else {
           try await $settings.save(replacement)
         }

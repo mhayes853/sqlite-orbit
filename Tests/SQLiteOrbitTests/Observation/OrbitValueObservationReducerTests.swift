@@ -1,6 +1,7 @@
 #if BuiltInSQLite
-  import SQLiteOrbit
   import Testing
+
+  @testable import SQLiteOrbit
 
   @Suite
   struct OrbitValueObservationReducerTests {

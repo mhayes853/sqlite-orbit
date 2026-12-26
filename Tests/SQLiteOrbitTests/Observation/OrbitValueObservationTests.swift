@@ -1051,7 +1051,7 @@
 
     extension OrbitValueObservationTests {
       @Test
-      func everyStatementShapeResolvesToATrackingFactory() throws {
+      func joinedRequestsObserveAllRowsOrTheFirstRow() throws {
         let driver = try SQLiteQueue(path: .memory)
         try driver.executeBlocking(
           sql: """
@@ -1065,43 +1065,12 @@
             INSERT INTO observed_items VALUES (1, 1, 'One'), (2, 1, 'Two');
             """
         )
-        let fragment: QueryFragment = "SELECT title FROM observed_items ORDER BY id"
 
-        // Each declaration states the type the call must infer, so a shape that stops resolving,
-        // or resolves to another overload, fails to compile.
-        let table: OrbitValueObservation<[ObservedItem]> = .trackingAll(ObservedItem.all)
-        let firstRow: OrbitValueObservation<ObservedItem?> = .trackingOne(ObservedItem.all)
-        let filtered: OrbitValueObservation<[ObservedItem]> =
-          .trackingAll(ObservedItem.where { $0.id.eq(2) })
-        let titles: OrbitValueObservation<[String]> =
-          .trackingAll(ObservedItem.where { $0.id.gt(0) }.order(by: \.id).select(\.title))
-        let firstTitle: OrbitValueObservation<String?> =
-          .trackingOne(ObservedItem.order(by: \.id).select(\.title))
-        let count: OrbitValueObservation<Int?> = .trackingOne(ObservedItem.all.count())
-        let typedSQL: OrbitValueObservation<[String]> =
-          .trackingAll(#sql("SELECT title FROM observed_items ORDER BY id", as: String.self))
-        let wrappedFragment: OrbitValueObservation<String?> =
-          .trackingOne(SQLQueryExpression(fragment, as: String.self))
-        let tuples: OrbitValueObservation<[(Int, String)]> =
-          .trackingAll(ObservedItem.order(by: \.id).select { ($0.id, $0.title) })
-        let firstTuple: OrbitValueObservation<(Int, String)?> =
-          .trackingOne(ObservedItem.order(by: \.id).select { ($0.id, $0.title) })
-        let typedTuples: OrbitValueObservation<[(Int, String)]> = .trackingAll(
-          #sql("SELECT id, title FROM observed_items ORDER BY id", as: (Int, String).self)
-        )
-        // A joined table query infers its tuple of tables from the query rather than from a
-        // contextual type, which the parameter-pack overloads cannot be solved from.
-        let joined = OrbitValueObservation.trackingAll(
-          ObservedItem.join(ObservedGroup.all) { $0.groupID.eq($1.id) }.order { item, _ in item.id }
-        )
-        let firstJoined = OrbitValueObservation.trackingOne(
-          ObservedItem.join(ObservedGroup.all) { $0.groupID.eq($1.id) }.order { item, _ in item.id }
-        )
-        let joinedProjection: OrbitValueObservation<[(String, String)]> = .trackingAll(
-          ObservedItem.join(ObservedGroup.all) { $0.groupID.eq($1.id) }
-            .order { item, _ in item.id }
-            .select { ($0.title, $1.name) }
-        )
+        let query = ObservedItem.join(ObservedGroup.all) { $0.groupID.eq($1.id) }
+          .order { item, _ in item.id }
+          .selectStar()
+        let joined = query.allRowsRequest().observation()
+        let firstJoined = query.limit(1).firstRowRequest().observation()
 
         func first<Value: Sendable>(_ observation: OrbitValueObservation<Value>) throws -> Value {
           let recorder = ObservationRecorder<Value>()
@@ -1116,22 +1085,10 @@
           return try #require(recorder.changes.first).value
         }
 
-        #expect(try first(table).map(\.title) == ["One", "Two"])
-        #expect(try first(firstRow)?.title == "One")
-        #expect(try first(filtered).map(\.title) == ["Two"])
-        #expect(try first(titles) == ["One", "Two"])
-        #expect(try first(firstTitle) == "One")
-        #expect(try first(count) == 2)
-        #expect(try first(typedSQL) == ["One", "Two"])
-        #expect(try first(wrappedFragment) == "One")
-        #expect(try first(tuples).map(\.1) == ["One", "Two"])
-        #expect(try first(firstTuple)?.0 == 1)
-        #expect(try first(typedTuples).map(\.0) == [1, 2])
         let joinedRows: [(ObservedItem, ObservedGroup)] = try first(joined)
         let firstJoinedRow: (ObservedItem, ObservedGroup)? = try first(firstJoined)
         #expect(joinedRows.map(\.1.name) == ["Group", "Group"])
         #expect(firstJoinedRow?.0.title == "One")
-        #expect(try first(joinedProjection).map(\.1) == ["Group", "Group"])
       }
     }
 
