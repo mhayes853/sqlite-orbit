@@ -34,7 +34,6 @@
     #expect(SQLiteOpenFlags.privateCache.rawValue == SQLITE_OPEN_PRIVATECACHE)
 
     #expect(SQLitePrepareFlags.persistent.rawValue == UInt32(SQLITE_PREPARE_PERSISTENT))
-    #expect(SQLitePrepareFlags.noVirtualTable.rawValue == UInt32(SQLITE_PREPARE_NO_VTAB))
 
     #expect(SQLiteColumnType.integer.rawValue == SQLITE_INTEGER)
     #expect(SQLiteColumnType.float.rawValue == SQLITE_FLOAT)

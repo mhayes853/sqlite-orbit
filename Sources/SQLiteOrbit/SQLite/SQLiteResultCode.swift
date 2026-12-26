@@ -126,8 +126,6 @@ public struct SQLitePrepareFlags: OptionSet, Hashable, Sendable {
   /// `SQLITE_PREPARE_PERSISTENT`: hints that the statement will be reused, which is what a
   /// statement cache does.
   public static let persistent = Self(rawValue: 0x01)
-  /// `SQLITE_PREPARE_NO_VTAB`: refuses a statement that uses a virtual table.
-  public static let noVirtualTable = Self(rawValue: 0x04)
 }
 
 /// The datatype of a value in a result row.
