@@ -162,7 +162,7 @@ final class OrbitFetchStorage<Value: Sendable>: OrbitFetchStateStorage {
     defaultDatabase: OrbitDefaultDatabaseSource = OrbitDefaultDatabaseSource(),
     loadError: (any Error)? = nil,
     sourceID: OrbitFetchSourceID? = nil,
-    scheduler: any OrbitValueObservationScheduler = OrbitImmediateValueObservationScheduler()
+    scheduler: any OrbitValueObservationScheduler = .immediate
   ) {
     self.defaultDatabase = defaultDatabase
     self.scheduler = OrbitFetchScheduler(scheduler)
@@ -477,7 +477,7 @@ extension OrbitFetchStorage {
     value: Value,
     request: some OrbitFetchKeyRequest<Value>,
     database: (any OrbitObservableDatabase)?,
-    scheduler: any OrbitValueObservationScheduler = OrbitImmediateValueObservationScheduler()
+    scheduler: any OrbitValueObservationScheduler = .immediate
   ) -> OrbitFetchStorage<Value> {
     make(
       value: value,
@@ -494,7 +494,7 @@ extension OrbitFetchStorage {
     observation: OrbitValueObservation<Value>,
     identity: OrbitFetchObservationIdentity,
     database: (any OrbitObservableDatabase)?,
-    scheduler: any OrbitValueObservationScheduler = OrbitImmediateValueObservationScheduler()
+    scheduler: any OrbitValueObservationScheduler = .immediate
   ) -> OrbitFetchStorage<Value> {
     make(
       value: value,
@@ -536,7 +536,7 @@ extension OrbitFetchStorage {
   func load(
     request: some OrbitFetchKeyRequest<Value>,
     database: (any OrbitObservableDatabase)?,
-    scheduler: any OrbitValueObservationScheduler = OrbitImmediateValueObservationScheduler()
+    scheduler: any OrbitValueObservationScheduler = .immediate
   ) async throws -> OrbitFetchLoad {
     try await load(observation: request.observation(), database: database, scheduler: scheduler)
   }
@@ -546,7 +546,7 @@ extension OrbitFetchStorage {
     observation: OrbitValueObservation<Value>,
     identity: OrbitFetchObservationIdentity,
     database: (any OrbitObservableDatabase)?,
-    scheduler: any OrbitValueObservationScheduler = OrbitImmediateValueObservationScheduler()
+    scheduler: any OrbitValueObservationScheduler = .immediate
   ) async throws -> OrbitFetchLoad {
     try await load(observation: observation, database: database, scheduler: scheduler)
   }

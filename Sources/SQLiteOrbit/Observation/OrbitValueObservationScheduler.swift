@@ -63,9 +63,6 @@ public protocol OrbitValueObservationScheduler: Sendable {
 ///
 /// All instances compare equal and have the same hash value.
 public struct OrbitImmediateValueObservationScheduler: OrbitValueObservationScheduler, Hashable {
-  /// Creates an immediate scheduler.
-  public init() {}
-
   /// Always reports that the initial value should be delivered before subscription returns.
   ///
   /// - Parameter isolation: The actor subscription was started from, if any.

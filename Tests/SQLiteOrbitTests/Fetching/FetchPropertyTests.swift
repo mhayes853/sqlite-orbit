@@ -383,7 +383,7 @@
         let forwarding = OrbitFetchScheduler(held)
         let delivered = Lock([Int]())
         forwarding.schedule(from: nil) { delivered.withLock { $0.append(1) } }
-        forwarding.replace(with: OrbitImmediateValueObservationScheduler())
+        forwarding.replace(with: .immediate)
         forwarding.schedule(from: nil) { delivered.withLock { $0.append(2) } }
         held.release()
         #expect(delivered.withLock { $0 } == [2])

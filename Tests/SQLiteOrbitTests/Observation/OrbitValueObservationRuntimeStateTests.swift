@@ -37,7 +37,7 @@ struct OrbitValueObservationSubscriberRegistryTests {
     onChange: @escaping @Sendable (OrbitValueObservationChange<Int>) -> Void = { _ in }
   ) -> OrbitValueObservationSubscriber<Int> {
     OrbitValueObservationSubscriber(
-      scheduler: OrbitImmediateValueObservationScheduler(),
+      scheduler: .immediate,
       onError: { _ in },
       onUpdate: { update in
         if case .emitted(let change) = update { onChange(change) }
