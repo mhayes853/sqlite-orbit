@@ -53,6 +53,15 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
       exceptions.insert(column)
     }
 
+    func isSubset(of other: Self) -> Bool {
+      switch (includesUnspecifiedColumns, other.includesUnspecifiedColumns) {
+      case (false, false): exceptions.isSubset(of: other.exceptions)
+      case (false, true): exceptions.isDisjoint(with: other.exceptions)
+      case (true, false): false
+      case (true, true): other.exceptions.isSubset(of: exceptions)
+      }
+    }
+
     func isDisjoint(with other: Self) -> Bool {
       switch (includesUnspecifiedColumns, other.includesUnspecifiedColumns) {
       case (false, false): exceptions.isDisjoint(with: other.exceptions)
@@ -268,9 +277,23 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   ///
   /// - Parameter other: The region whose containment is tested.
   public func contains(_ other: Self) -> Bool {
-    if self == other || other.isEmpty || isFullDatabase { return true }
-    if isEmpty || other.isFullDatabase { return false }
-    return other.subtracting(self).isEmpty
+    other.isSubset(of: self)
+  }
+
+  /// Returns whether every column in this region belongs to the other region.
+  public func isSubset(of other: Self) -> Bool {
+    if isEmpty || other.isFullDatabase { return true }
+    if other.isEmpty || isFullDatabase { return false }
+    if includesUnspecifiedTables {
+      guard other.includesUnspecifiedTables else { return false }
+      // Only tables the other region restricts can have a column it lacks.
+      return other.tableRegions.allSatisfy { table, columns in
+        (tableRegions[table] ?? .full).isSubset(of: columns)
+      }
+    }
+    return tableRegions.allSatisfy { table, columns in
+      columns.isSubset(of: other.tableRegions[table] ?? other.unspecifiedTableRegion)
+    }
   }
 
   /// Returns whether the two regions contain any of the same columns.

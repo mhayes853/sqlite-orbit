@@ -74,6 +74,10 @@ struct OrbitDatabaseRegionTests {
         #expect(
           lhs.symmetricDifference(rhs) == lhs.subtracting(rhs).union(rhs.subtracting(lhs))
         )
+        let isSubset = lhs.subtracting(rhs).isEmpty
+        #expect(lhs.isSubset(of: rhs) == isSubset)
+        #expect(rhs.isSuperset(of: lhs) == isSubset)
+        #expect(rhs.contains(lhs) == isSubset)
         #expect(lhs.isDisjoint(with: rhs) == lhs.intersection(rhs).isEmpty)
         #expect(lhs.overlaps(rhs) == !lhs.intersection(rhs).isEmpty)
         #expect(lhs.subtracting(rhs).intersection(rhs) == .empty)
