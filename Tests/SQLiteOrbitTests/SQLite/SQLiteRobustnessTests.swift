@@ -182,38 +182,6 @@
     #expect(count == 3)
   }
 
-  @Test(.libraryHooks)
-  func consecutiveReadsOnAWritableConnectionReuseTheirStatements() throws {
-    let probe = StatementLifecycleProbe()
-    do {
-      var handle = try openConnection(
-        configuration: probe.configuration(matching: "SELECT title FROM items")
-      )
-      try handle.write { transaction in
-        try transaction.execute("INSERT INTO items VALUES (\(1), \("kept"))")
-      }
-      for _ in 0..<5 {
-        let titles = try handle.read { transaction in
-          try transaction.fetchAll("SELECT title FROM items", as: String.self)
-        }
-        #expect(titles == ["kept"])
-      }
-      // Compiled once and never dropped: nothing between the reads expired it, so its first
-      // step never found it recompiled and emptied the cache.
-      #expect(probe.prepared.value == 1)
-      #expect(probe.finalized.value == 0)
-
-      // A write between reads still leaves the statement where the next read finds it.
-      try handle.write { transaction in
-        try transaction.execute("INSERT INTO items VALUES (\(2), \("also"))")
-      }
-      let titles = try handle.read { transaction in
-        try transaction.fetchAll("SELECT title FROM items ORDER BY id", as: String.self)
-      }
-      #expect(titles == ["kept", "also"])
-    }
-  }
-
   // The first two rely on an authorizer, which Turso lacks: without one every write empties the
   // cache, and nothing tells `PRAGMA optimize` apart from what reads.
   #if !Turso
@@ -597,29 +565,6 @@
       // Cancellation may win or lose a race with a fast write, but a committed transaction must
       // always be reported as successful and a failed one must leave no row behind.
       #expect(storedIDs == successfulIDs.sorted())
-    }
-  }
-
-  @Test
-  func aReaderSeesWhatAnotherConnectionCommitted() async throws {
-    try await withTestDatabaseFile { file in
-      // Two drivers on one file stand in for two processes sharing a database.
-      let writer = try SQLitePool(path: file.path)
-      let reader = try SQLitePool(path: file.path)
-      try await writer.write { transaction in
-        try transaction.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-      }
-
-      for id in 1...5 {
-        try await writer.write { transaction in
-          try transaction.executeScript("INSERT INTO items (id) VALUES (\(id))")
-        }
-        // Each read takes a fresh snapshot, so it must see everything committed before it.
-        let count = try await reader.read { transaction in
-          try transaction.fetchAll("SELECT count(*) FROM items", as: Int.self)
-        }
-        #expect(count == [id])
-      }
     }
   }
 

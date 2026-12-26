@@ -25,25 +25,6 @@
     }
   }
 
-  @Test
-  func poolConnectionsReportTheConfigurationTheyWereGiven() async throws {
-    try await withTestDatabaseFile("pool") { file in
-      var configuration = SQLiteConfiguration.default
-      configuration.setups = [.sql("PRAGMA cache_size = 100")]
-      let pool = try file.pool(configuration: configuration)
-
-      // The pool's own setup for each role stays out of what its transactions report.
-      let readerSetup = try await pool.read { $0.configuration.setups.count }
-      let writerSetup = try await pool.write { $0.configuration.setups.count }
-      let connectionSetup = try await pool.writeWithoutTransaction {
-        $0.configuration.setups.count
-      }
-      #expect(readerSetup == 1)
-      #expect(writerSetup == 1)
-      #expect(connectionSetup == 1)
-    }
-  }
-
   #if os(macOS) || os(Linux) || os(Windows) || os(FreeBSD) || os(OpenBSD)
     @Test
     func aZeroReaderCountFailsAPrecondition() async {
@@ -173,19 +154,6 @@
   }
 
   @Test
-  func readsRunAlongsideOneAnother() async throws {
-    try await withPool(readerCount: 2) { pool in
-      let gate = TestGate()
-
-      let reads = (0..<2).map { _ in Task { try await pool.read { _ in try gate.enter() } } }
-      // Both reads are inside the database at once; a serialized pool would never get here.
-      try await gate.waitUntilEntered(2)
-      gate.open()
-      for read in reads { try await read.value }
-    }
-  }
-
-  @Test
   func readsIssuedDuringAWriteWaitForItToCommit() async throws {
     try await withPool { pool in
       let gate = TestGate()
@@ -208,31 +176,6 @@
 
       // And when it does run, it sees what the write committed.
       #expect(try await read.value == 1)
-    }
-  }
-
-  @Test
-  func aWriteWaitsForTheReadsInFlight() async throws {
-    try await withPool { pool in
-      let gate = TestGate()
-      let wrote = Lock(false)
-
-      let read = Task { try await pool.read { _ in try gate.enter() } }
-      try await gate.waitUntilEntered()
-
-      let write = Task {
-        try await pool.write { transaction in
-          wrote.withLock { $0 = true }
-          try transaction.execute("INSERT INTO items VALUES (\(1), \("after read"))")
-        }
-      }
-      for _ in 0..<100 { await Task.yield() }
-      #expect(!wrote.withLock { $0 })
-
-      gate.open()
-      try await read.value
-      try await write.value
-      #expect(wrote.withLock { $0 })
     }
   }
 

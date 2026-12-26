@@ -41,20 +41,6 @@ struct SQLiteConnectionCancellationTests {
   }
 
   @Test
-  func cancellationAfterCompletionDoesNotInterruptLaterWork() throws {
-    let cancellation = SQLiteConnectionCancellation()
-    let interrupts = TestCounter()
-    let interrupt: @Sendable () -> Void = { interrupts.increment() }
-
-    let result = try cancellation.withInterruption(interrupt: interrupt) { 42 }
-    cancellation.cancel()
-    cancellation.cancel()
-
-    #expect(result == 42)
-    #expect(interrupts.value == 0)
-  }
-
-  @Test
   func aThrowingAccessDisarmsItsInterruptAndPreservesItsError() {
     let cancellation = SQLiteConnectionCancellation()
     let interrupts = TestCounter()

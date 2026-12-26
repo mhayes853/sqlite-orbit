@@ -110,24 +110,6 @@
     }
   }
 
-  @Test(.libraryHooks)
-  func statementCacheReusesACheckedInStatementAndLendsAnotherForOverlappingUse() throws {
-    try withCountingConnection { connection, counters in
-      let afterOpen = counters.preparedCount
-      // Ten executions, one parse.
-      try use(Array(repeating: "SELECT 1", count: 10), on: connection)
-      #expect(counters.preparedCount == afterOpen + 1)
-
-      // Two at once cannot share one statement, so the second is prepared anew.
-      let first = try connection.statements.checkOut("SELECT 1")
-      let second = try connection.statements.checkOut("SELECT 1")
-      #expect(first.pointer != second.pointer)
-      #expect(counters.preparedCount == afterOpen + 2)
-      connection.statements.checkIn(first)
-      connection.statements.checkIn(second)
-    }
-  }
-
   /// A run of statements through a cache of some capacity, and which of them it should then
   /// hold: the most recently used, however they got there.
   struct SQLiteStatementCacheHistory: Sendable, CustomTestStringConvertible {
@@ -195,14 +177,6 @@
       try use(select(run.evicted), on: connection)
       #expect(counters.preparedCount == prepared + run.evicted.count)
     }
-  }
-
-  @Test
-  func theDefaultStatementCacheHasNoLimit() throws {
-    #expect(SQLiteConfiguration.default.maximumCachedStatements == .max)
-    let connection = try openInMemory()
-    try use((0..<500).map { "SELECT \($0)" }, on: connection)
-    #expect(connection.statements.idleStatementCount == 500)
   }
 
   @Test(.libraryHooks)

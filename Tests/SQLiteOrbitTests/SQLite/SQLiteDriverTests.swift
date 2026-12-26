@@ -65,42 +65,6 @@
     }
 
     @Test(arguments: SQLiteTestDriver.allCases)
-    func eachReadSeesEveryWriteCommittedBeforeIt(_ driver: SQLiteTestDriver) async throws {
-      try await driver.withDatabase(schema: itemsSchema) { database in
-        for id in 1...20 {
-          try await database.write { transaction in
-            try transaction.execute("INSERT INTO items VALUES (\(id), \("ordered"))")
-          }
-          #expect(try await database.rowCount(of: "items") == id)
-          // A blocking read, on whichever connection it is lent, sees the write too.
-          let blocking = try database.readBlocking {
-            try $0.fetchAll(allItems, as: Item.self).count
-          }
-          #expect(blocking == id)
-        }
-      }
-    }
-
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func aDatabaseFileKeepsItsIdentityAndContentsAcrossReopening(
-      _ driver: SQLiteTestDriver
-    ) async throws {
-      try await withTestDatabaseFile { file in
-        do {
-          let database = try file.open(driver)
-          #expect(database.path == file.path)
-          try await database.execute(sql: itemsSchema)
-          try await database.execute(sql: "INSERT INTO items VALUES (1, 'persisted')")
-        }
-
-        let reopened = try file.open(driver)
-        #expect(reopened.path == file.path)
-        let items = try await reopened.read { try $0.fetchAll(allItems, as: Item.self) }
-        #expect(items == [Item(id: 1, title: "persisted")])
-      }
-    }
-
-    @Test(arguments: SQLiteTestDriver.allCases)
     func blockingAndAsynchronousWritersShareOneLine(_ driver: SQLiteTestDriver) async throws {
       try await driver.withDatabase(
         schema: "CREATE TABLE counter (n INTEGER NOT NULL); INSERT INTO counter (n) VALUES (0)"

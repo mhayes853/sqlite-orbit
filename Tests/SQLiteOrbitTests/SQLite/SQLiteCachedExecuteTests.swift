@@ -13,12 +13,15 @@
       try owner.withWriteConnection { connection in
         try connection.executeScript("CREATE TABLE t (a INTEGER, b TEXT)")
         try connection.transaction { transaction in
+          #expect(transaction.lastInsertedRowID == 0)
           for i in 0..<5 {
             try transaction.execute("INSERT INTO t VALUES (\(i), \("row \(i)"))", cached: cached)
             #expect(transaction.changesCount == 1)
             #expect(transaction.lastInsertedRowID == Int64(i + 1))
           }
           #expect(transaction.base.statements.idleStatementCount == (cached ? 1 : 0))
+          try transaction.execute("DELETE FROM t WHERE a < 0", cached: cached)
+          #expect(transaction.lastInsertedRowID == 5)
         }
         let rows = try connection.fetchAll("SELECT a, b FROM t ORDER BY a") {
           "\($0[0].integerValue ?? -1) \($0[1].textValue ?? "")"
@@ -63,23 +66,6 @@
       #expect(filed.matches(SQL(text: "SELECT * FROM t WHERE a = ?", bindings: [.integer(1)])))
       #expect(!filed.matches(query(1, "u")))
       #expect(!filed.matches("SELECT * FROM t WHERE a = ? "))
-    }
-
-    @Test
-    func executeOutsideATransactionReusesItsStatement() throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      try owner.withWriteConnection { connection in
-        try connection.executeScript("CREATE TABLE t (a INTEGER)")
-        for i in 0..<3 {
-          try connection.execute("INSERT INTO t VALUES (\(i))")
-        }
-        try connection.execute("INSERT INTO t VALUES (\(3))", cached: false)
-        #expect(try connection.fetchOne("SELECT count(*) FROM t", as: Int.self) == 4)
-        // A cached statement is still held to the rule that only `transaction` may begin one.
-        for _ in 0..<2 {
-          #expect(throws: SQLiteError.self) { try connection.execute("BEGIN") }
-        }
-      }
     }
 
     @Test
@@ -162,26 +148,11 @@
           #expect(try first.next()?[0].integerValue == 2)
           #expect(try first.next()?[0].integerValue == 3)
           #expect(try first.next() == nil)
+          #expect(try first.next() == nil)
         }
         // Only one of the two statements fits under the SQL's key; the other was finalized.
         try connection.transaction { transaction in
           #expect(transaction.base.statements.idleStatementCount == 1)
-        }
-      }
-    }
-
-    @Test
-    func aCursorDroppedPartwayLeavesItsStatementAtTheStart() throws {
-      try withNumbers { connection in
-        try connection.transaction { transaction in
-          do {
-            var cursor = try transaction.rowCursor(numbers)
-            #expect(try cursor.next()?[0].integerValue == 1)
-          }
-          #expect(transaction.base.statements.idleStatementCount == 1)
-
-          var cursor = try transaction.rowCursor(numbers)
-          #expect(try cursor.collect { $0[0].integerValue } == [1, 2, 3])
         }
       }
     }

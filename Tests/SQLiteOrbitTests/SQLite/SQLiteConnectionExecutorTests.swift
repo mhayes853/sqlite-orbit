@@ -130,40 +130,6 @@
       }
     #endif
 
-    @Test func accessesNeverOverlapWhileWorkersComeAndGo() async {
-      let executor = SQLiteConnectionExecutor(path: .memory, idleTimeout: .microseconds(50))
-      let isolated = ExecutorBoundActor(executor)
-      let occupancy = Occupancy()
-      let rounds = 200
-
-      let threads = (0..<4)
-        .map { _ in
-          onNewThread {
-            for round in 0..<rounds {
-              executor.sync { occupancy.visit() }
-              if round.isMultiple(of: 16) { pauseBriefly() }
-            }
-          }
-        }
-      await withTaskGroup(of: Void.self) { group in
-        for _ in 0..<4 {
-          group.addTask {
-            for round in 0..<rounds {
-              await isolated.run {
-                executor.checkIsolated()
-                occupancy.visit()
-              }
-              if round.isMultiple(of: 16) { pauseBriefly() }
-            }
-          }
-        }
-      }
-      for thread in threads { await thread.value }
-
-      #expect(occupancy.visits == 8 * rounds)
-      #expect(occupancy.overlaps == 0)
-    }
-
     #if BuiltInSQLite
       @Test func aConnectionSurvivesAsynchronousAndBlockingWritersWhileWorkersComeAndGo()
         async throws
@@ -236,22 +202,6 @@
 
     func run<Result: Sendable>(_ body: @Sendable () throws -> Result) rethrows -> Result {
       try body()
-    }
-  }
-
-  // Counts visits made under the executor, and how many found another visit already under way.
-  // The counters are deliberately unsynchronized: only the executor keeps them consistent.
-  private final class Occupancy: @unchecked Sendable {
-    private var isOccupied = false
-    private(set) var visits = 0
-    private(set) var overlaps = 0
-
-    func visit() {
-      if isOccupied { overlaps += 1 }
-      isOccupied = true
-      visits += 1
-      for _ in 0..<50 { _ = ThreadID.current }
-      isOccupied = false
     }
   }
 

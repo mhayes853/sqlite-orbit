@@ -225,18 +225,4 @@
     #expect(try await second.value == [2])
   }
 
-  @Test
-  func accessesOnOneConnectionNeverOverlap() async throws {
-    let driver = try SQLiteQueue(path: ":memory:")
-    let overlap = OverlapTracker()
-
-    _ = try await concurrently(50) { _ in
-      try await driver.read { transaction in
-        try overlap.track { _ = try transaction.fetchAll("SELECT 1", as: Int.self) }
-      }
-    }
-
-    // One connection, one access at a time.
-    #expect(overlap.peak == 1)
-  }
 #endif

@@ -21,6 +21,9 @@
         #expect(pool.metadata.configuration.journalMode == nil)
         #expect(pool.metadata.configuration.setups.count == 1)
         #expect(pool.metadata.readerCount == 3)
+        #expect(try await pool.read { $0.configuration.setups.count } == 1)
+        #expect(try await pool.write { $0.configuration.setups.count } == 1)
+        #expect(try await pool.writeWithoutTransaction { $0.configuration.setups.count } == 1)
       }
     }
 

@@ -210,34 +210,17 @@
     }
 
     @Test(arguments: SQLiteTestDriver.allCases)
-    func writeConnectionRefusesMutationCursors(_ kind: SQLiteTestDriver) async throws {
-      try await kind.withDatabase(schema: itemsSchema) { driver in
-        try await driver.writeWithoutTransaction { connection in
-          for cached in [false, true] {
-            let error = #expect(throws: SQLiteError.self) {
-              _ = try connection.rowCursor(
-                "INSERT INTO items (id) VALUES (1) RETURNING id",
-                cached: cached
-              )
-            }
-            #expect(error?.primaryCode == .readOnly)
-          }
-
-          #expect(try connection.fetchAll(itemIDs, as: Int.self).isEmpty)
-          try connection.execute("INSERT INTO items (id) VALUES (2)")
-          #expect(try connection.fetchAll(itemIDs, as: Int.self) == [2])
-        }
-        #expect(try await driver.read { try $0.fetchAll(itemIDs, as: Int.self) } == [2])
-      }
-    }
-
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func cachedMutationCursorsStayAvailableOnlyInsideExplicitTransactions(
+    func mutationCursorsStayAvailableOnlyInsideExplicitTransactions(
       _ kind: SQLiteTestDriver
     ) async throws {
       try await kind.withDatabase(schema: itemsSchema) { driver in
         try await driver.writeWithoutTransaction { connection in
           let insert: SQL = "INSERT INTO items (id) VALUES (\(1)) RETURNING id"
+          let error = #expect(throws: SQLiteError.self) {
+            _ = try connection.rowCursor(insert, cached: false)
+          }
+          #expect(error?.primaryCode == .readOnly)
+
           let inserted = try connection.transaction { transaction in
             var cursor = try transaction.executeRowCursor(insert, cached: true)
             return try cursor.collect { $0[0].integerValue }
@@ -246,10 +229,10 @@
 
           // This SQL now has a writable statement in the same connection's cache. The read-only
           // restriction must be checked when borrowing it as well as when preparing a new one.
-          let error = #expect(throws: SQLiteError.self) {
+          let cachedError = #expect(throws: SQLiteError.self) {
             _ = try connection.rowCursor(insert, cached: true)
           }
-          #expect(error?.primaryCode == .readOnly)
+          #expect(cachedError?.primaryCode == .readOnly)
 
           // In a write transaction the statement may write again, borrowing the cached writable
           // statement.
