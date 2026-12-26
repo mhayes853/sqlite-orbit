@@ -54,14 +54,4 @@ public struct SQLiteWALCheckpointResult: Hashable, Sendable {
   /// How many of those frames are now in the database file, or `-1` when the database is not in
   /// WAL mode.
   public var checkpointedFrameCount: Int
-
-  /// Creates a checkpoint result.
-  ///
-  /// - Parameters:
-  ///   - logFrameCount: How many frames the write-ahead log held.
-  ///   - checkpointedFrameCount: How many of those frames are now in the database file.
-  public init(logFrameCount: Int, checkpointedFrameCount: Int) {
-    self.logFrameCount = logFrameCount
-    self.checkpointedFrameCount = checkpointedFrameCount
-  }
 }
