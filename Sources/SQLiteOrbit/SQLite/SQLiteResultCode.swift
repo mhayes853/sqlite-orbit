@@ -101,8 +101,6 @@ public struct SQLiteOpenFlags: OptionSet, Hashable, Sendable {
   public static let fullMutex = Self(rawValue: 0x0001_0000)
   /// `SQLITE_OPEN_SHAREDCACHE`.
   public static let sharedCache = Self(rawValue: 0x0002_0000)
-  /// `SQLITE_OPEN_PRIVATECACHE`.
-  public static let privateCache = Self(rawValue: 0x0004_0000)
 }
 
 /// The flags that describe how a statement is prepared.
