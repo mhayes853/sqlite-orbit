@@ -429,5 +429,16 @@ struct RemindersModelTests {
       try await Task.sleep(for: .milliseconds(20))
     }
     #expect(refreshCount.withLock { $0 } == 2)
+
+    let recent = OrbitValueObservation<[WidgetReminder]>
+      .trackingAll(WidgetReminder.recent(limit: RemindersWidgetConfiguration.maximumReminderCount))
+    var values = recent.values(in: appDatabase).makeAsyncIterator()
+    #expect(try await values.next()?.map(\.id) == [reminder.id])
+
+    try await Reminder.setStatus(.completed, id: reminder.id, in: peerDatabase)
+    #expect(try await values.next()?.isEmpty == true)
+    try await Reminder.setStatus(.completed, id: reminder.id, in: peerDatabase)
+    let persisted = try await appDatabase.read { try Reminder.find(reminder.id).fetchOne($0) }
+    #expect(persisted?.status == .completed)
   }
 }

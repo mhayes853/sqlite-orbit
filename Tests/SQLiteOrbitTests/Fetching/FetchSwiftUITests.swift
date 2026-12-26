@@ -23,9 +23,11 @@
       @Test
       func rebuildingTheViewWithADifferentQueryObservesTheNewOne() async throws {
         let database = try await remindersDatabase(titles: "Milk", "Eggs")
+        let environment = try await remindersDatabase(titles: "Bread")
         let sut = SearchScreen(database: database)
 
-        try await ViewHosting.host(sut) {
+        // The explicit database must win over the environment on both renders.
+        try await ViewHosting.host(sut.orbitDatabase(environment)) {
           try await sut.inspection.inspect(after: settle) { view in
             let texts = try view.find(FilteredRemindersList.self).texts()
             #expect(texts == ["Milk"])
