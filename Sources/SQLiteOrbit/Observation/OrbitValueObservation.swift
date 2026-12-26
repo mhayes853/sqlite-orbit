@@ -145,8 +145,9 @@ extension [OrbitValueObservationEventHandler] {
 /// @Table struct Reminder { let id: Int; var title: String; var isCompleted = false }
 ///
 /// let database = try OrbitIPCDatabase(path: OrbitDatabasePath("reminders.sqlite"))
-/// let observation = OrbitValueObservation
-///   .trackingAll(Reminder.where { !$0.isCompleted })
+/// let observation = Reminder.where { !$0.isCompleted }
+///   .allRowsRequest()
+///   .observation()
 ///   .removeDuplicates()
 ///
 /// for try await reminders in observation.values(in: database) {
@@ -303,20 +304,6 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
   }
 
   #if StructuredQueries
-    /// Creates an observation that fetches every row of a table query.
-    ///
-    /// ```swift
-    /// let incomplete = OrbitValueObservation.trackingAll(Reminder.where { !$0.isCompleted })
-    /// ```
-    ///
-    /// - Parameter query: The table query to observe and fetch.
-    /// - Returns: An observation of every row `query` selects.
-    public static func trackingAll<S: SelectStatement>(
-      _ query: S
-    ) -> Self where S.QueryValue == (), S.Joins == (), Value == [S.From.QueryOutput] {
-      tracking(query.allRowsRequest())
-    }
-
     /// Creates an observation that fetches every row of a joined table query.
     ///
     /// Joined tables are decoded after the query's `FROM` table.

@@ -1066,11 +1066,6 @@
             """
         )
 
-        // Each declaration states the type the call must infer, so a shape that stops resolving,
-        // or resolves to another overload, fails to compile.
-        let table: OrbitValueObservation<[ObservedItem]> = .trackingAll(ObservedItem.all)
-        let filtered: OrbitValueObservation<[ObservedItem]> =
-          .trackingAll(ObservedItem.where { $0.id.eq(2) })
         // A joined table query infers its tuple of tables from the query rather than from a
         // contextual type, which the parameter-pack overloads cannot be solved from.
         let joined = OrbitValueObservation.trackingAll(
@@ -1092,8 +1087,6 @@
           return try #require(recorder.changes.first).value
         }
 
-        #expect(try first(table).map(\.title) == ["One", "Two"])
-        #expect(try first(filtered).map(\.title) == ["Two"])
         let joinedRows: [(ObservedItem, ObservedGroup)] = try first(joined)
         let firstJoinedRow: (ObservedItem, ObservedGroup)? = try first(firstJoined)
         #expect(joinedRows.map(\.1.name) == ["Group", "Group"])

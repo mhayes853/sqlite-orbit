@@ -1637,14 +1637,13 @@ statement cache keeps that alongside the statement, so a refetch compiles nothin
 `SQLiteQueue`, `SQLitePool`, `TursoPool`, and `OrbitIPCDatabase` are observable databases. A value
 observation fetches an initial value, then fetches again after a committed write that may affect
 its region.
-With the `StructuredQueries` trait, `trackingAll` and `trackingOne` observe a statement: a table
-query, a projection, a join, or typed SQL. The region is whatever the statement reads, resolved
-through views and subqueries down to their tables and columns:
+
+With `StructuredQueries`, call `observation()` on a statement request to observe a table query,
+projection, join, or typed SQL. SQLite resolves the read region through views and subqueries
+down to their tables and columns.
 
 ```swift
-let reminders = OrbitValueObservation.trackingAll(
-  Reminder.where { !$0.isCompleted }
-)
+let reminders = Reminder.where { !$0.isCompleted }.allRowsRequest().observation()
 
 let firstReminder = Reminder.order { $0.id }.limit(1).firstRowRequest().observation()
 
@@ -1714,8 +1713,7 @@ its read. Turso applications with expensive fetches can wait for only the writer
 alongside the triggering commit, then fetch their combined result:
 
 ```swift
-let reminders = OrbitValueObservation
-  .trackingAll(Reminder.all)
+let reminders = Reminder.all.allRowsRequest().observation()
   .refetching(.coalesced)
 ```
 
@@ -1980,8 +1978,9 @@ Passing a value observation directly preserves its operators, external dependenc
 controller, and shared runtime:
 
 ```swift
-let incompleteTitles = OrbitValueObservation
-  .trackingAll(Reminder.where { !$0.isCompleted }.order(by: \.title))
+let incompleteTitles = Reminder.where { !$0.isCompleted }.order(by: \.title)
+  .allRowsRequest()
+  .observation()
   .map { $0.map(\.title) }
   .removeDuplicates()
 

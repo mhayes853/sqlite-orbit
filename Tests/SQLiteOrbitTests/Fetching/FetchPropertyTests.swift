@@ -80,8 +80,9 @@
       func aSuppressedInitialValueFinishesLoadingAndKeepsEachPlaceholder() async throws {
         let database = try await remindersDatabase()
         let observation =
-          OrbitValueObservation
-          .trackingAll(Reminder.order(by: \.id))
+          Reminder.order(by: \.id)
+          .allRowsRequest()
+          .observation()
           .map { $0.map(\.title) }
           .filter { !$0.isEmpty }
 
@@ -112,8 +113,9 @@
       func loadingARequestOrAnObservationReplacesWhatIsObserved() async throws {
         let database = try await remindersDatabase(titles: "Milk", "Eggs")
         let eggs =
-          OrbitValueObservation
-          .trackingAll(Reminder.where { $0.title.eq("Eggs") })
+          Reminder.where { $0.title.eq("Eggs") }
+          .allRowsRequest()
+          .observation()
           .map { $0.map(\.title) }
 
         @Fetch(TitleSearch(term: "Milk"), database: database) var titles = [String]()
@@ -541,8 +543,9 @@
         // Properties given the same observation share its runtime across schedulers too, while
         // properties describing different reads do not share.
         let observation =
-          OrbitValueObservation
-          .trackingAll(Reminder.order(by: \.id))
+          Reminder.order(by: \.id)
+          .allRowsRequest()
+          .observation()
           .map { $0.map(\.title) }
         @Fetch(observation, database: database) var immediate = [String]()
         @Fetch(observation, database: database, scheduler: .async()) var asynchronous = [String]()
@@ -572,8 +575,9 @@
       func theScopedOrProcessDefaultDatabaseIsUsedWhenNoneIsGiven() async throws {
         let database = try await remindersDatabase(titles: "Milk")
         let observation =
-          OrbitValueObservation
-          .trackingAll(Reminder.order(by: \.id))
+          Reminder.order(by: \.id)
+          .allRowsRequest()
+          .observation()
           .map { $0.map(\.title) }
 
         OrbitDefaultDatabase.withValue(database) {
