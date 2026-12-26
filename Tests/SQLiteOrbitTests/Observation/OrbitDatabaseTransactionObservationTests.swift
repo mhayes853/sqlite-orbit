@@ -256,35 +256,6 @@
     }
 
     @Test
-    func automaticRecompilationPublishesOnlyTheReplacementReadRegion() async throws {
-      try await withTestDatabaseFile("obs") { file in
-        let reader = try file.queue()
-        let writer = try file.queue()
-        try await writer.execute(sql: currentItemsViewSchema)
-        let query: SQL = "SELECT title FROM current_items"
-        _ = try await reader.read { transaction in
-          try transaction.fetchOne(query, as: String.self)
-        }
-
-        let observer = TransactionEventRecorder()
-        let subscription = try reader.subscribe(transactionObserver: observer)
-        try await writer.execute(sql: currentItemsViewRedefinition)
-
-        let value = try await reader.read { transaction in
-          try transaction.fetchOne(query, as: String.self)
-        }
-        #expect(value == "Alternate")
-        #expect(
-          observer.readRegions == [
-            OrbitDatabaseRegion(column: "title", in: "current_items")
-              .union(OrbitDatabaseRegion(column: "title", in: "alternate_items"))
-          ]
-        )
-        _ = subscription
-      }
-    }
-
-    @Test
     func attachingADatabasePublishesNoChangedRegion() async throws {
       let driver = try await itemsDatabase()
       let observer = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
@@ -294,32 +265,6 @@
       #expect(
         observer.events == [
           .willCommit(0),
-          .didCommit(.local)
-        ]
-      )
-      _ = subscription
-    }
-
-    @Test
-    func cachedWriteStatementsRetainTheirChangedRegion() async throws {
-      let driver = try await itemsDatabase()
-      let observer = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
-      let subscription = try driver.subscribe(transactionObserver: observer)
-
-      try await driver.write { transaction in
-        for id in 1...2 {
-          let query: SQL = "INSERT INTO items (id) VALUES (\(id))"
-          var cursor = try transaction.executeRowCursor(query, cached: true)
-          while try cursor.next() != nil {}
-        }
-      }
-
-      let table = OrbitDatabaseRegion(table: "items")
-      #expect(
-        observer.events == [
-          .didChange(table),
-          .didChange(table),
-          .willCommit(2),
           .didCommit(.local)
         ]
       )

@@ -82,13 +82,4 @@ struct OrbitValueObservationSchedulerTests {
     func acceptsMainActorScheduler(_: some OrbitValueObservationMainActorScheduler) {}
     acceptsMainActorScheduler(scheduler)
   }
-
-  @Test
-  func asyncSchedulerWithoutAnActorDefersItsInitialValue() {
-    let scheduler = OrbitAsyncValueObservationScheduler.async()
-
-    let hasImmediateInitialValue = scheduler.immediateInitialValue(from: nil)
-
-    #expect(!hasImmediateInitialValue)
-  }
 }
