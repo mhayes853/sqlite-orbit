@@ -34,16 +34,6 @@ public struct OrbitValueObservationChange<Value: Sendable>: Sendable {
 
   /// The event whose fetch produced ``value``.
   public let source: OrbitValueObservationSource
-
-  /// Creates a change.
-  ///
-  /// - Parameters:
-  ///   - value: The value the observation produced.
-  ///   - source: The event whose fetch produced `value`.
-  public init(value: Value, source: OrbitValueObservationSource) {
-    self.value = value
-    self.source = source
-  }
 }
 
 extension OrbitValueObservationChange: Equatable where Value: Equatable {}
