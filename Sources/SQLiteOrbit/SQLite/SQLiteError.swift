@@ -62,22 +62,6 @@ public struct SQLiteError: Error, Hashable, Sendable {
     primaryCode == .busy || primaryCode == .locked
   }
 
-  /// Whether the statement stopped because it was interrupted with `sqlite3_interrupt`.
-  ///
-  /// Unlike ``isBusy``, this is not a failure to retry: something asked for the work to stop, and
-  /// it did. A database's own accesses already report their task's cancellation as a
-  /// `CancellationError` instead, so this is seen from work run through
-  /// ``SQLiteTransaction/sqliteConnection`` or a connection interrupted by other means.
-  ///
-  /// ```swift
-  /// catch let error as SQLiteError where error.isInterruption {
-  ///   // The work was cancelled, not failed. Report nothing.
-  /// }
-  /// ```
-  public var isInterruption: Bool {
-    primaryCode == .interrupt
-  }
-
   @usableFromInline
   static func reported(
     by library: borrowing SQLiteLibrary,

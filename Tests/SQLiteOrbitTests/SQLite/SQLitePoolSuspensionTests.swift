@@ -119,7 +119,7 @@
 
         await #expect(throws: OrbitDatabaseSuspendedError.self) { try await running.value }
         let refused = try #require(refusal.withLock { $0 } as? SQLiteError)
-        #expect(refused.isInterruption)
+        #expect(refused.primaryCode == .interrupt)
         #expect(try await itemCount(in: pool) == 0)
       }
     }
