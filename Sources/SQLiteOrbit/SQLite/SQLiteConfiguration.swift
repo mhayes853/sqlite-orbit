@@ -33,9 +33,8 @@ public struct SQLiteConfiguration: Sendable {
   /// A database shared between processes needs this: without a wait an overlapping write fails
   /// outright rather than queueing. Defaults to ``SQLiteBusyPolicy/timeout(_:)`` of five seconds.
   /// An access may change it for its own duration through
-  /// ``SQLiteWriteConnection/setBusyPolicy(_:)`` or
-  /// ``SQLiteWriteConnection/withBusyPolicy(_:perform:)``, and the configured policy is put back
-  /// when the access ends.
+  /// ``SQLiteWriteConnection/setBusyPolicy(_:)``, and the configured policy is put back when the
+  /// access ends.
   ///
   /// ```swift
   /// var configuration = SQLiteConfiguration.default

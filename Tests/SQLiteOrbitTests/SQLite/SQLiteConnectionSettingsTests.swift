@@ -93,47 +93,6 @@
       }
     }
 
-    @Test(arguments: [false, true])
-    func scopedPoliciesRestoreNestedValuesAndTheConfiguredHandler(throwBody: Bool) throws {
-      var configuration = SQLiteConfiguration.default
-      let installations = TestCounter()
-      if let install = configuration.library.busyHandler?.install {
-        configuration.busyPolicy = .handler { _ in false }
-        configuration.library.busyHandler?.install = LibraryHooks.installBusyHandler {
-          connection,
-          callback,
-          context in
-          installations.increment()
-          return install(connection, callback, context)
-        }
-      }
-      let driver = try SQLiteQueue(path: .memory, configuration: configuration)
-      let initialInstallations = installations.value
-      try driver.writeWithoutTransactionBlocking { connection throws in
-        do {
-          let value = try connection.withBusyPolicy(.timeout(.seconds(9))) { () throws in
-            #expect(try connection.fetchOne(busyTimeout, as: Int.self) == 9000)
-            #expect(throws: TestError.self) {
-              try connection.withBusyPolicy(.timeout(.seconds(2))) {
-                throw TestError()
-              }
-            }
-            #expect(connection.busyPolicy.kind == .timeout(.seconds(9)))
-            #expect(try connection.fetchOne(busyTimeout, as: Int.self) == 9000)
-            #expect(installations.value == initialInstallations)
-            if throwBody { throw TestError() }
-            return 42
-          }
-          #expect(value == 42)
-          #expect(!throwBody)
-        } catch is TestError {
-          #expect(throwBody)
-        }
-        #expect(connection.busyPolicy.kind == configuration.busyPolicy.kind)
-        #expect(installations.value == initialInstallations * 2)
-      }
-    }
-
     // MARK: - Foreign keys
 
     @Test
