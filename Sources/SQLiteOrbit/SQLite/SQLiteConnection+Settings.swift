@@ -1,30 +1,3 @@
-extension SQLiteReadConnection {
-  /// Uses a busy policy for `body`, then restores the policy in effect before it.
-  ///
-  /// ```swift
-  /// try await database.readWithoutTransaction { connection in
-  ///   try connection.withBusyPolicy(.waitIndefinitely) {
-  ///     try connection.fetchAll("SELECT title FROM reminders") { $0[0].textValue }
-  ///   }
-  /// }
-  /// ```
-  ///
-  /// Scopes may nest. Restoration is attempted even when `body` throws; its error takes precedence
-  /// over a restoration error. After a successful body, a restoration error is thrown. Connection
-  /// access cleanup retries restoring the configured settings if necessary. Handlers installed
-  /// through raw SQLite APIs cannot be restored.
-  ///
-  /// - Throws: A ``SQLiteFeatureUnavailableError`` for a ``SQLiteBusyPolicy/handler(_:)`` the
-  ///   library cannot install, a ``SQLiteError`` when the policy cannot be applied or restored, or
-  ///   whatever `body` throws.
-  public borrowing func withBusyPolicy<Result: ~Copyable>(
-    _ policy: SQLiteBusyPolicy,
-    perform body: () throws -> Result
-  ) throws -> Result {
-    try handle.pointee.withBusyPolicy(policy, perform: body)
-  }
-}
-
 extension SQLiteWriteConnection {
   /// Uses a busy policy for `body`, then restores the policy in effect before it.
   ///

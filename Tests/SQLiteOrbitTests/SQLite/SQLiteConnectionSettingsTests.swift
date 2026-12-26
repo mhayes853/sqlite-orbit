@@ -132,14 +132,6 @@
         #expect(connection.busyPolicy.kind == configuration.busyPolicy.kind)
         #expect(installations.value == initialInstallations * 2)
       }
-      try driver.readWithoutTransactionBlocking { connection throws in
-        // Even the policy already in effect is applied and then restored, installing a configured
-        // handler once on the way in and once on the way out.
-        try connection.withBusyPolicy(connection.busyPolicy) {
-          #expect(connection.busyPolicy.kind == configuration.busyPolicy.kind)
-        }
-        #expect(installations.value == initialInstallations * 4)
-      }
     }
 
     // MARK: - Foreign keys
