@@ -9,26 +9,19 @@ import Testing
 @Suite(.orbitDatabase(try makeTestDatabase()))
 struct RemindersModelTests {
   @Test
-  func newReminderPresentationUsesTheOnlyList() async throws {
-    let list = RemindersList(id: UUID(), title: "Personal")
-    try await insertFixture(lists: [list])
+  func addingAReminderRequiresAListAndUsesTheFirstOneCreated() async throws {
     let model = RemindersListsModel()
-    await model.load()
-
-    model.newReminderButtonTapped()
-
-    #expect(model.reminderForm?.reminder.remindersListID == list.id)
-  }
-
-  @Test
-  func newReminderDoesNotPresentTheListFormWhenThereAreNoLists() throws {
-    let model = RemindersListsModel()
-
     model.newReminderButtonTapped()
 
     #expect(model.reminderForm == nil)
     #expect(model.remindersListForm == nil)
     #expect(model.errorMessage == "Create a list before adding a reminder.")
+
+    let list = RemindersList(id: UUID(), title: "Personal")
+    try await insertFixture(lists: [list])
+    await model.load()
+    model.newReminderButtonTapped()
+    #expect(model.reminderForm?.reminder.remindersListID == list.id)
   }
 
   @Test
@@ -121,52 +114,26 @@ struct RemindersModelTests {
     #expect(model.errorMessage == "This reminder no longer exists.")
   }
 
-  @Test
-  func newReminderQuickActionUsesTheFirstListByPosition() async throws {
+  @Test(arguments: [false, true])
+  func quickActionRecoversWhenItsListBecomesAvailable(selectList: Bool) async throws {
     let work = RemindersList(id: UUID(), position: 1, title: "Work")
     let personal = RemindersList(id: UUID(), position: 0, title: "Personal")
+    let action: RemindersHomeQuickActions.Action = selectList ? .newInList(work.id) : .newReminder
+    let model = RemindersNavigationModel()
+
+    await model.open(action)
+    #expect(model.reminderForm == nil)
+    let message =
+      selectList
+      ? "This reminders list no longer exists."
+      : "Create a list before adding a reminder."
+    #expect(model.errorMessage == message)
+
     try await insertFixture(lists: [work, personal])
-    let model = RemindersNavigationModel()
-
-    await model.open(.newReminder)
-
-    #expect(model.reminderForm?.reminder.remindersListID == personal.id)
+    await model.open(action)
+    #expect(model.reminderForm?.reminder.remindersListID == (selectList ? work.id : personal.id))
     #expect(model.reminderForm?.isNew == true)
     #expect(model.errorMessage == nil)
-  }
-
-  @Test
-  func listQuickActionUsesTheSelectedList() async throws {
-    let personal = RemindersList(id: UUID(), position: 0, title: "Personal")
-    let work = RemindersList(id: UUID(), position: 1, title: "Work")
-    try await insertFixture(lists: [personal, work])
-    let model = RemindersNavigationModel()
-
-    await model.open(.newInList(work.id))
-
-    #expect(model.reminderForm?.reminder.remindersListID == work.id)
-    #expect(model.reminderForm?.isNew == true)
-    #expect(model.errorMessage == nil)
-  }
-
-  @Test
-  func newReminderQuickActionWithoutListsReportsAnError() async {
-    let model = RemindersNavigationModel()
-
-    await model.open(.newReminder)
-
-    #expect(model.reminderForm == nil)
-    #expect(model.errorMessage == "Create a list before adding a reminder.")
-  }
-
-  @Test
-  func quickActionForDeletedListReportsAnError() async {
-    let model = RemindersNavigationModel()
-
-    await model.open(.newInList(UUID()))
-
-    #expect(model.reminderForm == nil)
-    #expect(model.errorMessage == "This reminders list no longer exists.")
   }
 
   @Test
