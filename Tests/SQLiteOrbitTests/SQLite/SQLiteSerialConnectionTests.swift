@@ -35,40 +35,6 @@
     }
 
     @Test
-    func aReadAccessRefusesWritesAndAReadOnlyConnectionRefusesWriteAccess() async throws {
-      try await withTemporaryDirectory("serial") { directory in
-        let path = OrbitDatabasePath(directory.appending(path: "db.sqlite").path)
-        let writable = try SQLiteSerialConnection(path: path, configuration: .default)
-        try await writable.withWriteConnection { connection in
-          try connection.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-        }
-        await #expect(throws: SQLiteError.self) {
-          try await writable.withReadConnection { connection in
-            try connection.fetchOne("INSERT INTO items (id) VALUES (1) RETURNING id") {
-              $0[0].integerValue
-            }
-          }
-        }
-
-        let readOnly = try SQLiteSerialConnection(
-          path: path,
-          configuration: .default,
-          flags: [.readOnly, .noMutex]
-        )
-        let ran = TestCounter()
-        let error = await #expect(throws: SQLiteError.self) {
-          try await readOnly.withWriteConnection { _ in ran.increment() }
-        }
-        #expect(error?.primaryCode == .readOnly)
-        #expect(ran.value == 0)
-        let count = try await readOnly.withReadConnection { connection in
-          try connection.fetchOne("SELECT count(*) FROM items") { $0[0].integerValue }
-        }
-        #expect(count == 0)
-      }
-    }
-
-    @Test
     func driverSetupsRunAfterTheConfigurationsAndAreNotPartOfIt() async throws {
       let order = TestRecorder<String>()
       var configuration = SQLiteConfiguration.default

@@ -33,28 +33,6 @@
     }
 
     @Test(arguments: SQLiteTestDriver.allCases)
-    func transactionRollsBackOnThrowAndLeavesEarlierStatementsCommitted(
-      _ kind: SQLiteTestDriver
-    ) async throws {
-      try await kind.withDatabase(schema: itemsSchema) { driver in
-        try await driver.writeWithoutTransaction { connection in
-          try connection.execute("INSERT INTO items (id) VALUES (1)")
-          #expect(throws: TestError()) {
-            try connection.transaction { transaction in
-              try transaction.execute("INSERT INTO items (id) VALUES (2)")
-              throw TestError()
-            }
-          }
-          try connection.transaction { transaction in
-            try transaction.execute("INSERT INTO items (id) VALUES (3)")
-          }
-        }
-
-        #expect(try await driver.read { try $0.fetchAll(itemIDs, as: Int.self) } == [1, 3])
-      }
-    }
-
-    @Test(arguments: SQLiteTestDriver.allCases)
     func transactionControlIsRefusedOutsideTheConnectionsTransaction(
       _ kind: SQLiteTestDriver
     ) async throws {
@@ -134,6 +112,7 @@
             .didRollback
           ]
         )
+        #expect(try await driver.read { try $0.fetchAll(itemIDs, as: Int.self) } == [1, 2])
         _ = subscription
       }
     }

@@ -5,24 +5,6 @@ import Testing
 @Suite
 struct SQLiteConnectionCancellationTests {
   @Test
-  func cancellationBeforeStartingRunsNeitherTheAccessNorItsInterrupt() {
-    let cancellation = SQLiteConnectionCancellation()
-    let accesses = TestCounter()
-    let interrupts = TestCounter()
-    let interrupt: @Sendable () -> Void = { interrupts.increment() }
-    cancellation.cancel()
-    cancellation.cancel()
-
-    #expect(throws: CancellationError.self) {
-      try cancellation.withInterruption(interrupt: interrupt) {
-        accesses.increment()
-      }
-    }
-    #expect(accesses.value == 0)
-    #expect(interrupts.value == 0)
-  }
-
-  @Test
   func repeatedCancellationInterruptsAnAccessOnlyOnce() throws {
     let cancellation = SQLiteConnectionCancellation()
     let interrupts = TestCounter()

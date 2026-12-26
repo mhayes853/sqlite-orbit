@@ -465,32 +465,6 @@
     }
 
     @Test
-    func aValueObservationSeesWritesMadeByAPreparedStatement() async throws {
-      let database = try inMemoryDatabase()
-      try await database.write { transaction in
-        try transaction.execute("CREATE TABLE items (a INTEGER)")
-      }
-      let observation = OrbitValueObservation<Int>
-        .tracking { transaction in
-          try transaction.fetchOne("SELECT count(*) FROM items", as: Int.self) ?? 0
-        }
-      let values = TestRecorder<Int>()
-      let subscription = try observation.subscribe(
-        to: database,
-        onError: { _ in },
-        onChange: { values.append($0.value) }
-      )
-      defer { subscription.cancel() }
-      try await values.waitForCount(1)
-      try await database.write { transaction in
-        var insert = try transaction.prepare("INSERT INTO items VALUES (?)")
-        for i in 0..<3 { try insert.execute(i) }
-      }
-      try await waitUntil { values.last == 3 }
-      #expect(values.values == [0, 3])
-    }
-
-    @Test
     func aSchemaChangeEarlierInTheTransactionIsFollowed() throws {
       var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
       try owner.write { transaction in

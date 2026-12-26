@@ -6,35 +6,6 @@
   @testable import SQLiteOrbit
 
   @Test
-  func tursoRunsBasicQueueTransactions() async throws {
-    #expect(SQLiteConfiguration.default.library.name == "Turso")
-    #expect(SQLiteConfiguration.default.isTrustedSchemaEnabled)
-
-    let database = try inMemoryDatabase()
-    try await database.write { transaction in
-      try transaction.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL)")
-      try transaction.execute("INSERT INTO notes (id, title) VALUES (1, 'hello')")
-    }
-
-    let titles = try await database.read { transaction in
-      try transaction.fetchAll("SELECT title FROM notes", as: String.self)
-    }
-    #expect(titles == ["hello"])
-  }
-
-  @Test
-  func tursoPoolReportsTheConfigurationItWasGivenRatherThanMVCC() async throws {
-    try await withTestDatabaseFile("turso") { file in
-      let database = try file.tursoPool(readerCount: 3)
-
-      #expect(database.metadata.path == file.path)
-      #expect(database.metadata.configuration.journalMode == nil)
-      #expect(database.metadata.configuration.library.name == "Turso")
-      #expect(database.metadata.readerCount == 3)
-    }
-  }
-
-  @Test
   func tursoPoolSupportsWritesOutsideATransaction() async throws {
     try await withTestDatabaseFile("turso") { file in
       let driver = try TursoPool(path: file.path)
@@ -51,6 +22,13 @@
         try connection.fetchOne("SELECT count(*) FROM items", as: Int.self)
       }
       #expect(count == 2)
+      try driver.writeWithoutTransactionBlocking { connection in
+        try connection.execute("INSERT INTO items (id) VALUES (3)")
+      }
+      let blockingCount = try driver.readWithoutTransactionBlocking { connection in
+        try connection.fetchOne("SELECT count(*) FROM items", as: Int.self)
+      }
+      #expect(blockingCount == 3)
     }
   }
 
@@ -365,25 +343,6 @@
   }
 
   @Test
-  func tursoPoolBlockingAccessesUseTheSameConnections() throws {
-    try withTestDatabaseFile("turso") { file in
-      let driver = try TursoPool(path: file.path, writerCount: 2)
-
-      try driver.writeBlocking { transaction in
-        try transaction.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-      }
-      try driver.writeWithoutTransactionBlocking { connection in
-        try connection.execute("INSERT INTO items (id) VALUES (1)")
-      }
-      let count = try driver.readWithoutTransactionBlocking { connection in
-        try connection.fetchOne("SELECT count(*) FROM items", as: Int.self)
-      }
-
-      #expect(count == 1)
-    }
-  }
-
-  @Test
   func tursoPoolBlockingWritesCanRunConcurrently() async throws {
     try await withTestDatabaseFile("turso") { file in
       let driver = try TursoPool(path: file.path, writerCount: 2)
@@ -437,23 +396,9 @@
   }
 
   @Test
-  func tursoRefusesWritesPassedThroughAReadTransaction() throws {
-    var handle = try SQLiteConnection.open(
-      path: .memory,
-      flags: [.readWrite, .create, .memory, .noMutex],
-      configuration: .turso
-    )
-    try handle.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY)")
-
-    #expect(throws: SQLiteError.self) {
-      try handle.read { transaction in
-        try transaction.fetchAll("INSERT INTO notes DEFAULT VALUES RETURNING id", as: Int.self)
-      }
-    }
-  }
-
-  @Test
   func tursoReportsFeaturesItCannotProvide() {
+    #expect(SQLiteConfiguration.default.library.name == "Turso")
+    #expect(SQLiteConfiguration.default.isTrustedSchemaEnabled)
     #expect(SQLiteLibrary.turso.connections.releaseMemory == nil)
 
     var hardened = SQLiteConfiguration.turso

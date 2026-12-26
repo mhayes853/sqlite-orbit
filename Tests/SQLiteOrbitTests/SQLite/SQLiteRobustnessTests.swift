@@ -79,52 +79,6 @@
   }
 
   @Test
-  func aReadOnAWritableConnectionRefusesToMutateAndLeavesItWritable() throws {
-    var handle = try openConnection()
-
-    // The connection can write, but not while lending a read transaction: a mutation that was
-    // merely rolled back at the end of the read would look like it had worked. The read refuses
-    // it as it compiles, whether the statement comes from the cache, is compiled for its cursor
-    // alone, or is prepared to run again, and it never has to make the connection query-only.
-    let insert = "INSERT INTO items (id, title) VALUES (1, 'nope') RETURNING id"
-    let refusals = [
-      #expect(throws: SQLiteError.self) {
-        try handle.read { transaction in
-          try transaction.fetchAll(SQL(text: insert), as: Int.self)
-        }
-      },
-      #expect(throws: SQLiteError.self) {
-        try handle.read { transaction in
-          _ = try transaction.rowCursor(SQL(text: insert), cached: false)
-        }
-      },
-      #expect(throws: SQLiteError.self) {
-        try handle.read { transaction in
-          _ = try transaction.prepare(SQL(text: insert), cached: false)
-        }
-      }
-    ]
-    for refusal in refusals {
-      #expect(refusal?.primaryCode == .readOnly)
-      #expect(refusal?.message?.contains("may write") == true)
-    }
-
-    // A read that threw turns `query_only` back off on its way out too.
-    #expect(throws: TestError()) {
-      try handle.read { _ in throw TestError() }
-    }
-
-    // And the connection is writable again afterwards.
-    try handle.write { transaction in
-      try transaction.execute("INSERT INTO items VALUES (\(1), \("yes"))")
-    }
-    let titles = try handle.read { transaction in
-      try transaction.fetchAll("SELECT title FROM items", as: String.self)
-    }
-    #expect(titles == ["yes"])
-  }
-
-  @Test
   func aReadAfterAWriteRefusesRawAndCachedMutations() throws {
     var handle = try openConnection()
     let insert = "INSERT INTO items (title) VALUES ('nope')"

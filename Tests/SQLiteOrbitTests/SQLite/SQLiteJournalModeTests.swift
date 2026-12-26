@@ -140,7 +140,11 @@
       @Test
       func aTursoPoolRunsInMVCCWithoutAddingToTheConfigurationsSetups() async throws {
         try await withTestDatabaseFile("turso") { file in
-          let pool = try TursoPool(path: file.path)
+          let pool = try file.tursoPool(readerCount: 3)
+          #expect(pool.metadata.path == file.path)
+          #expect(pool.metadata.readerCount == 3)
+          #expect(pool.metadata.configuration.journalMode == nil)
+          #expect(pool.metadata.configuration.library.name == "Turso")
           #expect(try await journalMode(of: pool)?.lowercased() == SQLiteJournalMode.mvcc.rawValue)
           let setupCount = try await pool.writeWithoutTransaction { connection in
             connection.configuration.setups.count
