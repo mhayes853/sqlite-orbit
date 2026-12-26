@@ -314,11 +314,6 @@ func databaseCursorsSupportTerminalAlgorithms() async throws {
   }
   #expect(collectedSum == 14)
 
-  let minimum = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).min()
-  }
-  #expect(minimum == 1)
-
   let maximum = try withTestRead(state) { transaction in
     try transaction.fetchCursor(numbersSQL, as: Int.self).max()
   }
