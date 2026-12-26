@@ -339,23 +339,6 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   }
 
   extension Table {
-    /// The region containing a declared column in this table.
-    ///
-    /// ```swift
-    /// let titles = Reminder.databaseRegion(\.title)
-    /// ```
-    ///
-    /// - Parameter column: A key path to the column.
-    public static func databaseRegion<Column: _TableColumnExpression>(
-      _ column: KeyPath<TableColumns, Column>
-    ) -> OrbitDatabaseRegion {
-      OrbitDatabaseRegion(
-        columns: Self.columns[keyPath: column]._names,
-        in: tableName,
-        schema: sqliteSchemaName
-      )
-    }
-
     /// The region containing declared columns in this table.
     ///
     /// ```swift

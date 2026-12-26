@@ -145,7 +145,6 @@ struct OrbitDatabaseRegionTests {
 
       #expect(OrbitDatabaseRegion(Reminder.self) == reminders)
       #expect(OrbitDatabaseRegion(Reminder.title) == title)
-      #expect(Reminder.databaseRegion(\.title) == title)
       #expect(Reminder.databaseRegion { $0.title } == title)
       #expect(
         Reminder.databaseRegion { ($0.title, $0.isCompleted) }
@@ -156,7 +155,7 @@ struct OrbitDatabaseRegionTests {
       let archived = OrbitDatabaseRegion(table: "items", schema: "archive")
       #expect(OrbitDatabaseRegion(ArchivedItem.self) == archived)
       #expect(
-        ArchivedItem.databaseRegion(\.name)
+        ArchivedItem.databaseRegion { $0.name }
           == OrbitDatabaseRegion(column: "name", in: "items", schema: "archive")
       )
     }

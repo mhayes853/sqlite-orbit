@@ -1607,7 +1607,7 @@ With the `StructuredQueries` trait, regions can also be named through a table's 
 
 ```swift
 let reminders = OrbitDatabaseRegion(Reminder.self)
-let titles = Reminder.databaseRegion(\.title)
+let titles = OrbitDatabaseRegion(Reminder.title)
 let visibleFields = Reminder.databaseRegion { ($0.title, $0.isCompleted) }
 ```
 
