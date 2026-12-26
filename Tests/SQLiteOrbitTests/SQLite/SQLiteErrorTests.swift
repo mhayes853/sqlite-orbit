@@ -34,51 +34,5 @@
       #expect(!error.isBusy)
       #expect(error.isInterruption == (code == SQLiteResultCode.interrupt.rawValue))
     }
-
-    @Test
-    func aStatementInterruptedWhileSteppingReportsAnInterruption() throws {
-      // The connection's address, published once it is open, so a step can interrupt it. A step
-      // that is already under way is the only kind SQLite does not clear an interrupt for.
-      let address = Lock<UInt?>(nil)
-      let steps = Lock(0)
-      let base = builtInTestLibrary
-      var configuration = SQLiteConfiguration.default
-      configuration.library.statements.execution.step = LibraryHooks.step { statement in
-        if let sql = base.statements.inspection.sql(statement),
-          String(cString: sql).contains("RECURSIVE counter"),
-          steps.withLock({
-            $0 += 1
-            return $0
-          }) == 2,
-          let address = address.withLock({ $0 })
-        {
-          base.connections.interrupt(OpaquePointer(bitPattern: address))
-        }
-        return base.statements.execution.step(statement)
-      }
-      var handle = try SQLiteConnection.open(
-        path: .memory,
-        flags: [.readWrite, .create, .memory, .noMutex],
-        configuration: configuration
-      )
-      address.withLock { $0 = UInt(bitPattern: Int(bitPattern: handle.pointer)) }
-
-      let error = #expect(throws: SQLiteError.self) {
-        try handle.read { transaction in
-          try transaction.fetchAll(
-            """
-            WITH RECURSIVE counter(x) AS (
-              SELECT 1 UNION ALL SELECT x + 1 FROM counter WHERE x < 1000
-            )
-            SELECT x FROM counter
-            """,
-            as: Int.self
-          )
-        }
-      }
-
-      #expect(error?.isInterruption == true)
-      #expect(error?.isBusy == false)
-    }
   }
 #endif

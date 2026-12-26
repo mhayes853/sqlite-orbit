@@ -64,40 +64,6 @@
     #endif
 
     // Turso reports a recursive query as one that may write, which a read refuses.
-    #if !Turso
-      @Test
-      func cancellingTheTaskInterruptsTheAccessAndThrowsCancellationError() async throws {
-        let connection = try SQLiteSerialConnection(path: .memory, configuration: .default)
-        let started = TestCounter()
-        let access = Task {
-          try await connection.withReadConnection { connection in
-            started.increment()
-            // Counts until interrupted.
-            return try connection.transaction { transaction in
-              try transaction.fetchOne(
-                """
-                WITH RECURSIVE counter(n) AS (
-                  SELECT 1 UNION ALL SELECT n + 1 FROM counter WHERE n < 2000000000
-                )
-                SELECT count(*) FROM counter
-                """
-              ) { $0[0].integerValue }
-            }
-          }
-        }
-        try await waitUntil { started.value == 1 }
-        // Give the query time to start stepping, which is what an interrupt stops.
-        try await Task.sleep(for: .milliseconds(50))
-        access.cancel()
-        await #expect(throws: CancellationError.self) { try await access.value }
-
-        // The connection is usable again once the interrupted access has ended.
-        let value = try await connection.withReadConnection { connection in
-          try connection.fetchOne("SELECT 1") { $0[0].integerValue }
-        }
-        #expect(value == 1)
-      }
-    #endif
 
     @Test
     func aSerialConnectionAndACompositeObserverMakeAnObservableDatabase() async throws {

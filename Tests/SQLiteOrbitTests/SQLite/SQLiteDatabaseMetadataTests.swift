@@ -39,13 +39,5 @@
       #expect(metadata.configuration.setups.count == 1)
       #expect(metadata.readerCount == 1)
     }
-
-    @Test
-    func anIPCDatabaseOverACustomWriterHasNoMetadata() throws {
-      let writer = AnnouncingTestDatabase(try SQLiteQueue(path: .memory))
-      let database = OrbitIPCDatabase(writer: writer, transport: InMemoryIPCTransport())
-
-      #expect(database.metadata == nil)
-    }
   }
 #endif

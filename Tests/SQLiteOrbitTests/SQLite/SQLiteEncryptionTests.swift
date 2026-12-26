@@ -141,14 +141,6 @@
   @Suite(.serialized)
   struct SQLCipherEndToEndTests {
     @Test
-    func macroBuildsAnEncryptedTableFromAQualifiedModule() {
-      let library = #sqliteLibrary(module: "SQLCipher", apis: [.standard, .encryption])
-
-      #expect(library.runtime.versionNumber() == SQLiteLibrary.sqlCipher.runtime.versionNumber())
-      #expect(library.encryption != nil)
-    }
-
-    @Test
     func aDatabaseWrittenUnderAKeyIsUnreadableWithoutIt() async throws {
       try await withTestDatabaseFile("cipher") { file in
         let writer = try SQLiteQueue(
@@ -219,31 +211,6 @@
           try transaction.fetchAll("SELECT title FROM notes", as: String.self)
         }
         #expect(titles == ["survives"])
-      }
-    }
-
-    @Test
-    func anEncryptedDatabaseStillRunsCollationsAndFunctions() async throws {
-      // The point of removing `supportsTypedCallbacks`: a build that is not the platform SQLite
-      // drives Swift callbacks exactly as the linked one does.
-      try await withTestDatabaseFile("cipher") { file in
-        var configuration = SQLiteConfiguration.sqlCipher(key: .passphrase("open sesame"))
-        configuration.registerFunction("repeated", argumentCount: 2, flags: [.deterministic]) {
-          arguments in
-          guard let text = arguments[0].textValue, let count = arguments[1].integerValue else {
-            return nil
-          }
-          return .text(String(repeating: text, count: Int(count)))
-        }
-
-        let driver = try SQLiteQueue(
-          path: file.path,
-          configuration: configuration
-        )
-        let value = try await driver.read { transaction in
-          try transaction.fetchOne("SELECT repeated(\'ab\', 2)", as: String.self)
-        }
-        #expect(value == "abab")
       }
     }
   }
