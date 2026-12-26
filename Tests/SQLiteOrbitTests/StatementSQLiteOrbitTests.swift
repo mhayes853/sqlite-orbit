@@ -78,6 +78,9 @@
       #expect(snapshot.7?.0 == QueryFirstItem(id: 1, quantity: 3))
       #expect(snapshot.7?.1 == QueryFirstLabel(id: 10, itemID: 1, name: "primary"))
       #expect(snapshot.8 == 3)
+      await #expect(throws: OrbitDatabaseRecordNotFoundError.self) {
+        try await database.read { try QueryFirstItem.all.find($0, key: 99) }
+      }
 
       try await database.writeWithoutTransaction { connection in
         try QueryFirstItem.insert { QueryFirstItem(id: 2, quantity: 4) }.execute(connection)

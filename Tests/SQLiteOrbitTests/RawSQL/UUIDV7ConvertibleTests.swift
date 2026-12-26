@@ -18,17 +18,13 @@
       try expectRoundTrip(id, .text(lowercase))
       try expectRoundTrip(OrbitBinaryUUIDV7(id), .blob(bytes))
       try expectRoundTrip(OrbitUppercaseUUIDV7(id), .text(uppercase))
+      #expect(try UUIDV7(orbitDatabaseValue: .text(uppercase)) == id)
+      #expect(try OrbitUppercaseUUIDV7(orbitDatabaseValue: .text(lowercase)).uuidV7 == id)
       try expectRoundTrip(UUIDV7?.none, .null)
       try expectRoundTrip(UUIDV7?.some(id), .text(lowercase))
       // The binary form is the identifier's bytes in order, the same order swift-uuidv7's
       // `BytesRepresentation` binds, so either can read the other.
       #expect(bytes == withUnsafeBytes(of: id.uuid, [UInt8].init))
-    }
-
-    @Test
-    func textInEitherCaseReadsAsEitherSpelling() throws {
-      #expect(try UUIDV7(orbitDatabaseValue: .text(uppercase)) == id)
-      #expect(try OrbitUppercaseUUIDV7(orbitDatabaseValue: .text(lowercase)).uuidV7 == id)
     }
 
     @Test(arguments: [OrbitDatabaseValue.null, .integer(1), .real(1), .text("1"), .blob([1])])

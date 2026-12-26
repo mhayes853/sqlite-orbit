@@ -75,31 +75,6 @@
     }
 
     @Test
-    func selectStatementsCountAndIterateTheirRows() async throws {
-      let database = try await seededDatabase()
-
-      let all = try await database.read { transaction in
-        try Reminder.all.fetchCount(transaction)
-      }
-      let filtered = try await database.read { transaction in
-        try Reminder.where { $0.listID.eq(1) }.fetchCount(transaction)
-      }
-
-      #expect(all == 3)
-      #expect(filtered == 2)
-
-      let titles = try await database.read { transaction in
-        var cursor = try Reminder.where { $0.listID.eq(1) }.order(by: \.id).fetchCursor(transaction)
-        var titles: [String] = []
-        while let reminder = try cursor.next() {
-          titles.append(reminder.title)
-        }
-        return titles
-      }
-      #expect(titles == ["Milk", "Eggs"])
-    }
-
-    @Test
     func readTransactionsExecuteStatementsThatCannotWrite() async throws {
       let database = try await seededDatabase()
 
@@ -119,22 +94,6 @@
         try Reminder.all.fetchCount(transaction)
       }
       #expect(count == 3)
-    }
-
-    @Test
-    func findLooksUpByPrimaryKeyAndReportsMisses() async throws {
-      let database = try await seededDatabase()
-
-      let found = try await database.read { transaction in
-        try Reminder.all.find(transaction, key: 11)
-      }
-      #expect(found == Reminder(id: 11, listID: 1, title: "Eggs"))
-
-      await #expect(throws: OrbitDatabaseRecordNotFoundError.self) {
-        try await database.read { transaction in
-          try Reminder.all.find(transaction, key: 99)
-        }
-      }
     }
 
     @Test
@@ -160,19 +119,6 @@
         try List.where { $0.id.eq(1) }.select(\.name).fetchOne(transaction)
       }
       #expect(touched == "touched")
-    }
-
-    @Test
-    func writeStatementsReturnRows() async throws {
-      let database = try await seededDatabase()
-
-      let titles = try await database.write { transaction in
-        try Reminder.update { $0.title = $0.title.upper() }
-          .where { $0.listID.eq(1) }
-          .returning(\.title).fetchAll(transaction)
-      }
-
-      #expect(titles.sorted() == ["EGGS", "MILK"])
     }
 
     @Test

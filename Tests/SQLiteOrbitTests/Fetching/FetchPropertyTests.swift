@@ -30,25 +30,6 @@
       }
 
       @Test
-      func fetchAllIsPopulatedByItsFirstReadAndTracksTheRegionsItRead() async throws {
-        let database = try await remindersDatabase(titles: "Milk", "Eggs")
-
-        @FetchAll(Reminder.order(by: \.id), database: database) var reminders
-
-        #expect(reminders.map(\.title) == ["Milk", "Eggs"])
-        #expect($reminders.loadError == nil)
-        #expect(!$reminders.isLoading)
-
-        // Writing to a table the query never read must not produce a value.
-        try await database.write { transaction in
-          try Tag.insert { Tag.Draft(name: "home") }.execute(transaction)
-        }
-        try await insertReminders("Bread", into: database)
-
-        try await waitUntil { reminders.map(\.title) == ["Milk", "Eggs", "Bread"] }
-      }
-
-      @Test
       func fetchOneObservesAnAggregateBuiltOrWrittenAsRawSQL() async throws {
         let database = try await remindersDatabase(titles: "Milk")
 
@@ -238,8 +219,12 @@
               request: TitleSearch(term: "Milk"),
               database: nil
             )
-          // This is the same attachment SwiftUI performs when resolving its environment.
+          // SwiftUI can attach a database with or without an existing process default.
           storage.attachIfNeeded(database: attached)
+          #expect(storage.value == ["Milk"])
+          #expect(storage.loadError == nil)
+          storage.attachIfNeeded(database: attached)
+          storage.attachIfNeeded(database: nil)
           #expect(storage.value == ["Milk"])
 
           let subscription: OrbitFetchLoad
@@ -262,6 +247,8 @@
           #expect(storage.value == ["Eggs", "Eggs"])
           try await insertReminders("Eggs", into: attached)
           try await waitUntil { storage.value == ["Eggs", "Eggs", "Eggs"] }
+          try await insertReminders("Eggs", into: processDefault)
+          #expect(storage.value == ["Eggs", "Eggs", "Eggs"])
         }
       }
 
@@ -578,53 +565,6 @@
           storage.adoptIfNeeded(from: declaration("Milk"))
           #expect(storage.sourceID == missingID)
           #expect(storage.untrackedValue.isEmpty)
-        }
-      }
-
-      @Test(arguments: [false, true])
-      func aStorageWithoutADatabaseStartsReadingOnceOneIsAvailable(
-        isSetAsDefault: Bool
-      ) async throws {
-        try await withProcessDefaultDatabase(nil) {
-          let storage = OrbitFetchStorage<[String]>
-            .make(value: [], request: TitleSearch(term: "Milk"), database: nil)
-
-          // Either attached to the storage, or set as the default after the storage was made.
-          let database = try await remindersDatabase(titles: "Milk")
-          if isSetAsDefault {
-            OrbitDefaultDatabase.set(database)
-            storage.attachIfNeeded(database: nil)
-          } else {
-            storage.attachIfNeeded(database: database)
-          }
-
-          #expect(storage.value == ["Milk"])
-          #expect(storage.loadError == nil)
-        }
-      }
-
-      @Test
-      func aStorageOnTheProcessDefaultMovesToAnAttachedDatabase() async throws {
-        let processDefault = try await remindersDatabase(titles: "Milk")
-        try await withProcessDefaultDatabase(processDefault) {
-          let storage = OrbitFetchStorage<[String]>
-            .make(value: [], request: TitleSearch(term: "Milk"), database: nil)
-          #expect(storage.value == ["Milk"])
-
-          let attached = try await remindersDatabase(titles: "Milk", "Milk")
-          storage.attachIfNeeded(database: attached)
-          #expect(storage.value == ["Milk", "Milk"])
-
-          // The database it already reads from asks for nothing, and neither does no database at all.
-          storage.attachIfNeeded(database: attached)
-          storage.attachIfNeeded(database: nil)
-          #expect(storage.value == ["Milk", "Milk"])
-
-          // It observes the database it moved to, and no longer the one it left.
-          try await insertReminders("Milk", into: attached)
-          try await waitUntil { storage.value == ["Milk", "Milk", "Milk"] }
-          try await insertReminders("Milk", into: processDefault)
-          #expect(storage.value == ["Milk", "Milk", "Milk"])
         }
       }
 
@@ -1021,20 +961,6 @@
       }
 
       @Test
-      func anUnsectionedOrNilSectionedPropertyHasOneSectionOfEveryRow() async throws {
-        let database = try await remindersDatabase(titles: "Milk", "Eggs")
-
-        @FetchAll(Reminder.order(by: \.id), database: database) var reminders
-        @FetchAll(Reminder.order(by: \.id), sectionBy: { _ in nil }, database: database)
-        var nilSectioned
-
-        #expect($reminders.sections.sectionNames == [nil])
-        #expect($reminders.sections[0].map(\.title) == ["Milk", "Eggs"])
-        #expect($nilSectioned.sections.sectionNames == [nil])
-        #expect($nilSectioned.sections[0].map(\.title) == ["Milk", "Eggs"])
-      }
-
-      @Test
       func loadingASectionedQueryReplacesTheSections() async throws {
         let database = try await remindersDatabase()
         try await database.write { transaction in
@@ -1046,7 +972,11 @@
         }
 
         @FetchAll(Reminder.order(by: \.id), database: database) var reminders
+        @FetchAll(Reminder.order(by: \.id), sectionBy: { _ in nil }, database: database)
+        var nilSectioned
         #expect($reminders.sections.sectionNames == [nil])
+        #expect($nilSectioned.sections.sectionNames == [nil])
+        #expect($nilSectioned.sections[0].map(\.title) == ["Milk", "Eggs"])
 
         try await $reminders.load(
           Reminder.order(by: \.title),

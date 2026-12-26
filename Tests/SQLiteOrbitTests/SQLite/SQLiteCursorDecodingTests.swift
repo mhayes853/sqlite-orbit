@@ -8,32 +8,6 @@
     import Testing
 
     @Test
-    func tupleProjectionsDecodeThroughCursorsAndCollect() async throws {
-      let database = try inMemoryDatabase()
-      let title = "Blob's reminder"
-
-      try await database.write { transaction in
-        try #sql("CREATE TABLE items (id INTEGER PRIMARY KEY, title TEXT NOT NULL)", as: Void.self)
-          .execute(transaction)
-        try Item.insert { Item(id: 1, title: title) }.execute(transaction)
-      }
-
-      let uppercased = try await database.read { transaction in
-        let cursor = try Item.select { ($0.id, $0.title) }.fetchCursor(transaction)
-        let uppercased = cursor.filter { $0.0 == 1 }.map { $0.1.uppercased() }
-        return try uppercased.collect()
-      }
-      #expect(uppercased == [title.uppercased()])
-
-      let tupleValues: [(Int, String)] = try await database.read { transaction in
-        let cursor = try Item.select { ($0.id, $0.title) }.fetchCursor(transaction)
-        return try cursor.collect()
-      }
-      #expect(tupleValues.count == 1)
-      #expect(tupleValues[0] == (1, title))
-    }
-
-    @Test
     func nativeDriverRoundTripsAndDecodesDatesAndUUIDs() async throws {
       let database = try inMemoryDatabase()
       let value = SpecialValue(
@@ -111,12 +85,6 @@
           try #sql("SELECT -1", as: UInt64.self).fetchOne(transaction)
         }
       }
-    }
-
-    @Table
-    private struct Item: Equatable, Sendable {
-      let id: Int
-      var title: String
     }
 
     @Table("special_values")

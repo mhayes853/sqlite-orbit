@@ -14,11 +14,6 @@
     #expect(OrbitDefaultDatabase.current === sharedTraitDatabase)
   }
 
-  @Test(.orbitDatabase { try await makeAsyncTraitDatabase() })
-  func databaseTestTraitAcceptsAnAsyncFactory() {
-    _ = OrbitDefaultDatabase.current
-  }
-
   #if Dependencies
     @Test(.orbitDatabase(try SQLiteQueue(path: .memory)))
     func databaseTestTraitAlsoScopesTheDependency() {
@@ -27,7 +22,7 @@
     }
   #endif
 
-  @Suite(.orbitDatabase(try SQLiteQueue(path: .memory)))
+  @Suite(.orbitDatabase { try await makeAsyncTraitDatabase() })
   struct OrbitDatabaseTestTraitScopeTests {
     @Test(arguments: [1, 2])
     func databaseExpressionIsEvaluatedForEveryTestCase(_ argument: Int) async throws {
