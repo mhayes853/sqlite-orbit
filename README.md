@@ -1646,9 +1646,7 @@ let reminders = OrbitValueObservation.trackingAll(
   Reminder.where { !$0.isCompleted }
 )
 
-let firstReminder = OrbitValueObservation.trackingOne(
-  Reminder.order { $0.id }
-)
+let firstReminder = Reminder.order { $0.id }.limit(1).firstRowRequest().observation()
 
 let titles = Reminder.where { !$0.isCompleted }.select(\.title).allRowsRequest().observation()
 

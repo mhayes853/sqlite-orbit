@@ -317,22 +317,6 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
       tracking(query.allRowsRequest())
     }
 
-    /// Creates an observation that fetches the first row of a table query.
-    ///
-    /// The query is limited to one row before it runs.
-    ///
-    /// ```swift
-    /// let first = OrbitValueObservation.trackingOne(Reminder.order(by: \.id))
-    /// ```
-    ///
-    /// - Parameter query: The table query to observe and fetch.
-    /// - Returns: An observation of the first row `query` selects, or `nil`.
-    public static func trackingOne<S: SelectStatement>(
-      _ query: S
-    ) -> Self where S.QueryValue == (), S.Joins == (), Value == S.From.QueryOutput? {
-      tracking(query.asSelect().limit(1).firstRowRequest())
-    }
-
     /// Creates an observation that fetches every row of a joined table query.
     ///
     /// Joined tables are decoded after the query's `FROM` table.
