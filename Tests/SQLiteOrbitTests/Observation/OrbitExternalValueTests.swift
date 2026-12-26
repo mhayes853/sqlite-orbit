@@ -62,11 +62,17 @@
     }
 
     @Test(arguments: MemberMutation.allCases)
-    func aMemberMutationInvalidatesOnlyThatMembersObservers(_ mutation: MemberMutation) {
+    func memberMutationsInvalidateTheMemberAndWholeValueObservers(_ mutation: MemberMutation) {
       guard #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) else { return }
       let filters = OrbitExternalValue(Filters())
       let primaryChanges = TestCounter()
       let secondaryChanges = TestCounter()
+      let wholeChanges = TestCounter()
+      withObservationTracking {
+        _ = filters.value
+      } onChange: {
+        wholeChanges.increment()
+      }
 
       withObservationTracking {
         _ = filters.primary
@@ -84,6 +90,7 @@
       #expect(filters.primary == 2)
       #expect(primaryChanges.value == 1)
       #expect(secondaryChanges.value == 0)
+      #expect(wholeChanges.value == 1)
     }
 
     @Test(arguments: WholeValueMutation.allCases)
@@ -102,22 +109,6 @@
       mutation.apply(to: filters)
 
       #expect(filters.primary == 2)
-      #expect(changes.value == 1)
-    }
-
-    @Test
-    func wholeValueObservationTracksEveryMemberMutation() {
-      guard #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) else { return }
-      let filters = OrbitExternalValue(Filters())
-      let changes = TestCounter()
-
-      withObservationTracking {
-        _ = filters.value
-      } onChange: {
-        changes.increment()
-      }
-
-      filters.secondary = 11
       #expect(changes.value == 1)
     }
 

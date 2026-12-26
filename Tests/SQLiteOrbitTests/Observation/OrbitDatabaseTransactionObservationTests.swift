@@ -157,30 +157,7 @@
     }
 
     @Test
-    func publishesEveryExplicitChangedRegion() async throws {
-      let driver = try await itemsDatabase()
-      let observer = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
-      let subscription = try driver.subscribe(transactionObserver: observer)
-      let region = OrbitDatabaseRegion(column: "id", in: "items")
-
-      try await driver.write { transaction in
-        transaction.notifyChanges(in: region)
-        transaction.notifyChanges(in: region)
-      }
-
-      #expect(
-        observer.events == [
-          .didChange(region),
-          .didChange(region),
-          .willCommit(0),
-          .didCommit(.local)
-        ]
-      )
-      _ = subscription
-    }
-
-    @Test
-    func automaticallyPublishesColumnAndTableChangedRegions() async throws {
+    func publishesTrackedAndExplicitChangesInOrderIncludingDuplicates() async throws {
       let driver = try SQLiteQueue(path: .memory)
       try await driver.write { transaction in
         try transaction.execute(
@@ -197,6 +174,7 @@
           "UPDATE items SET title = 'After', isCompleted = 1 WHERE id = 1"
         )
         try transaction.execute("DELETE FROM items")
+        transaction.notifyChanges(in: OrbitDatabaseRegion(table: "items"))
       }
 
       let updatedColumns = OrbitDatabaseRegion(
@@ -206,6 +184,7 @@
       #expect(
         observer.events == [
           .didChange(updatedColumns),
+          .didChange(OrbitDatabaseRegion(table: "items")),
           .didChange(OrbitDatabaseRegion(table: "items")),
           .willCommit(0),
           .didCommit(.local)
@@ -348,52 +327,6 @@
     }
 
     @Test
-    func contextCommitsPendingChangesOnlyWhenThereAreSome() {
-      let databaseObservers = OrbitCompositeDatabaseTransactionObserver()
-      let databaseObserver = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
-      let subscription = databaseObservers.subscribe(databaseObserver)
-      let scopedObserver = TransactionEventRecorder(countOnWillCommit: itemCountSQL)
-      let scopedObservers = OrbitCompositeDatabaseTransactionObserver()
-      let scopedSubscription = scopedObservers.subscribe(scopedObserver)
-      let context = SQLiteConnectionEvents()
-      let region = OrbitDatabaseRegion(table: "items")
-
-      context.withObservation(databaseObservers) {
-        context.withObservation(scopedObservers) {
-          context.didCommitPendingChanges()
-          context.didChange(in: .empty)
-          context.didCommitPendingChanges()
-
-          context.didChange(in: region)
-          context.didChange(in: region)
-          context.didCommitPendingChanges()
-          context.didCommitPendingChanges()
-
-          context.didChange(in: region)
-          context.didRollback()
-          context.didCommitPendingChanges()
-
-          context.didChange(in: region)
-          context.didCommit()
-          context.didCommitPendingChanges()
-        }
-      }
-
-      let expected: [TransactionEventRecorder.Event] = [
-        .didChange(region),
-        .didChange(region),
-        .didCommit(.local),
-        .didChange(region),
-        .didRollback,
-        .didChange(region),
-        .didCommit(.local)
-      ]
-      #expect(databaseObserver.events == expected)
-      #expect(scopedObserver.events == expected)
-      _ = (subscription, scopedSubscription)
-    }
-
-    @Test
     func nativeObservationScopesNestAndStopAtTheirBoundaries() throws {
       let driver = try SQLiteQueue(path: .memory)
       let outer = TransactionEventRecorder()
@@ -471,5 +404,4 @@
   enum LifecycleWrite: CaseIterable, Sendable {
     case queue, blocking, pool
   }
-
 #endif

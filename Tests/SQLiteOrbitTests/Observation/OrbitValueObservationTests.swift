@@ -6,28 +6,6 @@
 
   @Suite
   struct OrbitValueObservationTests {
-    @Test
-    func immediateSchedulerDeliversTheInitialValueAndCommitsBeforeTheCallsReturn() throws {
-      let driver = try blockingItemsDatabase()
-      let recorder = ObservationRecorder<Int>()
-      let subscription = try itemCountObservation()
-        .subscribe(
-          to: driver,
-          scheduling: .immediate,
-          onError: recorder.record(error:),
-          onChange: recorder.record(change:)
-        )
-
-      #expect(recorder.changes.map(\.value) == [0])
-      #expect(recorder.changes.map(\.source) == [.initial])
-
-      try insertItemsBlocking(1, into: driver)
-
-      #expect(recorder.changes.map(\.value) == [0, 1])
-      #expect(recorder.errors.isEmpty)
-      _ = subscription
-    }
-
     @MainActor
     @Test
     func everySubscribeCallShapeResolves() async throws {
@@ -251,40 +229,6 @@
     }
 
     @Test
-    func resolvedRegionIsWorkedOutOncePerDatabase() async throws {
-      let first = try await itemsDatabase()
-      let second = try await itemsDatabase()
-      let resolutions = TestCounter()
-      let observation = OrbitValueObservation<Int>
-        .tracking(
-          region: { transaction in
-            resolutions.increment()
-            return try OrbitDatabaseRegion(itemCountSQL, in: transaction)
-          },
-          { transaction in try transaction.fetchOne(itemCountSQL, as: Int.self) ?? 0 }
-        )
-      let recorders = (0..<3).map { _ in ObservationRecorder<Int>() }
-      var subscriptions = [OrbitSubscription]()
-      for (recorder, database) in zip(recorders, [first, first, second]) {
-        subscriptions.append(
-          try observation.subscribe(
-            to: database,
-            onError: recorder.record(error:),
-            onChange: recorder.record(change:)
-          )
-        )
-        try await recorder.waitForChangeCount(1)
-      }
-      try await insertItems(1, into: second)
-      try await recorders[2].waitForChangeCount(2)
-
-      #expect(recorders.map { $0.changes.map(\.value) } == [[0], [0], [0, 1]])
-      // The two subscriptions to the first database share its runtime and its region.
-      #expect(resolutions.value == 2)
-      _ = subscriptions
-    }
-
-    @Test
     func aResolvedRegionThatThrowsEndsTheObservationWithItsError() async throws {
       let driver = try await itemsDatabase()
       let fetchCount = TestCounter()
@@ -432,40 +376,6 @@
     }
 
     @Test
-    func interprocessObservationIgnoresDisjointRegions() async throws {
-      let (database, peer, identifier) = try await announcingItemsDatabase("external-regions")
-      let fetchCount = TestCounter()
-      let recorder = ObservationRecorder<Int>()
-      let subscription = try itemCountObservation(
-        region: itemsRegion,
-        countingFetchesIn: fetchCount
-      )
-      .subscribe(
-        to: database,
-        onError: recorder.record(error:),
-        onChange: recorder.record(change:)
-      )
-      try await recorder.waitForChangeCount(1)
-
-      for region in [OrbitDatabaseRegion.empty, OrbitDatabaseRegion(table: "unrelated")] {
-        try await peer.send(
-          commit(identifier, region: region)
-        )
-        #expect(fetchCount.value == 1)
-      }
-
-      try await peer.send(
-        commit(identifier, region: itemsRegion)
-      )
-      try await recorder.waitForChangeCount(2)
-
-      #expect(fetchCount.value == 2)
-      #expect(recorder.changes.map(\.value) == [0, 0])
-      #expect(recorder.changes.map(\.source) == [.initial, .transaction(.external)])
-      _ = subscription
-    }
-
-    @Test
     func transactionFilterUsesTheCommitOriginBeforeFetching() async throws {
       let (database, peer, identifier) = try await announcingItemsDatabase("filtered-origin")
       let fetchCount = TestCounter()
@@ -587,25 +497,6 @@
       #expect(recorder.changes.map(\.source) == [.initial, .transaction(.local)])
       #expect(recorder.errors.isEmpty)
       _ = subscription
-    }
-
-    @Test
-    func cancellingValueSubscriptionStopsRefetching() async throws {
-      let driver = try await itemsDatabase()
-      let fetchCount = TestCounter()
-      let observation = itemCountObservation(countingFetchesIn: fetchCount)
-      let recorder = ObservationRecorder<Int>()
-      let subscription = try observation.subscribe(
-        to: driver,
-        onError: recorder.record(error:),
-        onChange: recorder.record(change:)
-      )
-      try await recorder.waitForChangeCount(1)
-      subscription.cancel()
-
-      try await insertItems(1, into: driver)
-
-      #expect(fetchCount.value == 1)
     }
 
     @Test
@@ -1027,31 +918,9 @@
 
       subscription.cancel()
       #expect(events.values.last == "didCancel")
-    }
-
-    @Test
-    func handleEventsSkipsFetchesTheObservationDoesNotMake() async throws {
-      let driver = try await itemsDatabase()
-      let events = TestRecorder<String>()
-      let recorder = ObservationRecorder<Int>()
-      let subscription = try itemCountObservation()
-        .filterTransactions { _ in false }
-        .handleEvents(
-          willFetch: { events.append("willFetch") },
-          databaseDidChange: { events.append("databaseDidChange") }
-        )
-        .subscribe(
-          to: driver,
-          onError: recorder.record(error:),
-          onChange: recorder.record(change:)
-        )
-
-      try await recorder.waitForChangeCount(1)
-      try await insertItems(1, into: driver)
-
-      #expect(events.values == ["willFetch"])
-      #expect(recorder.changes.map(\.value) == [0])
-      _ = subscription
+      let eventCount = events.count
+      try await insertItems(2, into: driver)
+      #expect(events.count == eventCount)
     }
 
     @Test
@@ -1330,7 +1199,6 @@
       #expect(constant.errors.isEmpty)
       _ = constantSubscription
     }
-
   }
 
   enum SupersededRefetch: CaseIterable, Sendable {

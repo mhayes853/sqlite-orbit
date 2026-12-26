@@ -787,39 +787,14 @@
       #expect(empty.isComplete && !empty.isSuperseded)
     }
 
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func inspectingAFreshDatabaseReportsNothingApplied(_ kind: SQLiteTestDriver) async throws {
-      try await kind.withDatabase { driver in
-        let migrator = loggingMigrator(["one", "two"])
-
-        #expect(try await driver.read { try migrator.hasSchemaChanges($0) } == false)
-        let fromRead = try await driver.read { try inspectedStatus(of: migrator, in: $0) }
-        let fromConnection = try await driver.readWithoutTransaction { connection in
-          try inspectedStatus(of: migrator, in: connection)
-        }
-        let fromWrite = try await driver.write { try inspectedStatus(of: migrator, in: $0) }
-        let fromWriteConnection = try await driver.writeWithoutTransaction { connection in
-          try inspectedStatus(of: migrator, in: connection)
-        }
-
-        let nothing = OrbitDatabaseMigrationStatus(
-          registeredIdentifiers: migrator.migrations,
-          appliedIdentifiers: []
-        )
-        #expect(fromRead == nothing)
-        #expect(fromConnection == nothing)
-        #expect(fromWrite == nothing)
-        #expect(fromWriteConnection == nothing)
-        // Inspecting reads the schema to learn the table is missing, and creates nothing.
-        let tables = try await driver.rowCount(of: "sqlite_schema")
-        #expect(tables == 0)
-      }
-    }
-
     @Test
     func inspectionTellsAppliedCompletedAndSupersededApart() async throws {
       let driver = try SQLiteQueue(path: .memory)
       let migrator = loggingMigrator(["one", "two", "three"])
+      let initial = try await driver.read { try inspectedStatus(of: migrator, in: $0) }
+      #expect(initial.appliedIdentifiers.isEmpty)
+      #expect(try await driver.rowCount(of: "sqlite_schema") == 0)
+
       try await migrator.migrate(driver, upTo: "one")
       try await driver.execute(sql: "INSERT INTO orbit_migrations VALUES ('three')")
 

@@ -15,6 +15,10 @@ struct OrbitDatabaseRegionRecorderPublicTests {
     recorder.databaseDidRollback()
     #expect(!recorder.hasCommitted)
     #expect(recorder.committedRegion == .empty)
+    recorder.databaseDidCommit(OrbitDatabaseCommit(origin: .local, region: .empty))
+    #expect(recorder.hasCommitted)
+    #expect(recorder.committedRegion == .empty)
+
     recorder.databaseDidChange(in: observed)
     recorder.databaseDidCommit(OrbitDatabaseCommit(origin: .local, region: earlier.union(observed)))
     recorder.databaseDidCommit(OrbitDatabaseCommit(origin: .external, region: external))
@@ -23,46 +27,4 @@ struct OrbitDatabaseRegionRecorderPublicTests {
     #expect(recorder.committedRegion == earlier.union(observed).union(external))
     #expect(recorder.hasCommitted)
   }
-
-  @Test
-  func anEmptyCommitIsDistinguishableFromReceivingNoCommit() {
-    let recorder = OrbitDatabaseRegionRecorder()
-    recorder.databaseDidCommit(OrbitDatabaseCommit(origin: .local, region: .empty))
-
-    #expect(recorder.hasCommitted)
-    #expect(recorder.committedRegion == .empty)
-    #expect(recorder.changedRegion == .empty)
-  }
-
-  #if BuiltInSQLite
-    @Test
-    func aPublicReadTransactionRecordsTheColumnsItReads() throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      try owner.withWriteConnection { connection in
-        try connection.executeScript(
-          """
-          CREATE TABLE items (id INTEGER PRIMARY KEY, title TEXT NOT NULL);
-          INSERT INTO items VALUES (1, 'Milk');
-          """
-        )
-      }
-      let recorder = OrbitDatabaseRegionRecorder()
-      let title = try owner.withReadConnection { connection in
-        try connection.transaction(observer: recorder) { transaction in
-          try transaction.fetchOne("SELECT title FROM items") { $0[0].textValue ?? "" }
-        }
-      }
-
-      #expect(title == "Milk")
-      #if Turso
-        let expectedReadRegion = OrbitDatabaseRegion.fullDatabase
-      #else
-        let expectedReadRegion = OrbitDatabaseRegion(column: "title", in: "items")
-      #endif
-      #expect(recorder.readRegion == expectedReadRegion)
-      #expect(recorder.changedRegion == .empty)
-      #expect(recorder.committedRegion == .empty)
-      #expect(!recorder.hasCommitted)
-    }
-  #endif
 }

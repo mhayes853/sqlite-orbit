@@ -12,6 +12,8 @@
       let composite = OrbitCompositeDatabaseTransactionObserver()
       let first = TransactionEventRecorder()
       let second = TransactionEventRecorder()
+      let released = TransactionEventRecorder()
+      _ = composite.subscribe(released)
       let firstSubscription = composite.subscribe(first)
       let secondSubscription = composite.subscribe(
         second,
@@ -29,25 +31,14 @@
         #expect(recorder.readRegions == [items])
         #expect(recorder.events == [.didChange(items), .didCommit(.external), .didRollback])
       }
+      #expect(released.events.isEmpty)
       #expect(firstSubscription.region == .fullDatabase)
       #expect(secondSubscription.region == OrbitDatabaseRegion(table: "elsewhere"))
-    }
 
-    @Test
-    func aCancelledOrReleasedSubscriptionStopsForwarding() {
-      let composite = OrbitCompositeDatabaseTransactionObserver()
-      let cancelled = TransactionEventRecorder()
-      let released = TransactionEventRecorder()
-      let subscription = composite.subscribe(cancelled)
-      do {
-        _ = composite.subscribe(released)
-      }
-      subscription.cancel()
-
-      composite.databaseDidCommit(OrbitDatabaseCommit(origin: .local))
-
-      #expect(cancelled.events.isEmpty)
-      #expect(released.events.isEmpty)
+      firstSubscription.cancel()
+      composite.databaseDidChange(in: items)
+      #expect(first.events.last == .didRollback)
+      #expect(second.events.last == .didChange(items))
     }
 
     @Test
