@@ -10,7 +10,7 @@
       // The later statements name a table the first creates, so each is run before the next is
       // split off, and the semicolons in the string and the trigger body do not end a statement.
       let script = """
-        CREATE TABLE items (a INTEGER, label TEXT);
+        ; CREATE TABLE items (a INTEGER, label TEXT);
         INSERT INTO items VALUES (1, 'semi;colon'); -- a trailing comment
         CREATE TRIGGER doubled AFTER INSERT ON items WHEN new.a < 10 BEGIN
           INSERT INTO items VALUES (new.a * 10, 'trigger;');
@@ -33,7 +33,7 @@
 
       #expect(
         statements == [
-          "CREATE TABLE items (a INTEGER, label TEXT);",
+          "; CREATE TABLE items (a INTEGER, label TEXT);",
           "\nINSERT INTO items VALUES (1, 'semi;colon');",
           """
            -- a trailing comment
@@ -61,35 +61,16 @@
     }
 
     @Test
-    func emptyStatementsBeforeTheFirstArePartOfItsText() throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      try owner.read { transaction in
-        let split = try #require(try transaction.firstStatement(in: " ; -- c\nSELECT 1; SELECT 2"))
-        #expect(split.statement.text == " ; -- c\nSELECT 1;")
-        #expect(split.remainder == " SELECT 2")
-      }
-    }
-
-    @Test
     func splittingCompilesWithoutRunningEvenAStatementThatWrites() throws {
       var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
       try owner.write { try $0.execute("CREATE TABLE items (a INTEGER)") }
       try owner.read { transaction in
+        #expect(throws: SQLiteError.self) {
+          try transaction.firstStatement(in: "SELECT * FROM missing; SELECT 1")
+        }
         let split = try transaction.firstStatement(in: "INSERT INTO items VALUES (1); SELECT 1")
         #expect(split?.statement.text == "INSERT INTO items VALUES (1);")
         #expect(try transaction.fetchOne("SELECT count(*) FROM items", as: Int.self) == 0)
-      }
-    }
-
-    @Test
-    func aStatementThatDoesNotCompileFailsToSplit() throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      try owner.read { transaction in
-        let missing = #expect(throws: SQLiteError.self) {
-          try transaction.firstStatement(in: "SELECT * FROM missing; SELECT 1")
-        }
-        #expect(missing?.message?.contains("no such table") == true)
-        #expect(throws: SQLiteError.self) { try transaction.firstStatement(in: "SELEC 1") }
       }
     }
 

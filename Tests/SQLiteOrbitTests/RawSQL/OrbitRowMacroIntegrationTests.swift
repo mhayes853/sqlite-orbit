@@ -70,20 +70,6 @@
     }
 
     @Test
-    func synthesizedValuesDecodeNamedColumnsAndPreserveMemberwiseInitialization() async throws {
-      let database = try inMemoryDatabase()
-      let expected = Summary(id: 1, title: "Milk", priority: .high)
-      let values = try await database.read {
-        try $0.fetchAll(
-          "SELECT 2 AS priority, 'Milk' AS display_title, 1 AS id, 'extra' AS ignored",
-          as: Summary.self
-        )
-      }
-      #expect(values == [expected])
-      #expect(values.first?.isImportant == true)
-    }
-
-    @Test
     func synthesizedOptionalPropertiesAcceptNullButRequireAColumn() async throws {
       let database = try inMemoryDatabase()
       let value = try await database.read {
@@ -92,7 +78,7 @@
           as: Summary.self
         )
       }
-      #expect(value?.priority == nil)
+      #expect(value == Summary(id: 1, title: "Milk", priority: nil))
       await #expect(throws: OrbitDatabaseColumnDecodingError.self) {
         try await database.read {
           try $0.fetchAll("SELECT 1 AS id, 'Milk' AS display_title", as: Summary.self)

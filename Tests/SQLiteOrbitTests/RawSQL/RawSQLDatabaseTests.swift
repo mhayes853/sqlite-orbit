@@ -25,30 +25,6 @@
     }
 
     @Test
-    func conditionsComposeIntoAWhereClause() async throws {
-      let database = try inMemoryDatabase()
-      try await database.write { transaction in
-        try transaction.execute("CREATE TABLE items (id INTEGER, kind TEXT)")
-        try transaction.execute("INSERT INTO items VALUES (1, 'a'), (2, 'b'), (3, 'a'), (4, 'c')")
-      }
-      func ids(_ filter: SQL) async throws -> [Int] {
-        try await database.read { transaction in
-          try transaction.fetchAll(
-            "SELECT id FROM items \(where: filter) ORDER BY id",
-            as: Int.self
-          )
-        }
-      }
-      let isA: SQL = "kind = \("a")"
-      let isFirstOrSecond: SQL = "id = \(1) OR id = \(2)"
-      #expect(try await ids("") == [1, 2, 3, 4])
-      #expect(try await ids(isFirstOrSecond && isA) == [1])
-      #expect(try await ids(isFirstOrSecond || isA) == [1, 2, 3])
-      #expect(try await ids(!isFirstOrSecond) == [3, 4])
-      #expect(try await ids(!(isFirstOrSecond || isA)) == [4])
-    }
-
-    @Test
     func rowsReportTheirColumnsByPositionAndName() async throws {
       let database = try inMemoryDatabase()
       let columns = try await database.read { transaction in

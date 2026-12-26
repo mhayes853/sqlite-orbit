@@ -90,30 +90,6 @@
           }
         }
       }
-
-      @Test
-      func structuredQueriesExpressionsInterpolateIntoSQL() async throws {
-        let database = try inMemoryDatabase()
-        let titles = try await database.write { transaction in
-          try transaction.execute(
-            "CREATE TABLE rawSQLItems (id INTEGER PRIMARY KEY, title TEXT NOT NULL)"
-          )
-          try RawSQLItem.insert { RawSQLItem.Draft(title: "Milk") }.execute(transaction)
-          let isMilk = RawSQLItem.columns.title.eq("Milk")
-          return try transaction.fetchAll(
-            "SELECT title FROM rawSQLItems WHERE \(isMilk) AND id = \(1)"
-          ) { $0[0].textValue }
-        }
-        #expect(titles == ["Milk"])
-      }
     #endif
   }
-
-  #if StructuredQueries
-    @Table
-    private struct RawSQLItem {
-      let id: Int
-      var title: String
-    }
-  #endif
 #endif

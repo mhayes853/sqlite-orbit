@@ -132,12 +132,14 @@ struct OrbitDatabaseValueConvertibleTests {
   }
 
   @Test
-  func storageValuesInterpolateByImplicitMemberAndNil() {
+  func interpolationBindsStorageValuesAndOptionalsInOrder() {
+    let missing: Int? = nil
+    let present: String? = "present"
     let sql: SQL = """
-      VALUES (\(.null), \(nil), \(.integer(1)), \(.text("a")), \(OrbitDatabaseValue.real(2)))
+      VALUES (\(.null), \(nil), \(missing), \(present), \(.integer(1)), \(true), \(1.5))
       """
-    #expect(sql.text == "VALUES (?, ?, ?, ?, ?)")
-    #expect(sql.bindings == [.null, .null, .integer(1), .text("a"), .real(2)])
+    #expect(sql.text == "VALUES (?, ?, ?, ?, ?, ?, ?)")
+    #expect(sql.bindings == [.null, .null, .null, "present", 1, 1, 1.5])
   }
 
   @Test

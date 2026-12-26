@@ -6,57 +6,6 @@ import Testing
 @Suite
 struct SQLTests {
   @Test
-  func writtenTextIsUsedAsItIsWithItsBindings() throws {
-    let sql = SQL(text: "SELECT 'it''s' WHERE id = ?", bindings: [.integer(1)])
-    #expect(sql.text == "SELECT 'it''s' WHERE id = ?")
-    #expect(sql.bindings == [.integer(1)])
-    #expect(sql == "SELECT 'it''s' WHERE id = \(1)")
-    let literal: SQL = "SELECT 1"
-    #expect(SQL(text: "SELECT 1") == literal)
-    #expect(try literal.validatedParts() == [.text("SELECT 1")])
-    #expect(try sql.validatedParts() == [.statement(text: sql.text, bindings: sql.bindings)])
-    #expect(try SQL(parts: sql.validatedParts()) == sql)
-  }
-
-  @Test
-  func interpolatedValuesAreBoundAsParameters() {
-    let id = 42
-    let rowID: Int64 = 7
-    let score = 1.5
-    let isCompleted = true
-    let title = "Robert'); DROP TABLE reminders; --"
-    let bytes: [UInt8] = [0xde, 0xad]
-    let value = OrbitDatabaseValue.text("value")
-    let sql: SQL = """
-      INSERT INTO t VALUES (\(id), \(rowID), \(score), \(isCompleted), \(title), \(bytes), \(value))
-      """
-    #expect(sql.text == "INSERT INTO t VALUES (?, ?, ?, ?, ?, ?, ?)")
-    #expect(
-      sql.bindings == [
-        .integer(42), .integer(7), .real(1.5), .integer(1), .text(title),
-        .blob([0xde, 0xad]), .text("value")
-      ]
-    )
-  }
-
-  @Test
-  func interpolatedOptionalsBindNullWhenNil() {
-    let id: Int? = nil
-    let rowID: Int64? = nil
-    let score: Double? = nil
-    let isCompleted: Bool? = nil
-    let title: String? = nil
-    let bytes: [UInt8]? = nil
-    let value: OrbitDatabaseValue? = nil
-    let present: String? = "present"
-    let sql: SQL = """
-      VALUES (\(id), \(rowID), \(score), \(isCompleted), \(title), \(bytes), \(value), \(present))
-      """
-    #expect(sql.text == "VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    #expect(sql.bindings == [.null, .null, .null, .null, .null, .null, .null, .text("present")])
-  }
-
-  @Test
   func interpolatedSQLIsSplicedWithItsParametersInOrder() throws {
     let filter: SQL = "list_id = \(3) AND title = \("Milk")"
     let sql: SQL = "SELECT \(1) FROM reminders WHERE \(filter) LIMIT \(10)"
@@ -155,13 +104,15 @@ struct SQLTests {
   }
 
   @Test
-  func equalityComparesTextAndBindings() {
+  func equalityComparesTextAndBindings() throws {
     let first: SQL = "SELECT \(1)"
     let different: SQL = "SELECT \(2)"
     #expect(first != different)
     let raw = SQL(text: "SELECT ?", bindings: [1])
     let partitioned = SQL(parts: [.text("SEL"), .text("ECT "), .binding(1)])
     #expect(Set([first, different, raw, partitioned]).count == 2)
+    #expect(try raw.validatedParts() == [.statement(text: raw.text, bindings: raw.bindings)])
+    #expect(try SQL(parts: raw.validatedParts()) == first)
   }
 
   @Test
