@@ -367,10 +367,9 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   /// - Returns: Whether any new columns were inserted, and `newMember` after insertion.
   @discardableResult
   public mutating func insert(_ newMember: Self) -> (inserted: Bool, memberAfterInsert: Self) {
-    let result = union(newMember)
-    let inserted = result != self
-    self = result
-    return (inserted, newMember)
+    guard !contains(newMember) else { return (false, newMember) }
+    formUnion(newMember)
+    return (true, newMember)
   }
 
   /// Removes a region from this region.
