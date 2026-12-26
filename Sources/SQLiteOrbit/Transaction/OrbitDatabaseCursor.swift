@@ -274,55 +274,6 @@ where Base: ~Copyable & ~Escapable {
   }
 }
 
-/// A cursor that lazily skips values while a predicate succeeds.
-///
-/// Created by ``OrbitDatabaseCursor/drop(while:)``.
-///
-/// ```swift
-/// var fromTheFirstPending = try Reminder.all.fetchCursor(transaction)
-///   .drop(while: \.isCompleted)
-/// ```
-public struct OrbitDatabaseDropWhileCursor<Base: OrbitDatabaseCursor>:
-  OrbitDatabaseCursor, ~Copyable, ~Escapable
-where Base: ~Copyable & ~Escapable {
-  /// The value this cursor produces for each row.
-  public typealias Element = Base.Element
-
-  @usableFromInline
-  internal var base: Base
-  @usableFromInline
-  internal var isDropping = true
-  @usableFromInline
-  internal let predicate: (Base.Element) throws -> Bool
-
-  @_lifetime(copy base)
-  @usableFromInline
-  internal init(
-    base: consuming Base,
-    predicate: @escaping (Base.Element) throws -> Bool
-  ) {
-    self.base = base
-    self.predicate = predicate
-  }
-
-  /// Advances the cursor and returns the next value, or `nil` when exhausted.
-  @inlinable
-  public mutating func next() throws -> Base.Element? {
-    while isDropping {
-      guard let value = try base.next() else {
-        isDropping = false
-        return nil
-      }
-      if try predicate(value) {
-        continue
-      }
-      isDropping = false
-      return value
-    }
-    return try base.next()
-  }
-}
-
 /// A cursor that lazily limits iteration to a fixed number of values.
 ///
 /// Created by ``OrbitDatabaseCursor/prefix(_:)``.
@@ -469,26 +420,6 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
   @inlinable
   public consuming func dropFirst(_ count: Int) -> OrbitDatabaseDropFirstCursor<Self> {
     OrbitDatabaseDropFirstCursor(base: consume self, count: count)
-  }
-
-  /// Lazily drops values while the predicate succeeds.
-  ///
-  /// Once a value fails `predicate`, that value and every value after it are yielded, whether or
-  /// not they would have passed.
-  ///
-  /// ```swift
-  /// var fromTheFirstPending = try Reminder.all.fetchCursor(transaction)
-  ///   .drop(while: \.isCompleted)
-  /// ```
-  ///
-  /// - Parameter predicate: Answers whether a leading value is still being dropped.
-  /// - Returns: A cursor beginning at the first value `predicate` rejected.
-  @_lifetime(copy self)
-  @inlinable
-  public consuming func drop(
-    while predicate: @escaping (Element) throws -> Bool
-  ) -> OrbitDatabaseDropWhileCursor<Self> {
-    OrbitDatabaseDropWhileCursor(base: consume self, predicate: predicate)
   }
 
   /// Lazily limits this cursor to at most `maxLength` values.
