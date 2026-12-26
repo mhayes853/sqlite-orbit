@@ -28,29 +28,6 @@ public struct OrbitDatabaseForeignKeyViolation: Hashable, Sendable {
   /// Which of the table's foreign keys is violated, numbered as `PRAGMA foreign_key_list` numbers
   /// them.
   public let foreignKeyIndex: Int
-
-  /// Creates a violation.
-  ///
-  /// ```swift
-  /// let expected = OrbitDatabaseForeignKeyViolation(
-  ///   table: "reminders",
-  ///   rowID: 3,
-  ///   parentTable: "lists",
-  ///   foreignKeyIndex: 0
-  /// )
-  /// ```
-  ///
-  /// - Parameters:
-  ///   - table: The table holding the row with the dangling reference.
-  ///   - rowID: The row's rowid, or `nil` for a row of a `WITHOUT ROWID` table.
-  ///   - parentTable: The table the row's foreign key refers to.
-  ///   - foreignKeyIndex: Which of the table's foreign keys is violated.
-  public init(table: String, rowID: Int64?, parentTable: String, foreignKeyIndex: Int) {
-    self.table = table
-    self.rowID = rowID
-    self.parentTable = parentTable
-    self.foreignKeyIndex = foreignKeyIndex
-  }
 }
 
 extension SQLiteTransaction where Self: ~Copyable & ~Escapable {

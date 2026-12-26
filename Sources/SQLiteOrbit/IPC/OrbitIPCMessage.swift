@@ -32,7 +32,7 @@ public enum OrbitIPCMessage: Hashable, Sendable {
 ///   .transactionDidCommit(
 ///     OrbitDatabaseTransactionDidCommit(
 ///       databaseIdentifier: database.id,
-///       region: Reminder.databaseRegion
+///       region: OrbitDatabaseRegion(Reminder.self)
 ///     )
 ///   )
 /// )

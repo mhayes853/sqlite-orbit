@@ -44,10 +44,7 @@ public final class ReminderNotificationScheduler: Sendable {
   }
 
   public func observe(in database: any OrbitObservableDatabaseWriter) async {
-    let observation =
-      OrbitValueObservation
-      .trackingAll(Self.scheduledReminders)
-      .removeDuplicates()
+    let observation = Self.scheduledReminders.allRowsRequest().observation().removeDuplicates()
     do {
       for try await reminders in observation.values(in: database) {
         if !reminders.isEmpty,

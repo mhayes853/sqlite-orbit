@@ -144,14 +144,15 @@ final class RemindersDetailModel: ErrorReporting, HashableObject {
 
   func observeCoverImage() async {
     guard let listID = detailType.remindersList?.id else { return }
-    let observation = OrbitValueObservation.trackingOne(
+    let observation =
       RemindersListAsset
-        .where { $0.remindersListID.eq(listID) }
-        .select(\.coverImage)
-    )
+      .where { $0.remindersListID.eq(listID) }
+      .select(\.coverImage)
+      .firstRowRequest()
+      .observation()
     do {
       for try await data in observation.values(in: OrbitDefaultDatabase.current) {
-        if let data = data ?? nil {
+        if let data {
           coverImage = await RemindersCoverImage.load(data)
         } else {
           coverImage = nil

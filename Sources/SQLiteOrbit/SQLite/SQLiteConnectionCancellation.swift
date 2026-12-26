@@ -50,7 +50,7 @@ public final class SQLiteConnectionCancellation: Sendable {
     do {
       return try body()
     } catch let error as SQLiteError
-      where error.isInterruption && state.withLock({ $0.isCancelled })
+      where error.primaryCode == .interrupt && state.withLock({ $0.isCancelled })
     {
       throw CancellationError()
     }

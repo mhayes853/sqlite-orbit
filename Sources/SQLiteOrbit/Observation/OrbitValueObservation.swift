@@ -1,7 +1,3 @@
-#if StructuredQueries
-  import StructuredQueriesSQLite
-#endif
-
 /// Why a value observation fetched a value.
 ///
 /// ```swift
@@ -38,16 +34,6 @@ public struct OrbitValueObservationChange<Value: Sendable>: Sendable {
 
   /// The event whose fetch produced ``value``.
   public let source: OrbitValueObservationSource
-
-  /// Creates a change.
-  ///
-  /// - Parameters:
-  ///   - value: The value the observation produced.
-  ///   - source: The event whose fetch produced `value`.
-  public init(value: Value, source: OrbitValueObservationSource) {
-    self.value = value
-    self.source = source
-  }
 }
 
 extension OrbitValueObservationChange: Equatable where Value: Equatable {}
@@ -145,8 +131,9 @@ extension [OrbitValueObservationEventHandler] {
 /// @Table struct Reminder { let id: Int; var title: String; var isCompleted = false }
 ///
 /// let database = try OrbitIPCDatabase(path: OrbitDatabasePath("reminders.sqlite"))
-/// let observation = OrbitValueObservation
-///   .trackingAll(Reminder.where { !$0.isCompleted })
+/// let observation = Reminder.where { !$0.isCompleted }
+///   .allRowsRequest()
+///   .observation()
 ///   .removeDuplicates()
 ///
 /// for try await reminders in observation.values(in: database) {
@@ -301,177 +288,6 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
     )
     return Self(definition: definition)
   }
-
-  #if StructuredQueries
-    /// Creates an observation that fetches every value a Structured Queries statement selects.
-    ///
-    /// Any statement whose values decode works: a projection such as
-    /// `Reminder.where { !$0.isCompleted }.select(\.title)`, typed SQL such as
-    /// `#sql("SELECT title FROM reminders", as: String.self)`, or a query fragment wrapped as
-    /// `SQLQueryExpression(fragment, as: String.self)`. The statement runs inside a read
-    /// transaction, so one that may write fails the observation with an error instead of
-    /// executing.
-    ///
-    /// The observed region is whatever the statement reads, as SQLite resolves it against the
-    /// database's schema, so views, joins, and subqueries are tracked down to the tables and
-    /// columns they read. It comes from the statement SQLite prepared for the fetch, which the
-    /// connection caches together with its region, so refetching does not compile the query again.
-    ///
-    /// ```swift
-    /// let titles = OrbitValueObservation.trackingAll(
-    ///   Reminder.where { !$0.isCompleted }.order(by: \.title).select(\.title)
-    /// )
-    /// ```
-    ///
-    /// - Parameter query: The statement to observe and fetch.
-    /// - Returns: An observation of all values produced by `query`.
-    public static func trackingAll<QueryValue: QueryRepresentable>(
-      _ query: some Statement<QueryValue>
-    ) -> Self where Value == [QueryValue.QueryOutput] {
-      tracking(query.allRowsRequest())
-    }
-
-    /// Creates an observation that fetches the first value a Structured Queries statement selects.
-    ///
-    /// The statement runs as written, so add `limit(1)` to one that could produce many rows when
-    /// only the first is wanted. As with `trackingAll`, the observed region is whatever the
-    /// statement reads, and a statement that may write fails the observation.
-    ///
-    /// ```swift
-    /// let newestTitle = OrbitValueObservation.trackingOne(
-    ///   Reminder.order { $0.id.desc() }.limit(1).select(\.title)
-    /// )
-    /// ```
-    ///
-    /// - Parameter query: The statement to observe and fetch.
-    /// - Returns: An observation of the first value produced by `query`, or `nil`.
-    public static func trackingOne<QueryValue: QueryRepresentable>(
-      _ query: some Statement<QueryValue>
-    ) -> Self where Value == QueryValue.QueryOutput? {
-      tracking(query.firstRowRequest())
-    }
-
-    /// Creates an observation that fetches every tuple a Structured Queries statement selects.
-    ///
-    /// ```swift
-    /// let rows = OrbitValueObservation.trackingAll(
-    ///   Reminder.order(by: \.id).select { ($0.id, $0.title) }
-    /// )
-    /// ```
-    ///
-    /// - Parameter query: The statement to observe and fetch.
-    /// - Returns: An observation of all tuples produced by `query`.
-    @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
-    @_disfavoredOverload
-    public static func trackingAll<each QueryValue: QueryRepresentable>(
-      _ query: some Statement<(repeat each QueryValue)>
-    ) -> Self where Value == [(repeat (each QueryValue).QueryOutput)] {
-      tracking(query.allRowsRequest())
-    }
-
-    /// Creates an observation that fetches the first tuple a Structured Queries statement
-    /// selects.
-    ///
-    /// - Parameter query: The statement to observe and fetch.
-    /// - Returns: An observation of the first tuple produced by `query`, or `nil`.
-    @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
-    @_disfavoredOverload
-    public static func trackingOne<each QueryValue: QueryRepresentable>(
-      _ query: some Statement<(repeat each QueryValue)>
-    ) -> Self where Value == (repeat (each QueryValue).QueryOutput)? {
-      tracking(query.firstRowRequest())
-    }
-
-    /// Creates an observation that fetches every row of a table query.
-    ///
-    /// ```swift
-    /// let incomplete = OrbitValueObservation.trackingAll(Reminder.where { !$0.isCompleted })
-    /// ```
-    ///
-    /// - Parameter query: The table query to observe and fetch.
-    /// - Returns: An observation of every row `query` selects.
-    public static func trackingAll<S: SelectStatement>(
-      _ query: S
-    ) -> Self where S.QueryValue == (), S.Joins == (), Value == [S.From.QueryOutput] {
-      tracking(query.allRowsRequest())
-    }
-
-    /// Creates an observation that fetches the first row of a table query.
-    ///
-    /// The query is limited to one row before it runs.
-    ///
-    /// ```swift
-    /// let first = OrbitValueObservation.trackingOne(Reminder.order(by: \.id))
-    /// ```
-    ///
-    /// - Parameter query: The table query to observe and fetch.
-    /// - Returns: An observation of the first row `query` selects, or `nil`.
-    public static func trackingOne<S: SelectStatement>(
-      _ query: S
-    ) -> Self where S.QueryValue == (), S.Joins == (), Value == S.From.QueryOutput? {
-      tracking(query.asSelect().limit(1).firstRowRequest())
-    }
-
-    /// Creates an observation that fetches every row of a joined table query.
-    ///
-    /// Joined tables are decoded after the query's `FROM` table.
-    ///
-    /// ```swift
-    /// let remindersWithLists = OrbitValueObservation.trackingAll(
-    ///   Reminder.join(RemindersList.all) { $0.listID.eq($1.id) }
-    /// )
-    /// ```
-    ///
-    /// - Parameter query: The joined table query to observe and fetch.
-    /// - Returns: An observation of every joined row `query` selects.
-    @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
-    public static func trackingAll<
-      S: SelectStatement,
-      FirstJoin: Table,
-      each AdditionalJoin: Table
-    >(
-      _ query: S
-    ) -> Self
-    where
-      S.QueryValue == (), S.Joins == (FirstJoin, repeat each AdditionalJoin),
-      Value
-        == [(S.From.QueryOutput, FirstJoin.QueryOutput, repeat (each AdditionalJoin).QueryOutput)]
-    {
-      tracking(query.selectStar().allRowsRequest())
-    }
-
-    /// Creates an observation that fetches the first row of a joined table query.
-    ///
-    /// Joined tables are decoded after the query's `FROM` table. The query is limited to one row
-    /// before it runs.
-    ///
-    /// - Parameter query: The joined table query to observe and fetch.
-    /// - Returns: An observation of the first joined row `query` selects, or `nil`.
-    @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
-    public static func trackingOne<
-      S: SelectStatement,
-      FirstJoin: Table,
-      each AdditionalJoin: Table
-    >(
-      _ query: S
-    ) -> Self
-    where
-      S.QueryValue == (), S.Joins == (FirstJoin, repeat each AdditionalJoin),
-      Value
-        == (
-          S.From.QueryOutput, FirstJoin.QueryOutput, repeat (each AdditionalJoin).QueryOutput
-        )?
-    {
-      tracking(query.asSelect().limit(1).selectStar().firstRowRequest())
-    }
-
-    // A request lowers its query to SQL once, rather than every time the observation fetches. Its
-    // region is tracked automatically: the read-only row cursor reports the read region of the
-    // statement it runs, which a cached statement carries with it, so a refetch compiles nothing.
-    private static func tracking(_ request: OrbitStatementRequest<Value>) -> Self {
-      tracking { try request.fetch($0) }
-    }
-  #endif
 
   private func mapPipeline<Output: Sendable>(
     refetchController: (any OrbitValueObservationRefetchController)? = nil,

@@ -15,7 +15,7 @@
         Binding(
           get: { wrappedValue },
           set: { value in
-            try? saveBlocking(value)
+            try? updateBlocking { $0 = value }
           }
         )
       }

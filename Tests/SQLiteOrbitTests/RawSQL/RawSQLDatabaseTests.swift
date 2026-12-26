@@ -217,12 +217,6 @@
           "DELETE FROM items WHERE id = \(4) RETURNING id"
         )
         #expect(try deletedOne.first { $0[0].integerValue } == 4)
-        var stopped: [Int64] = []
-        try transaction.execute("UPDATE items SET id = id RETURNING id") { row in
-          stopped.append(row[0].integerValue ?? 0)
-          return .stop
-        }
-        #expect(stopped.count == 1)
         var deleted = try transaction.executeRowCursor(
           "DELETE FROM items WHERE id > 1 RETURNING id",
           cached: true
@@ -244,7 +238,7 @@
         }
         #expect(calls == 3)
         #expect(sections.elements == ["A", "B", "C"])
-        #expect(sections.sectionNames == [2, nil])
+        #expect(sections.map(\.name) == [2, nil])
         #expect(sections[sectionName: 2]?.map { $0 } == ["A", "C"])
         let empty = try transaction.fetchSections(sql + " WHERE 0") { ($0[0], $0[1].integerValue) }
         #expect(empty.isEmpty && empty.elements.isEmpty)

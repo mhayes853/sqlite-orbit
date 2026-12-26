@@ -167,48 +167,6 @@ public struct SQLiteReadConnection: SQLiteTransaction, ~Copyable, ~Escapable {
     try base.withObservation(observer, perform: operation)
   }
 
-  /// Intercepts every statement step this connection takes while `operation` runs.
-  ///
-  /// `intercept` is called in place of `sqlite3_step` for every statement the connection steps,
-  /// including those a transaction or the connection itself runs, with the statement and `next`,
-  /// the step that was in effect before it was installed. Call `next` to step the statement, or
-  /// return a SQLite result code without stepping it to refuse it.
-  ///
-  /// ```swift
-  /// let isReadOnly = connection.sqlite.statements.inspection.isReadOnly
-  /// let titles = try connection.withStatementStepInterceptor({ statement, next in
-  ///   // Refuse every statement that would write.
-  ///   guard isReadOnly(statement) != 0 else { return SQLiteResultCode.readOnly.rawValue }
-  ///   return next(statement)
-  /// }) {
-  ///   try connection.fetchAll("SELECT title FROM reminders") { $0[0].textValue }
-  /// }
-  /// ```
-  ///
-  /// Interceptors nest: one installed inside another's `operation` runs first, and its `next`
-  /// reaches the outer one. Each is removed when its `operation` returns or throws. A statement
-  /// pointer is valid only for the access that lent this connection and must not escape it or be
-  /// stepped concurrently.
-  ///
-  /// The library's step entry point is a C function pointer, so while `operation` runs it is one
-  /// that finds `intercept` on the calling thread. Step statements synchronously within
-  /// `operation`, on its thread. Up to eight interceptors can be nested on one thread.
-  ///
-  /// - Parameters:
-  ///   - intercept: Steps `statement`, by calling `next` or not, and returns the result code.
-  ///   - operation: The work during which steps are intercepted.
-  /// - Returns: Whatever `operation` returned.
-  /// - Throws: Whatever `operation` threw.
-  public borrowing func withStatementStepInterceptor<Result: ~Copyable>(
-    _ intercept:
-      @escaping @Sendable (
-        _ statement: OpaquePointer?, _ next: (OpaquePointer?) -> Int32
-      ) -> Int32,
-    perform operation: () throws -> Result
-  ) rethrows -> Result {
-    try handle.pointee.withStatementStepInterceptor(intercept, perform: operation)
-  }
-
   /// Runs `body` in a read transaction, so that everything it reads comes from one snapshot.
   ///
   /// ```swift
@@ -581,48 +539,6 @@ public struct SQLiteWriteConnection: SQLiteTransaction, ~Copyable, ~Escapable {
       defer { commitPendingChanges() }
       return try operation()
     }
-  }
-
-  /// Intercepts every statement step this connection takes while `operation` runs.
-  ///
-  /// `intercept` is called in place of `sqlite3_step` for every statement the connection steps,
-  /// including those a transaction or the connection itself runs, with the statement and `next`,
-  /// the step that was in effect before it was installed. Call `next` to step the statement, or
-  /// return a SQLite result code without stepping it to refuse it.
-  ///
-  /// ```swift
-  /// let isReadOnly = connection.sqlite.statements.inspection.isReadOnly
-  /// let titles = try connection.withStatementStepInterceptor({ statement, next in
-  ///   // Refuse every statement that would write.
-  ///   guard isReadOnly(statement) != 0 else { return SQLiteResultCode.readOnly.rawValue }
-  ///   return next(statement)
-  /// }) {
-  ///   try connection.fetchAll("SELECT title FROM reminders") { $0[0].textValue }
-  /// }
-  /// ```
-  ///
-  /// Interceptors nest: one installed inside another's `operation` runs first, and its `next`
-  /// reaches the outer one. Each is removed when its `operation` returns or throws. A statement
-  /// pointer is valid only for the access that lent this connection and must not escape it or be
-  /// stepped concurrently.
-  ///
-  /// The library's step entry point is a C function pointer, so while `operation` runs it is one
-  /// that finds `intercept` on the calling thread. Step statements synchronously within
-  /// `operation`, on its thread. Up to eight interceptors can be nested on one thread.
-  ///
-  /// - Parameters:
-  ///   - intercept: Steps `statement`, by calling `next` or not, and returns the result code.
-  ///   - operation: The work during which steps are intercepted.
-  /// - Returns: Whatever `operation` returned.
-  /// - Throws: Whatever `operation` threw.
-  public borrowing func withStatementStepInterceptor<Result: ~Copyable>(
-    _ intercept:
-      @escaping @Sendable (
-        _ statement: OpaquePointer?, _ next: (OpaquePointer?) -> Int32
-      ) -> Int32,
-    perform operation: () throws -> Result
-  ) rethrows -> Result {
-    try handle.pointee.withStatementStepInterceptor(intercept, perform: operation)
   }
 
   /// Runs `body` in a write transaction, committing it when `body` returns and rolling it back

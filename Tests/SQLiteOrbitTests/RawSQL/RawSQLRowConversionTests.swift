@@ -83,14 +83,10 @@
         #expect(
           try fetchDual(DualRecord.self, sql: sql, in: transaction).map(\.id) == [42]
         )
-        #expect(
-          try transaction
-            .executeCursor(
-              "DELETE FROM dual_records RETURNING 7 AS scalar, id",
-              as: DualRecord.self
-            )
-            .collect().map(\.id) == [43]
+        var deleted = try transaction.executeRowCursor(
+          "DELETE FROM dual_records RETURNING 7 AS scalar, id"
         )
+        #expect(try deleted.collect(as: DualRecord.self).map(\.id) == [43])
       }
     }
 
@@ -134,7 +130,7 @@
     }
 
     @Test
-    func rowCursorTerminalsAndExecuteCursorsReadReturningRows() async throws {
+    func rowCursorTerminalsReadReturningRows() async throws {
       let database = try inMemoryDatabase()
       let (inserted, titles, firstID, visited, updated, deleted) = try await database.write {
         transaction in
@@ -156,24 +152,21 @@
         var iterated = try transaction.rowCursor("SELECT title FROM records ORDER BY id")
         try iterated.forEach { row in
           visited.append(row[0].textValue ?? "")
-          return visited.count == 2 ? .stop : .next
         }
         var updatedCursor = try transaction.executeRowCursor(
           "UPDATE records SET title = 'Cocoa' WHERE id = 2 RETURNING *"
         )
         let updated = try updatedCursor.first(as: Record.self)
-        let deleted =
-          try transaction.executeCursor(
-            "DELETE FROM records WHERE priority IS NOT NULL RETURNING *",
-            as: Record.self
-          )
-          .collect()
+        var deletedCursor = try transaction.executeRowCursor(
+          "DELETE FROM records WHERE priority IS NOT NULL RETURNING *"
+        )
+        let deleted = try deletedCursor.collect(as: Record.self)
         return (inserted, titles, firstID, visited, updated, deleted)
       }
       #expect(inserted.map(\.id) == [1, 2, 3])
       #expect(titles == ["Milk", "Tea", "Coffee"])
       #expect(firstID == 3)
-      #expect(visited == ["Milk", "Tea"])
+      #expect(visited == ["Milk", "Tea", "Coffee"])
       #expect(updated == .init(id: 2, title: "Cocoa", priority: 3))
       #expect(deleted.map(\.id).sorted() == [2, 3])
       #expect(

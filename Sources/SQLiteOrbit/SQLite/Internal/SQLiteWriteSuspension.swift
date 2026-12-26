@@ -66,7 +66,7 @@ final class SQLiteWriteSuspension: Sendable {
         state.interrupt = nil
         return state.hasRefusedAccess
       }
-      if hasRefusedAccess, let error = error as? SQLiteError, error.isInterruption {
+      if hasRefusedAccess, let error = error as? SQLiteError, error.primaryCode == .interrupt {
         throw OrbitDatabaseSuspendedError(path: path)
       }
       throw error

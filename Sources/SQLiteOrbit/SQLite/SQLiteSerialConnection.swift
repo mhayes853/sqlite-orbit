@@ -317,7 +317,7 @@ actor SQLiteSerialConnectionActor {
       } onCancel: {
         token.cancel()
       }
-    } catch let error as SQLiteError where error.isInterruption {
+    } catch let error as SQLiteError where error.primaryCode == .interrupt {
       throw CancellationError()
     }
   }

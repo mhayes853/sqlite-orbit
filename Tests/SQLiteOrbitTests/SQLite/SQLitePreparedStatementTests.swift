@@ -45,25 +45,10 @@
         try insert.execute(bindings: [.integer(5), .text("y"), .null])
 
         var byGroup = try transaction.prepare("SELECT a, label FROM items WHERE grp = ? ORDER BY a")
-        #expect(try byGroup.fetchAll(bindings: [.text("y")], as: Int.self) == [2, 4, 5])
-        #expect(
-          try byGroup.fetchAll(bindings: [.text("y")]) { $0[1].textValue } == ["two", "four", nil]
-        )
-        #expect(try byGroup.fetchOne(bindings: [.text("x")], as: Int.self) == 1)
-        #expect(try byGroup.fetchOne(bindings: [.text("x")]) { $0[1].textValue } == "one")
-        #expect(
-          try byGroup.fetchOne(bindings: [.text("y")], as: Item.self) == Item(a: 2, label: "two")
-        )
-        #expect(try byGroup.fetchAll(bindings: [.text("x")], as: Item.self).map(\.a) == [1, 3])
-        #expect(
-          try byGroup.fetchAll(bindings: [.text("x")], as: Both.self).map(\.source) == [
-            "row", "row"
-          ]
-        )
+        var labels = try byGroup.rowCursor(bindings: [.text("y")])
+        #expect(try labels.collect { $0[1].textValue } == ["two", "four", nil])
         var cursor = try byGroup.rowCursor(bindings: [.text("x")])
         #expect(try cursor.next()?[0].integerValue == 1)
-        var items = try byGroup.fetchCursor(bindings: [.text("y")], as: Item.self)
-        #expect(try items.next()?.label == "two")
       }
     }
 
@@ -401,7 +386,7 @@
         // The same SQL run through the transaction while the statement is held gets its own.
         try transaction.execute(
           "INSERT INTO items (a, grp, label) VALUES (?, ?, ?) RETURNING a, label"
-        ) { _ in .next }
+        )
       }
       let inserted = try owner.read {
         try $0.fetchAll("SELECT a FROM items WHERE grp = 'z'", as: Int.self)
@@ -428,7 +413,7 @@
         }
         #expect(fetchAll?.primaryCode == .readOnly)
         let fetchOne = #expect(throws: SQLiteError.self) {
-          try insert.fetchOne(bindings: [1, "z", "one"], as: Int.self)
+          try insert.fetchOne(1, "z", "one", as: Int.self)
         }
         #expect(fetchOne?.primaryCode == .readOnly)
         try insert.execute(2, "z", "two")

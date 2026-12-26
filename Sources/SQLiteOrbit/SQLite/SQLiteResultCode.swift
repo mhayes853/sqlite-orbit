@@ -64,15 +64,6 @@ public struct SQLiteResultCode: RawRepresentable, Hashable, Sendable {
   public var primary: Self {
     Self(rawValue: rawValue & 0xff)
   }
-
-  /// Whether the code reports success rather than failure.
-  ///
-  /// Extended result bits are ignored, so a success SQLite qualified — `SQLITE_OK_LOAD_PERMANENTLY`
-  /// and the like — is still a success.
-  public var isSuccess: Bool {
-    let primary = primary
-    return primary == .ok || primary == .row || primary == .done
-  }
 }
 
 /// The flags that describe how a database is opened.
@@ -106,12 +97,6 @@ public struct SQLiteOpenFlags: OptionSet, Hashable, Sendable {
   public static let memory = Self(rawValue: 0x0000_0080)
   /// `SQLITE_OPEN_NOMUTEX`.
   public static let noMutex = Self(rawValue: 0x0000_8000)
-  /// `SQLITE_OPEN_FULLMUTEX`.
-  public static let fullMutex = Self(rawValue: 0x0001_0000)
-  /// `SQLITE_OPEN_SHAREDCACHE`.
-  public static let sharedCache = Self(rawValue: 0x0002_0000)
-  /// `SQLITE_OPEN_PRIVATECACHE`.
-  public static let privateCache = Self(rawValue: 0x0004_0000)
 }
 
 /// The flags that describe how a statement is prepared.
@@ -135,10 +120,6 @@ public struct SQLitePrepareFlags: OptionSet, Hashable, Sendable {
   /// `SQLITE_PREPARE_PERSISTENT`: hints that the statement will be reused, which is what a
   /// statement cache does.
   public static let persistent = Self(rawValue: 0x01)
-  /// `SQLITE_PREPARE_NORMALIZE`, which is a no-op in current SQLite.
-  public static let normalize = Self(rawValue: 0x02)
-  /// `SQLITE_PREPARE_NO_VTAB`: refuses a statement that uses a virtual table.
-  public static let noVirtualTable = Self(rawValue: 0x04)
 }
 
 /// The datatype of a value in a result row.

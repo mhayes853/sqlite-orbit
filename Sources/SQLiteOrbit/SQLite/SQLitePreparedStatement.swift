@@ -498,27 +498,6 @@ extension SQLitePreparedStatement {
     return OrbitDatabaseRowDecodingCursor(base: runCursor())
   }
 
-  /// Runs the statement with values gathered at runtime and lends a cursor that initializes a
-  /// value from each row.
-  ///
-  /// ```swift
-  /// var reminders = try byList.fetchCursor(bindings: [.integer(listID)], as: Reminder.self)
-  /// ```
-  ///
-  /// - Parameters:
-  ///   - bindings: One value for each of the statement's parameters, in order.
-  ///   - type: The type to initialize from each row.
-  /// - Returns: A cursor over the run's values.
-  /// - Throws: A ``SQLiteError`` with the code ``SQLiteResultCode/range`` when the values do not
-  ///   match ``parameterCount``.
-  @_lifetime(&self)
-  public mutating func fetchCursor<Value: ConvertibleFromOrbitDatabaseRow>(
-    bindings: [OrbitDatabaseValue],
-    as type: Value.Type
-  ) throws -> OrbitDatabaseRowDecodingCursor<SQLiteRowCursor, Value> {
-    OrbitDatabaseRowDecodingCursor(base: try rowCursor(bindings: bindings))
-  }
-
   /// Runs the statement with the given arguments and returns a value made from each row.
   ///
   /// ```swift
@@ -542,25 +521,6 @@ extension SQLitePreparedStatement {
     try checkReadOnly()
     try bindArguments(repeat each arguments)
     return try withOrbitCursor(runCursor()) { try $0.collect(transform) }
-  }
-
-  /// Runs the statement with values gathered at runtime and returns a value made from each row.
-  ///
-  /// ```swift
-  /// let titles = try titles.fetchAll(bindings: [.integer(listID)]) { $0[0].textValue ?? "" }
-  /// ```
-  ///
-  /// - Parameters:
-  ///   - bindings: One value for each of the statement's parameters, in order.
-  ///   - transform: Makes a value from a row. The row is only valid for the call.
-  /// - Returns: The values, in the order the rows were returned.
-  /// - Throws: Whatever `transform` throws, or a ``SQLiteError`` when the statement fails or the
-  ///   values do not match ``parameterCount``.
-  public mutating func fetchAll<Element>(
-    bindings: [OrbitDatabaseValue],
-    _ transform: (inout SQLiteRow) throws -> Element
-  ) throws -> [Element] {
-    try withOrbitCursor(try rowCursor(bindings: bindings)) { try $0.collect(transform) }
   }
 
   /// Runs the statement with the given arguments and returns a value made from the first row, or
@@ -588,26 +548,6 @@ extension SQLitePreparedStatement {
     try checkReadOnly()
     try bindArguments(repeat each arguments)
     return try withOrbitCursor(runCursor()) { try $0.first(transform) }
-  }
-
-  /// Runs the statement with values gathered at runtime and returns a value made from the first
-  /// row, or `nil` when it returns none.
-  ///
-  /// ```swift
-  /// let first = try title.fetchOne(bindings: [.integer(id)]) { $0[0].textValue }
-  /// ```
-  ///
-  /// - Parameters:
-  ///   - bindings: One value for each of the statement's parameters, in order.
-  ///   - transform: Makes a value from the row. The row is only valid for the call.
-  /// - Returns: The value, or `nil` when the run returned no rows.
-  /// - Throws: Whatever `transform` throws, or a ``SQLiteError`` when the statement fails or the
-  ///   values do not match ``parameterCount``.
-  public mutating func fetchOne<Element>(
-    bindings: [OrbitDatabaseValue],
-    _ transform: (inout SQLiteRow) throws -> Element
-  ) throws -> Element? {
-    try withOrbitCursor(try rowCursor(bindings: bindings)) { try $0.first(transform) }
   }
 }
 
@@ -660,45 +600,6 @@ extension SQLitePreparedStatement {
     as type: Value.Type
   ) throws -> Value? {
     try fetchOne(repeat each arguments) { row in try Value(orbitDatabaseRow: row) }
-  }
-
-  /// Runs the statement with values gathered at runtime and initializes a value from each row.
-  ///
-  /// ```swift
-  /// let reminders = try byList.fetchAll(bindings: [.integer(listID)], as: Reminder.self)
-  /// ```
-  ///
-  /// - Parameters:
-  ///   - bindings: One value for each of the statement's parameters, in order.
-  ///   - type: The type to initialize from each row.
-  /// - Returns: The values, in the order the rows were returned.
-  /// - Throws: Whatever the type's row initializer throws, or a ``SQLiteError`` when the
-  ///   statement fails or the values do not match ``parameterCount``.
-  public mutating func fetchAll<Value: ConvertibleFromOrbitDatabaseRow>(
-    bindings: [OrbitDatabaseValue],
-    as type: Value.Type
-  ) throws -> [Value] {
-    try fetchAll(bindings: bindings) { row in try Value(orbitDatabaseRow: row) }
-  }
-
-  /// Runs the statement with values gathered at runtime and initializes a value from the first
-  /// row, or returns `nil` when it returns none.
-  ///
-  /// ```swift
-  /// let reminder = try byID.fetchOne(bindings: [.integer(id)], as: Reminder.self)
-  /// ```
-  ///
-  /// - Parameters:
-  ///   - bindings: One value for each of the statement's parameters, in order.
-  ///   - type: The type to initialize from the row.
-  /// - Returns: The value, or `nil` when the run returned no rows.
-  /// - Throws: Whatever the type's row initializer throws, or a ``SQLiteError`` when the
-  ///   statement fails or the values do not match ``parameterCount``.
-  public mutating func fetchOne<Value: ConvertibleFromOrbitDatabaseRow>(
-    bindings: [OrbitDatabaseValue],
-    as type: Value.Type
-  ) throws -> Value? {
-    try fetchOne(bindings: bindings) { row in try Value(orbitDatabaseRow: row) }
   }
 }
 

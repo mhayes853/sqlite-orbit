@@ -35,7 +35,7 @@ public protocol OrbitIPCTransport: Sendable {
   /// ```swift
   /// let subscription = try transport.subscribe(
   ///   to: database.id,
-  ///   region: Reminder.databaseRegion
+  ///   region: OrbitDatabaseRegion(Reminder.self)
   /// ) { _ in refreshReminders() }
   /// ```
   ///

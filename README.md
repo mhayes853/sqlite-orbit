@@ -57,7 +57,7 @@ Any `ConvertibleToOrbitDatabaseValue` binds as a parameter: the standard library
 `String`, `[UInt8]`, `OrbitDatabaseValue`, their optionals, and your own types. An enum whose raw
 value converts conforms with no body, as in `enum Priority: Int, OrbitDatabaseValueConvertible`.
 `\(quote:)` splices in a quoted identifier, and `\(raw:)` splices in text as it is, for the parts of
-a statement that are chosen at runtime but cannot be bound. `+`, `+=`, `append`, and
+a statement that are chosen at runtime but cannot be bound. `+`, `+=`, and
 `joined(separator:)` build a statement from pieces. There is deliberately no initializer from a `String` value.
 
 `&&` and `||` join two conditions, and `!` negates one, wrapping each in parentheses so that it keeps
@@ -148,9 +148,8 @@ reads match UTF-8 bytes exactly, including case, and choose the first duplicate 
 columns throw even for optional properties; SQL `NULL` can produce `nil`. The native cursor
 prepares its column-name mapping on the first named read and shares it across subsequent rows.
 Reordered and extra columns are supported. Initialized values own their data, while cursors must
-be consumed inside their transaction. For `RETURNING` results, a write transaction's
-`executeCursor(_:as:)` initializes values lazily, and any row cursor collects them with
-`collect(as:)` or `first(as:)`.
+be consumed inside their transaction. For `RETURNING` results, collect a
+write transaction's `executeRowCursor(_:)` with `collect(as:)` or `first(as:)`.
 
 The row protocol and macros are available without `StructuredQueries` or `Foundation`. Stored
 instance properties must have explicit types conforming to `ConvertibleFromOrbitDatabaseValue`.
@@ -883,19 +882,21 @@ let uniqueTitles = try Reminder.all.fetchCursor(transaction)
   .collect(as: Set<String>.self)
 
 let incompleteCount = try Reminder.all.fetchCursor(transaction)
-  .count { !$0.isCompleted }
+  .filter { !$0.isCompleted }
+  .count()
 
 let nextReminder = try Reminder.all.fetchCursor(transaction)
   .first { !$0.isCompleted }
-
-let bounds = try Reminder.all.fetchCursor(transaction)
-  .map(\.priority)
-  .minMax()
 ```
 
-Terminal operations consume the remaining cursor values. Operations such as `first`, `isEmpty`,
-`contains`, and `allSatisfy` stop as soon as their result is known; reductions and `min`/`max`
-visit every remaining value. `minMax` computes both extrema in one traversal.
+Terminal operations consume the remaining cursor values. `first` and `contains` stop as soon as
+their result is known; reductions visit every remaining value. Ask SQLite for `min`, `max`, and
+other aggregates it can compute.
+
+For the highest or lowest few rows, use `ORDER BY` with `LIMIT` so SQLite can use an index
+and the cursor only decodes the rows you need. Include a tie-breaker in the ordering when
+equal values need a stable order. If the ranking depends on Swift code, use `reduce(into:)`
+to keep the best candidates as the cursor advances.
 
 ## Encrypted databases
 
@@ -1505,7 +1506,7 @@ migrator.registerMigration("Rebuild reminders", foreignKeyPolicy: .validateBefor
 The policies are `.connection` (preserve the connection's enforcement), `.validateBeforeCommit`
 (disable enforcement during the migration, then validate even if it was initially disabled), and
 `.disabled` (disable enforcement without a final check). The existing `foreignKeyChecks:` overload,
-its default, and the GRDB-compatible deferred-check properties keep their original behavior.
+its default, and `defersForeignKeyChecks` keep their original behavior.
 
 ### The table of applied migrations
 
@@ -1518,24 +1519,20 @@ it in GRDB's own `grdb_migrations` table:
 var migrator = OrbitDatabaseMigrator.grdb
 ```
 
-The inspection methods read that table from any read or write transaction, or from a connection
-lent outside one, and take it unlabeled as GRDB's do: `appliedIdentifiers(_:)`,
-`appliedMigrations(_:)`, `completedMigrations(_:)`, `hasCompletedMigrations(_:)`, and
-`hasBeenSuperseded(_:)`. A database no migrator has run on has applied nothing, and reading it
-creates no table. `migrations` lists the registered identifiers, and GRDB's
-`disablingDeferredForeignKeyChecks()` returns a copy with `defersForeignKeyChecks` off.
-
-`status(in:)` reads the same history once and returns an `OrbitDatabaseMigrationStatus` snapshot:
+`migrations` lists the registered identifiers. Call `status(in:)` on a read or write transaction
+or a connection to read the history once. If the table is missing, the snapshot reports no
+applied identifiers and the read leaves the database untouched.
 
 ```swift
 let status = try await database.read { try migrator.status(in: $0) }
 print(status.pendingMigrations)
-print(status.unrecognizedIdentifiers)
+print(status.isSuperseded)
 ```
 
-The snapshot also exposes registered and applied identifiers, applied migrations in registration
-order, the contiguous completed prefix, `isComplete`, and `isSuperseded`. The existing inspection
-methods remain available and derive their answers from this same snapshot.
+On the `OrbitDatabaseMigrationStatus` snapshot, `appliedIdentifiers` includes identifiers missing
+from `registeredIdentifiers`. `appliedMigrations` lists known applied migrations in registration
+order. `completedMigrations` stops at the first gap. `isComplete` tells you whether
+all registered migrations have run, and `isSuperseded` whether any applied one is unregistered.
 
 ### Several processes
 
@@ -1553,11 +1550,11 @@ try await database.writeWithoutTransaction { connection in
 ```
 
 A migration applied by a newer build of the application is tolerated: an older build migrates the
-ones it knows and leaves the rest alone. `hasBeenSuperseded(_:)` tells the older build that it is
-running against a schema it does not fully know:
+ones it knows and leaves the rest alone. An older build can check `isSuperseded` to detect
+a schema it does not fully know.
 
 ```swift
-if try await database.read({ try migrator.hasBeenSuperseded($0) }) {
+if try await database.read({ try migrator.status(in: $0).isSuperseded }) {
   showUpdateRequiredAlert()
 }
 ```
@@ -1606,7 +1603,7 @@ With the `StructuredQueries` trait, regions can also be named through a table's 
 
 ```swift
 let reminders = OrbitDatabaseRegion(Reminder.self)
-let titles = Reminder.databaseRegion(\.title)
+let titles = OrbitDatabaseRegion(Reminder.title)
 let visibleFields = Reminder.databaseRegion { ($0.title, $0.isCompleted) }
 ```
 
@@ -1636,31 +1633,31 @@ statement cache keeps that alongside the statement, so a refetch compiles nothin
 `SQLiteQueue`, `SQLitePool`, `TursoPool`, and `OrbitIPCDatabase` are observable databases. A value
 observation fetches an initial value, then fetches again after a committed write that may affect
 its region.
-With the `StructuredQueries` trait, `trackingAll` and `trackingOne` observe a statement: a table
-query, a projection, a join, or typed SQL. The region is whatever the statement reads, resolved
-through views and subqueries down to their tables and columns:
+
+With `StructuredQueries`, call `observation()` on a statement request to observe a table query,
+projection, join, or typed SQL. SQLite resolves the read region through views and subqueries
+down to their tables and columns.
 
 ```swift
-let reminders = OrbitValueObservation.trackingAll(
-  Reminder.where { !$0.isCompleted }
-)
+let reminders = Reminder.where { !$0.isCompleted }.allRowsRequest().observation()
 
-let firstReminder = OrbitValueObservation.trackingOne(
-  Reminder.order { $0.id }
-)
+let firstReminder = Reminder.order { $0.id }.limit(1).firstRowRequest().observation()
 
-let titles = OrbitValueObservation.trackingAll(
-  Reminder.where { !$0.isCompleted }.select(\.title)
-)
+let titles = Reminder.where { !$0.isCompleted }.select(\.title).allRowsRequest().observation()
 
-let incompleteCount = OrbitValueObservation.trackingOne(
-  #sql("SELECT count(*) FROM reminders WHERE NOT isCompleted", as: Int.self)
-)
+let incompleteCount = #sql("SELECT count(*) FROM reminders WHERE NOT isCompleted", as: Int.self)
+  .firstRowRequest()
+  .observation()
 
 for try await reminders in reminders.values(in: database) {
   render(reminders)
 }
 ```
+
+Equal requests share an observation while it is alive. For an independent observation,
+use `OrbitValueObservation.tracking { try request.fetch($0) }`. Use `selectStar()` before
+building a request for all tables in a join. A first-row request runs the SQL as written,
+so add `limit(1)` when the table query should return at most one row.
 
 For a custom fetch, the observation tracks every region read by the closure and updates its region
 after each successful fetch. It also tracks properties read from Swift `Observable` values:
@@ -1717,8 +1714,7 @@ its read. Turso applications with expensive fetches can wait for only the writer
 alongside the triggering commit, then fetch their combined result:
 
 ```swift
-let reminders = OrbitValueObservation
-  .trackingAll(Reminder.all)
+let reminders = Reminder.all.allRowsRequest().observation()
   .refetching(.coalesced)
 ```
 
@@ -1902,9 +1898,9 @@ An observer that only cares about part of the database can say so, and change it
 ```swift
 let subscription = try database.subscribe(
   transactionObserver: CommitLogger(),
-  region: Reminder.databaseRegion
+  region: OrbitDatabaseRegion(Reminder.self)
 )
-try subscription.updateRegion(Reminder.databaseRegion.union(Tag.databaseRegion))
+try subscription.updateRegion(OrbitDatabaseRegion(Reminder.self).union(OrbitDatabaseRegion(Tag.self)))
 ```
 
 The region is a lower bound: commits that overlap it are always reported, while commits outside it
@@ -1914,10 +1910,10 @@ made through other handles or by other processes may be skipped. Work performed 
 ```swift
 try await database.write { transaction in
   try performDirectSQLiteRead(transaction.sqliteConnection)
-  transaction.notifyReads(in: Reminder.databaseRegion)
+  transaction.notifyReads(in: OrbitDatabaseRegion(Reminder.self))
 
   try performDirectSQLiteWrite(transaction.sqliteConnection)
-  transaction.notifyChanges(in: Reminder.databaseRegion)
+  transaction.notifyChanges(in: OrbitDatabaseRegion(Reminder.self))
 }
 ```
 
@@ -1983,8 +1979,9 @@ Passing a value observation directly preserves its operators, external dependenc
 controller, and shared runtime:
 
 ```swift
-let incompleteTitles = OrbitValueObservation
-  .trackingAll(Reminder.where { !$0.isCompleted }.order(by: \.title))
+let incompleteTitles = Reminder.where { !$0.isCompleted }.order(by: \.title)
+  .allRowsRequest()
+  .observation()
   .map { $0.map(\.title) }
   .removeDuplicates()
 
@@ -2086,10 +2083,9 @@ try await database.write { transaction in
 The mutation can return a result. A missing row or a changed primary key throws; this operation
 never inserts a replacement for a deleted row. `Row.update` uses this same public primitive.
 
-For synchronous main-actor callbacks, `Row.updateBlocking`, `SingleRow.updateBlocking`, and
-`SingleRow.saveBlocking` commit before returning and report failures through both the thrown error
-and `saveError`. These are also the operations used by SwiftUI bindings. Use the asynchronous
-methods from asynchronous code.
+For synchronous main-actor callbacks, `Row.updateBlocking` and `SingleRow.updateBlocking` commit
+before returning and report failures through both the thrown error and `saveError`. SwiftUI bindings
+use them too. Use the asynchronous methods from asynchronous code.
 
 ### Reusable requests
 

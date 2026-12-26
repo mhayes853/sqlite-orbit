@@ -1,7 +1,8 @@
 #if BuiltInSQLite
   import Foundation
-  import SQLiteOrbit
   import Testing
+
+  @testable import SQLiteOrbit
 
   @Suite(.libraryHooks)
   struct SQLiteConnectionOwnerTests {
@@ -154,7 +155,7 @@
       let calls = TestRecorder<String>()
       try owner.withWriteConnection { connection in
         #expect(throws: OwnerTestFailure.self) {
-          try connection.withStatementStepInterceptor({ statement, next in
+          try connection.handle.pointee.withStatementStepInterceptor({ statement, next in
             calls.append("outer")
             return next(statement)
           }) {
@@ -164,7 +165,7 @@
 
             calls.removeAll()
             do {
-              try connection.withStatementStepInterceptor({ statement, next in
+              try connection.handle.pointee.withStatementStepInterceptor({ statement, next in
                 calls.append("inner")
                 return next(statement)
               }) {
@@ -200,7 +201,7 @@
         try connection.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
         let isReadOnly = connection.sqlite.statements.inspection.isReadOnly
         let error = #expect(throws: SQLiteError.self) {
-          try connection.withStatementStepInterceptor({ statement, next in
+          try connection.handle.pointee.withStatementStepInterceptor({ statement, next in
             guard isReadOnly(statement) != 0 else { return SQLiteResultCode.readOnly.rawValue }
             return next(statement)
           }) {
@@ -221,12 +222,12 @@
       var second = try SQLiteConnection(path: ":memory:", configuration: .default)
       let calls = TestRecorder<String>()
       try first.withWriteConnection { outer in
-        try outer.withStatementStepInterceptor({ statement, next in
+        try outer.handle.pointee.withStatementStepInterceptor({ statement, next in
           calls.append("first")
           return next(statement)
         }) {
           try second.withWriteConnection { inner in
-            try inner.withStatementStepInterceptor({ statement, next in
+            try inner.handle.pointee.withStatementStepInterceptor({ statement, next in
               calls.append("second")
               return next(statement)
             }) {

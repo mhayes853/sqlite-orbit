@@ -17,9 +17,7 @@ public struct SQLiteSetup: Sendable {
     self.configure = configure
   }
 
-  /// Runs the setup on an opened connection.
-  /// Custom connection owners can use this to apply the same setup steps as the built-in drivers.
-  public func callAsFunction(_ connection: borrowing SQLiteConnectionAccess) throws {
+  func callAsFunction(_ connection: borrowing SQLiteConnectionAccess) throws {
     try configure(connection)
   }
 

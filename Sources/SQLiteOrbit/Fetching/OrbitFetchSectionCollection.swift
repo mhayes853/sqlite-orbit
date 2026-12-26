@@ -41,7 +41,7 @@ public struct OrbitFetchSectionCollection<Element, SectionName: Hashable> {
   /// - Parameters:
   ///   - elements: The rows the section holds.
   ///   - sectionName: The name of the section.
-  public init(elements: [Element], sectionName: SectionName) {
+  init(elements: [Element], sectionName: SectionName) {
     self.init(
       elements: elements,
       index: elements.isEmpty
@@ -79,24 +79,12 @@ public struct OrbitFetchSectionCollection<Element, SectionName: Hashable> {
     self.index = index
   }
 
-  /// The name of each section, in the order the sections appear.
-  public var sectionNames: [SectionName] {
-    index.sections.map(\.name)
-  }
-
   /// Returns the section with the given name, or `nil` when there is none.
   ///
   /// - Parameter name: The name of a section.
   public subscript(sectionName name: SectionName) -> OrbitFetchSection<Element, SectionName>? {
     guard let position = index.positionsByName[name] else { return nil }
     return self[position]
-  }
-
-  /// Returns whether the collection holds a section with the given name.
-  ///
-  /// - Parameter name: The name of a section.
-  public func contains(sectionName name: SectionName) -> Bool {
-    index.positionsByName[name] != nil
   }
 
   /// Returns the position of the section with the given name, or `nil` when there is none.

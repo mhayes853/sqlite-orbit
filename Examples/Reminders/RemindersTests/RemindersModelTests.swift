@@ -430,8 +430,9 @@ struct RemindersModelTests {
     }
     #expect(refreshCount.withLock { $0 } == 2)
 
-    let recent = OrbitValueObservation<[WidgetReminder]>
-      .trackingAll(WidgetReminder.recent(limit: RemindersWidgetConfiguration.maximumReminderCount))
+    let recent = WidgetReminder.recent(limit: RemindersWidgetConfiguration.maximumReminderCount)
+      .allRowsRequest()
+      .observation()
     var values = recent.values(in: appDatabase).makeAsyncIterator()
     #expect(try await values.next()?.map(\.id) == [reminder.id])
 
