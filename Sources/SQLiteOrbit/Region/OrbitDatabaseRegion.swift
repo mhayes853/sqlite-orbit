@@ -389,11 +389,4 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
       schemaName.map(SQLiteSchemaName.init(rawValue:)) ?? .main
     }
   }
-
-  extension TableColumnExpression {
-    /// The region containing this column in its table.
-    public var databaseRegion: OrbitDatabaseRegion {
-      OrbitDatabaseRegion(self)
-    }
-  }
 #endif

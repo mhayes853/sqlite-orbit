@@ -146,7 +146,6 @@ struct OrbitDatabaseRegionTests {
       #expect(OrbitDatabaseRegion(Reminder.self) == reminders)
       #expect(Reminder.databaseRegion == reminders)
       #expect(OrbitDatabaseRegion(Reminder.title) == title)
-      #expect(Reminder.title.databaseRegion == title)
       #expect(Reminder.databaseRegion(\.title) == title)
       #expect(Reminder.databaseRegion { $0.title } == title)
       #expect(
