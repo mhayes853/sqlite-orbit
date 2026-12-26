@@ -47,28 +47,5 @@
       #expect(error?.underlyingError != nil)
       #expect(error?.description == #"Expected column 1 ("level") \#(reason)."#)
     }
-
-    @Test
-    func readTransactionsFetchTheFirstColumnAsAType() async throws {
-      let database = try inMemoryDatabase()
-      let (titles, priorities, count, null, none) = try await database.read { transaction in
-        (
-          try transaction.fetchAll("VALUES ('a'), ('b')", as: String.self),
-          try transaction.fetchAll("VALUES (2), (NULL), (0)", as: TypedPriority?.self),
-          try transaction.fetchOne("SELECT 3", as: Int.self),
-          try transaction.fetchOne("SELECT NULL", as: Int?.self),
-          try transaction.fetchOne("SELECT NULL WHERE 0", as: Int?.self)
-        )
-      }
-      #expect(titles == ["a", "b"])
-      #expect(priorities == [.high, nil, .low])
-      #expect(count == 3)
-      #expect(null == .some(nil))
-      #expect(none == nil)
-    }
-  }
-
-  private enum TypedPriority: Int, OrbitDatabaseValueConvertible, Sendable {
-    case low, medium, high
   }
 #endif

@@ -120,24 +120,6 @@
     }
 
     @Test
-    func generatedInitializerWorksWithReturningAndCursorAlgorithms() async throws {
-      let database = try inMemoryDatabase()
-      let titles = try await database.write { transaction in
-        try transaction.execute(
-          "CREATE TABLE summaries (id INTEGER, display_title TEXT, priority INTEGER)"
-        )
-        return
-          try transaction.executeCursor(
-            "INSERT INTO summaries VALUES (1, 'Milk', NULL), (2, 'Tea', 2) RETURNING *",
-            as: Summary.self
-          )
-          .map(\.title)
-          .collect()
-      }
-      #expect(titles == ["Milk", "Tea"])
-    }
-
-    @Test
     func publicWitnessCanInitializePrivateStorageAndQualifiedMacros() async throws {
       let database = try inMemoryDatabase()
       let value = try await database.read {

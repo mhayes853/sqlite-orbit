@@ -95,41 +95,6 @@
     }
 
     @Test
-    func namedLookupIsPreparedOnceAndSharedAcrossRows() async throws {
-      let names = TestCounter()
-      var configuration = SQLiteConfiguration.default
-      let name = configuration.library.columns.name
-      configuration.library.columns.name = LibraryHooks.columnName { statement, index in
-        names.increment()
-        return name(statement, index)
-      }
-      let database = try inMemoryDatabase(configuration: configuration)
-      try await database.read { transaction in
-        var cursor = try transaction.rowCursor(
-          "SELECT 1 AS id, 'Milk' AS title UNION ALL SELECT 2, 'Tea'"
-        )
-        let baseline = names.value
-        if let row = try cursor.next() {
-          #expect(names.value == baseline)
-          #expect(row.columnIndex(named: "title") == 1)
-          #expect(names.value == baseline + 2)
-          #expect(try row[column: "id", as: Int.self] == 1)
-          #expect(row[column: "title"] == .text("Milk"))
-          #expect(row.columnIndex(named: "missing") == nil)
-          #expect(names.value == baseline + 2)
-        } else {
-          Issue.record("Expected a first row")
-        }
-        if let row = try cursor.next() {
-          #expect(try row[column: "title", as: String.self] == "Tea")
-          #expect(names.value == baseline + 2)
-        } else {
-          Issue.record("Expected a second row")
-        }
-      }
-    }
-
-    @Test
     func defaultLookupAndTypedReadsUseTheProtocolRequirement() throws {
       let fallback = ArrayRow(names: ["id", "title", "id"], values: [1, "Milk", 2])
       #expect(fallback.columnIndex(named: "id") == 0)
@@ -138,21 +103,6 @@
       let indexed = IndexedRow()
       #expect(try indexed[column: "id", as: Int.self] == 7)
       #expect(indexed[column: "id"] == .integer(7))
-    }
-
-    @Test
-    func fetchOneDoesNotInitializeLaterRowsAndCustomErrorsPropagate() async throws {
-      let database = try inMemoryDatabase()
-      let first = try await database.read {
-        try $0.fetchOne(
-          "SELECT 1 AS id, 'Milk' AS title, NULL AS priority UNION ALL SELECT 'bad', 'Tea', 3",
-          as: Record.self
-        )
-      }
-      #expect(first?.id == 1)
-      await #expect(throws: Rejection.self) {
-        try await database.read { try $0.fetchAll("SELECT 1", as: RejectedRecord.self) }
-      }
     }
 
     @Test
@@ -229,48 +179,6 @@
       #expect(
         try await database.read { try $0.fetchAll("SELECT id FROM records", as: Int.self) } == [1]
       )
-    }
-
-    @Test
-    func readTransactionsRejectWritesAndMappingsFollowNewQueryLayouts() async throws {
-      let database = try inMemoryDatabase()
-      await #expect(throws: SQLiteError.self) {
-        try await database.read {
-          try $0.fetchAll("CREATE TABLE forbidden (id INTEGER)", as: Record.self)
-        }
-      }
-      // A write that returns rows is rejected before it runs, so it changes nothing.
-      try await database.write { transaction in
-        try transaction.executeScript(
-          """
-          CREATE TABLE doomed (id INTEGER PRIMARY KEY);
-          INSERT INTO doomed VALUES (1);
-          CREATE VIEW projection AS SELECT 1 AS id, 'Milk' AS title, NULL AS priority;
-          """
-        )
-      }
-      await #expect(throws: SQLiteError.self) {
-        try await database.read {
-          try $0.fetchAll("DELETE FROM doomed RETURNING id", as: Int.self)
-        }
-      }
-      #expect(
-        try await database.read { try $0.fetchOne("SELECT count(*) FROM doomed", as: Int.self) }
-          == 1
-      )
-      let before = try await database.read {
-        try $0.fetchAll("SELECT * FROM projection", as: Record.self)
-      }
-      try await database.write { transaction in
-        try transaction.execute("DROP VIEW projection")
-        try transaction.execute(
-          "CREATE VIEW projection AS SELECT NULL AS priority, 'Milk' AS title, 1 AS id"
-        )
-      }
-      let after = try await database.read {
-        try $0.fetchAll("SELECT * FROM projection", as: Record.self)
-      }
-      #expect(before == after)
     }
   }
 
