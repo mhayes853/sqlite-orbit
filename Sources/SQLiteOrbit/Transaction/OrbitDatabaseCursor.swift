@@ -837,31 +837,6 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     }
     return result
   }
-
-  /// Returns the `k` largest remaining values according to a comparison predicate, ordered from
-  /// largest to smallest.
-  ///
-  /// Fewer than `k` values are returned when the cursor holds fewer than `k` values.
-  ///
-  /// - Parameters:
-  ///   - k: How many values to keep. Must not be negative.
-  ///   - areInIncreasingOrder: Answers whether its first argument sorts before its second.
-  /// - Returns: The `k` largest values, largest first.
-  /// - Throws: Whatever `areInIncreasingOrder` or ``next()`` throws.
-  @inlinable
-  public consuming func topK(
-    _ k: Int,
-    by areInIncreasingOrder: (Element, Element) throws -> Bool
-  ) throws -> [Element] {
-    precondition(k >= 0, "Cannot take a negative number of top elements from a cursor")
-    guard k > 0 else { return [] }
-
-    var maximums: [Element] = []
-    try forEach { value in
-      try maximums.insert(value, keepingFirst: k, by: { try areInIncreasingOrder($1, $0) })
-    }
-    return maximums
-  }
 }
 
 // MARK: - Structured Queries

@@ -897,6 +897,11 @@ Terminal operations consume the remaining cursor values. Operations such as `fir
 `contains`, and `allSatisfy` stop as soon as their result is known; reductions and `min`/`max`
 visit every remaining value. `minMax` computes both extrema in one traversal.
 
+For the highest or lowest few rows, use `ORDER BY` with `LIMIT` so SQLite can use an index
+and the cursor only decodes the rows you need. Include a tie-breaker in the ordering when
+equal values need a stable order. If the ranking depends on Swift code, use `reduce(into:)`
+to keep the best candidates as the cursor advances.
+
 ## Encrypted databases
 
 With the `SQLCipher` trait enabled, an encrypted database needs only a key:

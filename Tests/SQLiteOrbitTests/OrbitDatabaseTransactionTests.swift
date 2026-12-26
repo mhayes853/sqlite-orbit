@@ -370,65 +370,6 @@ func databaseCursorsSupportTerminalAlgorithms() async throws {
   #expect(emptyState.visitedRowCount == 0)
 }
 
-@Test
-func databaseCursorsSelectTopKValues() async throws {
-  let state = TestDatabaseState(
-    rows: [[.integer(3)], [.integer(1)], [.integer(4)], [.integer(1)], [.integer(5)]]
-  )
-
-  state.visitedRowCount = 0
-  let topTwo = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).topK(2, by: <)
-  }
-  #expect(topTwo == [5, 4])
-  #expect(state.visitedRowCount == 5)
-
-  let reverseTopTwo = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).topK(2, by: >)
-  }
-  #expect(reverseTopTwo == [1, 1])
-
-  // Ranks even values above odd ones, so the two "largest" are 4 and then 5.
-  let topTwoEvenFirst = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self)
-      .topK(2) { ($0 % 2 == 0 ? 1 : 0, $0) < ($1 % 2 == 0 ? 1 : 0, $1) }
-  }
-  #expect(topTwoEvenFirst == [4, 5])
-
-  let emptyState = TestDatabaseState()
-  let emptyTop = try withTestRead(emptyState) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).topK(3, by: <)
-  }
-  #expect(emptyTop.isEmpty)
-
-  // The bounded array has to agree with a full sort for every `k`, on inputs in arbitrary order.
-  let seed: UInt64 = 0x5351_4C49_5445
-  var generator = CursorTestRandomGenerator(state: seed)
-  for _ in 0..<20 {
-    let values = (0..<25).map { _ in Int.random(in: -1000...1000, using: &generator) }
-    let shuffledState = TestDatabaseState(rows: values.map { [.integer(Int64($0))] })
-    let sorted = values.sorted()
-    for k in 0...(values.count + 2) {
-      let top = try withTestRead(shuffledState) { transaction in
-        try transaction.fetchCursor(numbersSQL, as: Int.self).topK(k, by: <)
-      }
-      #expect(top == sorted.suffix(k).reversed(), "seed=\(seed), k=\(k), input=\(values)")
-    }
-  }
-
-  #expect(throws: TestError.self) {
-    _ = try withTestRead(state) { transaction in
-      try transaction.fetchCursor(numbersSQL, as: Int.self)
-        .topK(2) { lhs, rhs in
-          if lhs == 5 || rhs == 5 {
-            throw TestError()
-          }
-          return lhs < rhs
-        }
-    }
-  }
-}
-
 private func withTestRead<Result>(
   _ state: TestDatabaseState,
   _ body: (borrowing TestReadTransaction) throws -> Result
@@ -575,19 +516,6 @@ private final class TestDatabaseState: Sendable {
 
   init(rows: [[OrbitDatabaseValue]] = []) {
     self.state = Lock(State(rows: rows))
-  }
-}
-
-// SplitMix64 keeps the generated corpus reproducible without depending on system entropy.
-private struct CursorTestRandomGenerator: RandomNumberGenerator {
-  var state: UInt64
-
-  mutating func next() -> UInt64 {
-    state &+= 0x9E37_79B9_7F4A_7C15
-    var value = state
-    value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
-    value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
-    return value ^ (value >> 31)
   }
 }
 
