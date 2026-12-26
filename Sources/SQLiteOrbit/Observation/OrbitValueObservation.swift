@@ -303,34 +303,6 @@ public struct OrbitValueObservation<Value: Sendable>: Sendable {
   }
 
   #if StructuredQueries
-    /// Creates an observation that fetches every value a Structured Queries statement selects.
-    ///
-    /// Any statement whose values decode works: a projection such as
-    /// `Reminder.where { !$0.isCompleted }.select(\.title)`, typed SQL such as
-    /// `#sql("SELECT title FROM reminders", as: String.self)`, or a query fragment wrapped as
-    /// `SQLQueryExpression(fragment, as: String.self)`. The statement runs inside a read
-    /// transaction, so one that may write fails the observation with an error instead of
-    /// executing.
-    ///
-    /// The observed region is whatever the statement reads, as SQLite resolves it against the
-    /// database's schema, so views, joins, and subqueries are tracked down to the tables and
-    /// columns they read. It comes from the statement SQLite prepared for the fetch, which the
-    /// connection caches together with its region, so refetching does not compile the query again.
-    ///
-    /// ```swift
-    /// let titles = OrbitValueObservation.trackingAll(
-    ///   Reminder.where { !$0.isCompleted }.order(by: \.title).select(\.title)
-    /// )
-    /// ```
-    ///
-    /// - Parameter query: The statement to observe and fetch.
-    /// - Returns: An observation of all values produced by `query`.
-    public static func trackingAll<QueryValue: QueryRepresentable>(
-      _ query: some Statement<QueryValue>
-    ) -> Self where Value == [QueryValue.QueryOutput] {
-      tracking(query.allRowsRequest())
-    }
-
     /// Creates an observation that fetches every tuple a Structured Queries statement selects.
     ///
     /// ```swift

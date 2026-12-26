@@ -378,9 +378,9 @@ footer code{color:var(--muted)}
         </dl>
       </li>
       <li>
-        <div class="tn"><code class="fn">tracking<wbr>All<wbr>Derives<wbr>Its<wbr>Region<wbr>From<wbr>Typed<wbr>SQL</code><span class="tf">Observation/OrbitValueObservationTests.swift</span></div>
+        <div class="tn"><code class="fn">automatic<wbr>Regions<wbr>Watch<wbr>What<wbr>Views<wbr>Joins<wbr>And<wbr>Subqueries<wbr>Read</code><span class="tf">Observation/OrbitValueObservationTests.swift</span></div>
         <dl>
-          <dt>Simulates</dt><dd><code>trackingAll</code> of a typed <code>SELECT title FROM items</code>. One transaction updates the unread column <code>ignored</code> and inserts into <code>notes</code>.</dd>
+          <dt>Simulates</dt><dd>An observation of all rows of a typed <code>SELECT title FROM items</code>. One transaction updates the unread column <code>ignored</code> and inserts into <code>notes</code>.</dd>
           <dt>Asserts</dt><dd>That transaction delivers nothing. Updating <code>title</code> delivers the new list.</dd>
           <dt>Rules out</dt><dd>A table-wide region where only one column is read.</dd>
         </dl>
@@ -428,7 +428,7 @@ footer code{color:var(--muted)}
       <li>
         <div class="tn"><code class="fn">writable<wbr>Typed<wbr>SQLIs<wbr>Rejected<wbr>Before<wbr>It<wbr>Executes</code><span class="tf">Observation/OrbitValueObservationTests.swift</span></div>
         <dl>
-          <dt>Simulates</dt><dd><code>trackingAll</code> of <code>DELETE FROM items RETURNING id</code> over a table with one row.</dd>
+          <dt>Simulates</dt><dd>An observation of all rows of <code>DELETE FROM items RETURNING id</code> over a table with one row.</dd>
           <dt>Asserts</dt><dd>The subscription reports one error and no value, and the row is still there afterwards.</dd>
           <dt>Rules out</dt><dd>An observation whose fetch writes, so that watching it changes what it watches.</dd>
         </dl>
@@ -622,7 +622,7 @@ footer code{color:var(--muted)}
       <li>
         <div class="tn"><code class="fn">query<wbr>Observation<wbr>Conservatively<wbr>Refetches<wbr>After<wbr>External<wbr>Commit</code><span class="tf">Observation/OrbitValueObservationTests.swift</span><span class="tags"><span class="tag">in-memory IPC</span></span></div>
         <dl>
-          <dt>Simulates</dt><dd><code>trackingAll</code> of <code>SELECT id FROM items</code> read as a <code>changes</code> sequence, and a peer sends a commit for the full database.</dd>
+          <dt>Simulates</dt><dd>An observation of all rows of <code>SELECT id FROM items</code> read as a <code>changes</code> sequence, and a peer sends a commit for the full database.</dd>
           <dt>Asserts</dt><dd>The next change has source <code>.transaction(.external)</code>.</dd>
           <dt>Rules out</dt><dd>A typed query observation ignoring a commit from another process.</dd>
         </dl>
@@ -1890,7 +1890,7 @@ const ARCH = {
     r: 'Property wrappers built on observations. <code>OrbitFetchObservationRegistry</code> keeps a weak map from each request\'s value and type to one <code>OrbitValueObservation.tracking(_:)</code>, so equal requests share an observation, and with it one runtime per database. <code>OrbitFetchStorage</code> backs one property. It starts observing only once something reads the property, and subscribes with the property\'s scheduler, <code>.immediate</code> unless it is given another. A rebuilt property that names a different scheduler has it swapped in rather than observing again.' },
   obs: { t: 'OrbitValueObservation', s: 'a description: fetch + operators', short: ['OrbitValue', 'Observation'], c: C.obs,
     file: 'Observation/OrbitValueObservation.swift · Observation/OrbitValueObservationSequence.swift',
-    r: 'A value describing what to observe: a fetch closure that reads in a read transaction, how its region is found (<code>tracking(_:)</code>, <code>trackingConstantRegion(_:)</code>, <code>tracking(region:_:)</code>, or <code>trackingAll</code> and <code>trackingOne</code> with Structured Queries), a refetch controller, and a chain of operators: <code>map</code>, <code>filter</code>, <code>compactMap</code>, <code>removeDuplicates</code>, <code>applying(_:)</code>, <code>filterTransactions</code>, <code>handleEvents</code> and <code>refetching(_:)</code>. Each builds a new observation with a new <code>identity</code>. Nothing is read until it is started with <code>subscribe(to:…)</code>, or iterated with <code>updates(in:)</code>, <code>changes(in:)</code> or <code>values(in:)</code>. Each iteration of a sequence is a subscriber of its own with its own buffer: <code>.unbounded</code> by default, or <code>.bufferingOldest(n)</code> or <code>.bufferingNewest(n)</code>.' },
+    r: 'A value describing what to observe: a fetch closure that reads in a read transaction, how its region is found (<code>tracking(_:)</code>, <code>trackingConstantRegion(_:)</code>, or <code>tracking(region:_:)</code>), a refetch controller, and a chain of operators: <code>map</code>, <code>filter</code>, <code>compactMap</code>, <code>removeDuplicates</code>, <code>applying(_:)</code>, <code>filterTransactions</code>, <code>handleEvents</code> and <code>refetching(_:)</code>. Each builds a new observation with a new <code>identity</code>. Nothing is read until it is started with <code>subscribe(to:…)</code>, or iterated with <code>updates(in:)</code>, <code>changes(in:)</code> or <code>values(in:)</code>. Each iteration of a sequence is a subscriber of its own with its own buffer: <code>.unbounded</code> by default, or <code>.bufferingOldest(n)</code> or <code>.bufferingNewest(n)</code>.' },
   def: { t: 'OrbitValueObservationDefinition', tt: ['OrbitValueObservation', 'Definition'], s: 'one runtime per database', short: ['Definition'], c: C.def,
     file: 'Observation/OrbitValueObservation.swift',
     r: 'The private class every copy of an observation shares. It holds the <code>identity</code>, the region source, the fetch, the refetch controller and <code>makePipeline</code>. <code>runtime(for:)</code> keeps a weak map from <code>ObjectIdentifier(database)</code> to a runtime, so every subscriber to one observation on one database shares one runtime. Without an active one, it builds a candidate and installs it on the database first. If another subscriber stored a runtime in the meantime, the candidate is stopped and the stored one is used. <code>makePipeline</code> runs for every runtime, so operator state, such as the previous value <code>removeDuplicates</code> compares with, starts fresh for each.' },
