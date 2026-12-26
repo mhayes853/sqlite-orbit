@@ -92,13 +92,6 @@ public struct OrbitFetchSectionCollection<Element, SectionName: Hashable> {
     return self[position]
   }
 
-  /// Returns whether the collection holds a section with the given name.
-  ///
-  /// - Parameter name: The name of a section.
-  public func contains(sectionName name: SectionName) -> Bool {
-    index.positionsByName[name] != nil
-  }
-
   /// Returns the position of the section with the given name, or `nil` when there is none.
   ///
   /// - Parameter name: The name of a section.
