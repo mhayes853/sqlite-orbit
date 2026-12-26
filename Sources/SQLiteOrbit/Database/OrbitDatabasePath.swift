@@ -119,15 +119,5 @@ extension OrbitDatabasePath: CustomStringConvertible {
         Self(storage: .file(FilePath(url.standardizedFileURL.path)))
       #endif
     }
-
-    /// The file this database lives in, or `nil` when it has none.
-    ///
-    /// ```swift
-    /// let path = OrbitDatabasePath("reminders.sqlite")
-    /// let url = path.fileURL  // file:///current/directory/reminders.sqlite
-    /// ```
-    public var fileURL: URL? {
-      self.filePath.map { URL(fileURLWithPath: $0.string) }
-    }
   }
 #endif

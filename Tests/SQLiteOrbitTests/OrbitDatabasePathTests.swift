@@ -16,9 +16,6 @@ struct OrbitDatabasePathTests {
       #expect(path.sqlitePath == sqlitePath)
       #expect(path.isPrivateToConnection)
       #expect(OrbitDatabaseIdentifier.forDatabase(path: path) != .forDatabase(path: path))
-      #if Foundation
-        #expect(path.fileURL == nil)
-      #endif
     }
   }
 
