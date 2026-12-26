@@ -69,7 +69,7 @@ public struct OrbitRegionSubscription: Sendable {
   ///
   /// When `false`, every commit is reported regardless of the region. When `true`, commits
   /// overlapping the region are reported, and commits outside it may also be reported.
-  public var filtersByRegion: Bool {
+  var filtersByRegion: Bool {
     self.storage.onUpdateRegion != nil
   }
 
