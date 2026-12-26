@@ -2083,10 +2083,9 @@ try await database.write { transaction in
 The mutation can return a result. A missing row or a changed primary key throws; this operation
 never inserts a replacement for a deleted row. `Row.update` uses this same public primitive.
 
-For synchronous main-actor callbacks, `Row.updateBlocking`, `SingleRow.updateBlocking`, and
-`SingleRow.saveBlocking` commit before returning and report failures through both the thrown error
-and `saveError`. These are also the operations used by SwiftUI bindings. Use the asynchronous
-methods from asynchronous code.
+For synchronous main-actor callbacks, `Row.updateBlocking` and `SingleRow.updateBlocking` commit
+before returning and report failures through both the thrown error and `saveError`. SwiftUI bindings
+use them too. Use the asynchronous methods from asynchronous code.
 
 ### Reusable requests
 
