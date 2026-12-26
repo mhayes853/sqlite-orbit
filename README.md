@@ -1526,13 +1526,13 @@ applied identifiers and the read leaves the database untouched.
 ```swift
 let status = try await database.read { try migrator.status(in: $0) }
 print(status.pendingMigrations)
-print(status.unrecognizedIdentifiers)
+print(status.isSuperseded)
 ```
 
 On the `OrbitDatabaseMigrationStatus` snapshot, `appliedIdentifiers` includes identifiers missing
 from `registeredIdentifiers`. `appliedMigrations` lists known applied migrations in registration
 order. `completedMigrations` stops at the first gap. `isComplete` tells you whether
-all registered migrations have run.
+all registered migrations have run, and `isSuperseded` whether any applied one is unregistered.
 
 ### Several processes
 

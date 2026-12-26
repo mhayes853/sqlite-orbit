@@ -700,7 +700,6 @@
       #expect(status.appliedMigrations == ["one", "three"])
       #expect(status.pendingMigrations == ["two"])
       #expect(status.completedMigrations == ["one"])
-      #expect(status.unrecognizedIdentifiers == ["newer"])
       #expect(!status.isComplete)
       #expect(status.isSuperseded)
 

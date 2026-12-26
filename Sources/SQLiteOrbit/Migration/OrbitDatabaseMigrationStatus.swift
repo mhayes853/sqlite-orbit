@@ -33,11 +33,6 @@ public struct OrbitDatabaseMigrationStatus: Hashable, Sendable {
     Array(registeredIdentifiers.prefix(while: appliedIdentifiers.contains))
   }
 
-  /// Applied identifiers this registration history does not recognize.
-  public var unrecognizedIdentifiers: Set<String> {
-    appliedIdentifiers.subtracting(registeredIdentifiers)
-  }
-
   /// Whether every registered migration has been applied, regardless of unknown identifiers.
   ///
   /// A snapshot with no registered migrations is complete.
