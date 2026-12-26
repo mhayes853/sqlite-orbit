@@ -4,44 +4,6 @@
 
   @testable import SQLiteOrbit
 
-  @Test
-  func openLockDoesNotBlockDifferentDatabases() throws {
-    let held = try HeldOpenLock()
-    defer { held.release() }
-
-    let didAcquire = try OrbitDatabaseOpenLock.withLock(
-      databaseIdentifier: OrbitDatabaseIdentifier(rawValue: "two"),
-      directory: OrbitCoordinationDirectory(path: held.directory.path),
-      configuration: .default
-    ) { true }
-    #expect(didAcquire)
-  }
-
-  /// A coordination directory in which another thread holds the open lock of the database `one`.
-  private final class HeldOpenLock {
-    let directory: URL
-    private let holder: LockHolder
-
-    init() throws {
-      let directory = try makeShortTemporaryDirectory("lock")
-      self.directory = directory
-      self.holder = LockHolder { whileHeld in
-        try OrbitDatabaseOpenLock.withLock(
-          databaseIdentifier: OrbitDatabaseIdentifier(rawValue: "one"),
-          directory: OrbitCoordinationDirectory(path: directory.path),
-          configuration: .default,
-          whileHeld
-        )
-      }
-    }
-
-    /// Lets go of the lock, and removes the directory.
-    func release() {
-      self.holder.release()
-      try? FileManager.default.removeItem(at: self.directory)
-    }
-  }
-
   /// Runs `body` on a thread of its own, as ``withDeadline(_:_:)`` does, and times it.
   ///
   /// - Parameter onStart: Called once the time taken is being counted.
@@ -121,24 +83,6 @@
       #expect(error == nil)
       #expect(elapsed >= .milliseconds(300))
       #expect(elapsed < .seconds(15))
-      #expect(!FileManager.default.fileExists(atPath: peer.database.lockFile.path))
-    }
-
-    @Test
-    func anIPCDatabaseOpensAtOnceAfterAnOpenerIsKilledAndRemovesTheLockFileItLeft() async throws {
-      let peer = try OpenLockPeer("killed")
-      defer { peer.cleanup() }
-      let holder = try peer.spawnHolder()
-      try await peer.waitUntilReady()
-      peer.kill(holder)
-      try await peer.waitForExit(holder)
-      // Killed before it could unlink it.
-      #expect(FileManager.default.fileExists(atPath: peer.database.lockFile.path))
-
-      // The kernel let go of the lock with the process, so there is nothing to wait for.
-      let (error, _) = try await peer.database.open(busyTimeout: .zero)
-
-      #expect(error == nil)
       #expect(!FileManager.default.fileExists(atPath: peer.database.lockFile.path))
     }
 

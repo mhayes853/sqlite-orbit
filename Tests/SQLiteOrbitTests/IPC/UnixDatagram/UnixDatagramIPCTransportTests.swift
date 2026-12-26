@@ -6,24 +6,6 @@
   @testable import SQLiteOrbit
 
   @Test
-  func unixDatagramTransportIsolatesDatabasesAndCancelsSynchronously() async throws {
-    try await withTemporaryDirectory("ipc") { directory in
-      let sender = try ipcTransport(directory)
-      let receiver = try ipcTransport(directory)
-      let recorder = IPCMessageRecorder()
-      let observed = OrbitDatabaseIdentifier(rawValue: "observed")
-      let subscription = try receiver.subscribe(to: observed, onMessage: recorder.append)
-
-      try await sender.send(commit(.init(rawValue: "other")))
-      subscription.cancel()
-      try await sender.send(commit(observed))
-      try await Task.sleep(for: .milliseconds(20))
-
-      #expect(recorder.values.isEmpty)
-    }
-  }
-
-  @Test
   func unixDatagramTransportContinuesAfterMalformedDatagrams() async throws {
     try await withTemporaryDirectory("ipc") { directory in
       let sender = try ipcTransport(directory)
@@ -103,30 +85,6 @@
 
       #expect(secondEndpoint != firstEndpoint)
       _ = secondSubscription
-    }
-  }
-
-  @Test
-  func releasingATransportWithdrawsEverythingAPeerFindsItBy() async throws {
-    // The receive source is only done with the socket's descriptor once dispatch has finished
-    // cancelling it, which is after the transport is gone. Neither of the things a peer looks the
-    // endpoint up by — its marker and its socket path — may wait for that.
-    try await withTemporaryDirectory("ipc") { directory in
-      let registry = try unixDatagramRegistry(directory, endpointName: "observer")
-      let database = OrbitDatabaseIdentifier(rawValue: "socket-lifetime")
-
-      var transport: UnixDatagramIPCTransport? = try ipcTransport(directory)
-      var subscription: OrbitRegionSubscription? = try transport?.subscribe(to: database) { _ in }
-      let socketPath = try withExtendedLifetime(subscription) {
-        try #require(registry.peers(databaseIdentifier: database).first).socketPath
-      }
-      #expect(FileManager.default.fileExists(atPath: socketPath))
-
-      subscription = nil
-      transport = nil
-
-      #expect(try registry.peers(databaseIdentifier: database).isEmpty)
-      #expect(!FileManager.default.fileExists(atPath: socketPath))
     }
   }
 

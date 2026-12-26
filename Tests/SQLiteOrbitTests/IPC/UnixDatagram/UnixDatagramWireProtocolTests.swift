@@ -17,22 +17,6 @@ func unixDatagramWireProtocolHasStableVersionOneEncoding() throws {
 }
 
 @Test
-func unixDatagramWireProtocolRoundTripsEveryRegionShapeCanonically() throws {
-  for region in databaseIPCRegions {
-    let message = databaseIPCMessage(region: region)
-    #expect(try decodeDatabaseIPCMessages(UnixDatagramWireProtocol.encode(message)) == [message])
-  }
-
-  // A union encodes the same whichever order it was formed in.
-  let first = OrbitDatabaseRegion(column: "first", in: "items")
-  let second = OrbitDatabaseRegion(column: "second", in: "items")
-  #expect(
-    try UnixDatagramWireProtocol.encode(databaseIPCMessage(region: first.union(second)))
-      == UnixDatagramWireProtocol.encode(databaseIPCMessage(region: second.union(first)))
-  )
-}
-
-@Test
 func unixDatagramWireBatchKeepsItsExactLengthAndRoundTripsInOrder() throws {
   let messages = databaseIPCRegions.enumerated()
     .map { index, region in
@@ -53,6 +37,14 @@ func unixDatagramWireBatchKeepsItsExactLengthAndRoundTripsInOrder() throws {
   }
 
   #expect(try decodeDatabaseIPCMessages(batch.encoded()) == messages)
+
+  // A union encodes the same whichever order it was formed in.
+  let first = OrbitDatabaseRegion(column: "first", in: "items")
+  let second = OrbitDatabaseRegion(column: "second", in: "items")
+  #expect(
+    try UnixDatagramWireProtocol.encode(databaseIPCMessage(region: first.union(second)))
+      == UnixDatagramWireProtocol.encode(databaseIPCMessage(region: second.union(first)))
+  )
 }
 
 @Test

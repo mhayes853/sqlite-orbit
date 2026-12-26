@@ -68,6 +68,10 @@ struct OrbitDatabaseRegionTests {
         #expect(lhs.union(rhs) == rhs.union(lhs))
         #expect(lhs.intersection(rhs) == rhs.intersection(lhs))
         #expect(lhs.symmetricDifference(rhs) == rhs.symmetricDifference(lhs))
+        #expect(
+          lhs.symmetricDifference(rhs) == lhs.subtracting(rhs).union(rhs.subtracting(lhs))
+        )
+        #expect(lhs.overlaps(rhs) == !lhs.intersection(rhs).isEmpty)
         #expect(lhs.subtracting(rhs).intersection(rhs) == .empty)
         #expect(lhs.subtracting(rhs).union(lhs.intersection(rhs)) == lhs)
         for third in regions {
@@ -82,29 +86,6 @@ struct OrbitDatabaseRegionTests {
         }
       }
     }
-  }
-
-  @Test
-  func setAlgebraRepresentsFiniteExclusions() {
-    let title = OrbitDatabaseRegion(column: "title", in: "reminders")
-    let completed = OrbitDatabaseRegion(column: "isCompleted", in: "reminders")
-    let reminders = OrbitDatabaseRegion(table: "reminders")
-    let tags = OrbitDatabaseRegion(table: "tags")
-
-    let remindersExceptTitle = reminders.subtracting(title)
-    #expect(!remindersExceptTitle.overlaps(title))
-    #expect(remindersExceptTitle.contains(completed))
-    #expect(remindersExceptTitle.union(title) == reminders)
-    #expect(reminders.symmetricDifference(title) == remindersExceptTitle)
-
-    let databaseExceptReminders = OrbitDatabaseRegion.fullDatabase.subtracting(reminders)
-    #expect(!databaseExceptReminders.overlaps(reminders))
-    #expect(databaseExceptReminders.contains(tags))
-    #expect(databaseExceptReminders.union(reminders) == .fullDatabase)
-    #expect(
-      OrbitDatabaseRegion.fullDatabase.symmetricDifference(reminders)
-        == databaseExceptReminders
-    )
   }
 
   @Test

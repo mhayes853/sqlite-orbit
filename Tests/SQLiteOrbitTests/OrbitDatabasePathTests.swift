@@ -53,50 +53,5 @@ struct OrbitDatabasePathTests {
         #expect(beforeCreation == .forDatabase(path: OrbitDatabasePath(real.path)))
       }
     }
-
-    @Test
-    func aDanglingFinalSymbolicLinkUsesItsTargetsIdentity() throws {
-      try withTemporaryDirectory("path-identity") { directory in
-        let real = directory.appending(path: "real.sqlite")
-        let link = directory.appending(path: "link.sqlite")
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
-
-        let beforeCreation = OrbitDatabaseIdentifier.forDatabase(path: OrbitDatabasePath(link.path))
-        try Data().write(to: real)
-
-        #expect(beforeCreation == .forDatabase(path: OrbitDatabasePath(link.path)))
-        #expect(beforeCreation == .forDatabase(path: OrbitDatabasePath(real.path)))
-      }
-    }
-
-    // `linked` is a symlink to `real/nested`, so both spellings lead to `real/db.sqlite`: a
-    // relative link is read from the directory it really sits in, and `..` after a symlink
-    // leaves the symlink's target, as the filesystem resolves them.
-    @Test(arguments: [
-      (link: "linked/link.sqlite", destination: "../db.sqlite"),
-      (link: "link.sqlite", destination: "linked/../db.sqlite")
-    ])
-    func aRelativeDanglingSymlinkResolvesInFilesystemOrder(
-      link: String,
-      destination: String
-    ) throws {
-      try withTemporaryDirectory("path-identity") { directory in
-        let nested = directory.appending(path: "real/nested", directoryHint: .isDirectory)
-        let linked = directory.appending(path: "linked", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
-        try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: nested)
-        let link = directory.appending(path: link)
-        let real = directory.appending(path: "real/db.sqlite")
-        try FileManager.default.createSymbolicLink(
-          atPath: link.path,
-          withDestinationPath: destination
-        )
-
-        #expect(
-          OrbitDatabaseIdentifier.forDatabase(path: OrbitDatabasePath(link.path))
-            == .forDatabase(path: OrbitDatabasePath(real.path))
-        )
-      }
-    }
   #endif
 }

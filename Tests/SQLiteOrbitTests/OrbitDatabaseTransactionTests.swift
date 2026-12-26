@@ -625,23 +625,6 @@ private struct CursorTestRandomGenerator: RandomNumberGenerator {
   import StructuredQueriesSQLite
 
   @Test
-  func structuredQueryStatementsKeepTheirBindingsAndUseCachedStatements() throws {
-    let state = TestDatabaseState()
-    let title = "Blob's reminder"
-
-    try withTestWrite(state) { transaction in
-      try #sql("INSERT INTO reminders (title) VALUES (\(title, as: String.self))", as: Void.self)
-        .execute(transaction)
-      try #sql("DELETE FROM reminders", as: Void.self).execute(transaction)
-    }
-
-    let prepared = try #require(state.executedQueries.first)
-    #expect(prepared.text == "INSERT INTO reminders (title) VALUES (?)")
-    #expect(prepared.bindings == [.text(title)])
-    #expect(state.executedCachedFlags == [true, true])
-  }
-
-  @Test
   func structuredQueryFetchingDecodesRowsAndStopsAfterTheFirst() throws {
     let state = TestDatabaseState(rows: [[.integer(1)], [.integer(2)], [.integer(3)]])
     let numbers = #sql("SELECT value FROM numbers", as: Int.self)

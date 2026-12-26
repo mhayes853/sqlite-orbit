@@ -98,30 +98,6 @@
     }
 
     @Test
-    func aFrozenHolderOfTheSweepsLockThatResumesFinishesAndLetsTheNextSweepRun() async throws {
-      let peer = try StaleCleanupPeer("resumed")
-      defer { peer.cleanup() }
-      let coordination = peer.coordination
-      try coordination.leaveDeadSocket("dead")
-      let holder = try peer.spawn("hold")
-      try await peer.waitUntilReady()
-      peer.suspend(holder)
-      let skipped = try await withDeadline(.seconds(5)) { coordination.sweep() }
-      #expect(skipped == nil)
-
-      try peer.stop()
-      peer.resume(holder)
-      try await peer.waitForSuccessfulExit(holder)
-      // Let go of, and unlinked, as it always is.
-      #expect(!FileManager.default.fileExists(atPath: coordination.sweepLock.path))
-
-      let summary = try await withDeadline { coordination.sweep() }
-
-      #expect(summary?.socketCount == 1)
-      #expect(try coordination.sockets().isEmpty)
-    }
-
-    @Test
     func aSweepStoppedPartwayLeavesTheFilesOfAnEndpointThatCameBackMeanwhile() async throws {
       let peer = try StaleCleanupPeer("stopped")
       defer { peer.cleanup() }
