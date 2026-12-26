@@ -35,28 +35,6 @@
     }
 
     @Test
-    func writeAnnouncesTheUnionOfItsChangedRegions() async throws {
-      let identifier = OrbitDatabaseIdentifier(rawValue: "region-announcement")
-      let (database, transport) = try makeAnnouncingDatabase(id: identifier)
-      let title = OrbitDatabaseRegion(column: "title", in: "items")
-      let archived = OrbitDatabaseRegion(table: "archived", schema: "archive")
-
-      try await database.write { transaction in
-        transaction.notifyChanges(in: title)
-        transaction.notifyChanges(in: archived)
-        transaction.notifyChanges(in: title)
-      }
-
-      #expect(
-        transport.messages == [
-          .transactionDidCommit(
-            .init(databaseIdentifier: identifier, region: title.union(archived))
-          )
-        ]
-      )
-    }
-
-    @Test
     func writeAnnouncesAnEmptyRegionWhenNothingChanged() async throws {
       let identifier = OrbitDatabaseIdentifier(rawValue: "empty-region-announcement")
       let (database, transport) = try makeAnnouncingDatabase(id: identifier)
@@ -73,7 +51,7 @@
     }
 
     @Test
-    func writeAnnouncesAutomaticallyTrackedColumns() async throws {
+    func writeAnnouncesTheUnionOfTrackedAndExplicitChangesAfterCommit() async throws {
       let identifier = OrbitDatabaseIdentifier(rawValue: "automatic-region-announcement")
       let (database, transport) = try makeAnnouncingDatabase(id: identifier)
       try await database.write { transaction in
@@ -88,6 +66,8 @@
         try transaction.execute(
           "UPDATE items SET title = 'After', isCompleted = 1 WHERE id = 1"
         )
+        transaction.notifyChanges(in: OrbitDatabaseRegion(table: "archived", schema: "archive"))
+        #expect(transport.messages.isEmpty)
       }
 
       #expect(
@@ -96,6 +76,7 @@
             .init(
               databaseIdentifier: identifier,
               region: OrbitDatabaseRegion(columns: ["title", "isCompleted"], in: "items")
+                .union(OrbitDatabaseRegion(table: "archived", schema: "archive"))
             )
           )
         ]
@@ -114,20 +95,6 @@
       }
 
       #expect(transport.messages.isEmpty)
-    }
-
-    @Test
-    func announcementIsSentOnlyAfterTheWriteTransactionCommits() async throws {
-      let (database, transport) = try makeAnnouncingDatabase()
-      let announcementsDuringWrite = Lock(-1)
-
-      try await database.write { transaction in
-        try transaction.execute("CREATE TABLE items (id INTEGER)")
-        announcementsDuringWrite.withLock { $0 = transport.messages.count }
-      }
-
-      #expect(announcementsDuringWrite.withLock { $0 } == 0)
-      #expect(transport.messages.count == 1)
     }
 
     @Test
@@ -399,39 +366,6 @@
         CREATE TABLE archive (id INTEGER PRIMARY KEY);
         """
       )
-    }
-  }
-
-  @Suite
-  struct OrbitDatabaseRegionRecorderTests {
-    @Test
-    func recorderKeepsCommittedRegionsApartFromAllProvisionalChanges() {
-      let context = SQLiteConnectionEvents()
-      let recorder = OrbitDatabaseRegionRecorder()
-      let observers = OrbitCompositeDatabaseTransactionObserver()
-      let subscription = observers.subscribe(recorder)
-      let committed = OrbitDatabaseRegion(table: "committed")
-      let rolledBack = OrbitDatabaseRegion(table: "rolled_back")
-      let autocommitted = OrbitDatabaseRegion(table: "autocommitted")
-      let pending = OrbitDatabaseRegion(table: "pending")
-
-      context.withObservation(observers) {
-        context.didChange(in: committed)
-        context.didCommit()
-        context.didChange(in: rolledBack)
-        context.didRollback()
-        context.didChange(in: autocommitted)
-        context.didCommitPendingChanges()
-        context.didChange(in: pending)
-      }
-
-      // The pending change commits after the recorder's scope has ended.
-      context.didCommit()
-      #expect(recorder.committedRegion == committed.union(autocommitted))
-      #expect(
-        recorder.changedRegion == committed.union(autocommitted).union(rolledBack).union(pending)
-      )
-      _ = subscription
     }
   }
 

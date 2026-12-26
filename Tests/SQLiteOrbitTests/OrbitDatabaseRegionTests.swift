@@ -4,30 +4,6 @@ import Testing
 @Suite
 struct OrbitDatabaseRegionTests {
   @Test
-  func schemaNamesAreExplicitAndCaseInsensitive() {
-    #expect(SQLiteSchemaName.main == SQLiteSchemaName("MAIN"))
-    #expect(SQLiteSchemaName("Archive") == "archive")
-    #expect(
-      OrbitDatabaseRegion(table: "reminders")
-        == OrbitDatabaseRegion(table: "reminders", schema: .main)
-    )
-  }
-
-  @Test
-  func emptyAndFullDatabaseAreAlgebraicBounds() {
-    let title = OrbitDatabaseRegion(column: "title", in: "reminders")
-
-    #expect(OrbitDatabaseRegion.empty.isEmpty)
-    #expect(!OrbitDatabaseRegion.empty.isFullDatabase)
-    #expect(!OrbitDatabaseRegion.fullDatabase.isEmpty)
-    #expect(OrbitDatabaseRegion.fullDatabase.isFullDatabase)
-    #expect(title.union(.empty) == title)
-    #expect(title.union(.fullDatabase) == .fullDatabase)
-    #expect(title.intersection(.empty) == .empty)
-    #expect(title.intersection(.fullDatabase) == title)
-  }
-
-  @Test
   func tablesAndColumnsNormalizeAndCombine() {
     let title = OrbitDatabaseRegion(column: "title", in: "reminders")
     let completed = OrbitDatabaseRegion(column: "isCompleted", in: "reminders")
@@ -50,6 +26,7 @@ struct OrbitDatabaseRegionTests {
     let reminders = OrbitDatabaseRegion(table: "reminders")
     let tags = OrbitDatabaseRegion(table: "tags")
     let auxiliaryReminders = OrbitDatabaseRegion(table: "reminders", schema: "auxiliary")
+    #expect(reminders == OrbitDatabaseRegion(table: "reminders", schema: "MAIN"))
     #expect(reminders.union(title) == reminders)
     #expect(reminders.intersection(title) == title)
     #expect(reminders.contains(title))
@@ -79,6 +56,10 @@ struct OrbitDatabaseRegionTests {
     ]
 
     for lhs in regions {
+      #expect(lhs.union(.empty) == lhs)
+      #expect(lhs.intersection(.fullDatabase) == lhs)
+      #expect(lhs.union(.fullDatabase) == .fullDatabase)
+      #expect(lhs.intersection(.empty) == .empty)
       #expect(lhs.union(lhs) == lhs)
       #expect(lhs.intersection(lhs) == lhs)
       #expect(lhs.symmetricDifference(lhs) == .empty)

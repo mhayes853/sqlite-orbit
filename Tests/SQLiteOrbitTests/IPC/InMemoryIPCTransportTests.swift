@@ -75,38 +75,6 @@ struct InMemoryIPCTransportRegionTests {
   private let network = InMemoryIPCTransport.Network()
 
   @Test
-  func senderSkipsAPeerWhoseRegionTheCommitMisses() async throws {
-    let sender = InMemoryIPCTransport(network: network)
-    let receiver = InMemoryIPCTransport(network: network)
-    let itemsRecorder = IPCMessageRecorder()
-    let everythingRecorder = IPCMessageRecorder()
-    let itemsSubscription = try receiver.subscribe(
-      to: database,
-      region: items,
-      onMessage: itemsRecorder.append
-    )
-    let peer = InMemoryIPCTransport(network: network)
-    let everythingSubscription = try peer.subscribe(
-      to: database,
-      onMessage: everythingRecorder.append
-    )
-    let itemsColumn = OrbitDatabaseRegion(column: "id", in: "items")
-
-    for region in [lists, .empty, itemsColumn, .fullDatabase] {
-      try await sender.send(commit(database, region: region))
-    }
-
-    #expect(
-      itemsRecorder.values == [
-        commit(database, region: itemsColumn), commit(database, region: .fullDatabase)
-      ]
-    )
-    #expect(everythingRecorder.values.count == 4)
-    #expect(peer.advertisedRegion(for: database) == .fullDatabase)
-    _ = (itemsSubscription, everythingSubscription)
-  }
-
-  @Test
   func updatedRegionTakesEffectForTheNextSend() async throws {
     let sender = InMemoryIPCTransport(network: network)
     let receiver = InMemoryIPCTransport(network: network)
@@ -152,29 +120,10 @@ struct InMemoryIPCTransportRegionTests {
 
     #expect(itemsRecorder.values == [commit(database, region: items)])
     #expect(listsRecorder.values == [commit(database, region: lists)])
-    _ = (itemsSubscription, listsSubscription)
-  }
-
-  @Test
-  func cancellingAHandlerRecomputesTheAdvertisedUnion() async throws {
-    let sender = InMemoryIPCTransport(network: network)
-    let receiver = InMemoryIPCTransport(network: network)
-    let itemsRecorder = IPCMessageRecorder()
-    let itemsSubscription = try receiver.subscribe(
-      to: database,
-      region: items,
-      onMessage: itemsRecorder.append
-    )
-    let listsSubscription = try receiver.subscribe(to: database, region: lists) { _ in }
-
     listsSubscription.cancel()
     try listsSubscription.updateRegion(.fullDatabase)
     #expect(receiver.advertisedRegion(for: database) == items)
-    try await sender.send(commit(database, region: lists))
     itemsSubscription.cancel()
     #expect(receiver.advertisedRegion(for: database) == nil)
-    try await sender.send(commit(database, region: items))
-
-    #expect(itemsRecorder.values.isEmpty)
   }
 }

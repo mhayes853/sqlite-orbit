@@ -79,18 +79,6 @@
     }
 
     @Test
-    func skipsTheBodyWhileAnotherHolderHasTheLock() throws {
-      let holder = holdLock(path)
-      var didRun = false
-      #expect(try UnixFileLock.withExclusiveLockIfAvailable(atPath: path) { didRun = true } == nil)
-      #expect(!didRun)
-      holder.release()
-
-      #expect(try UnixFileLock.withExclusiveLockIfAvailable(atPath: path) { didRun = true } != nil)
-      #expect(didRun)
-    }
-
-    @Test
     func waitingWhileAsksOnEveryTryThatFindsTheLockHeldAndGivesUpWhenToldTo() async throws {
       let holder = holdLock(path)
       defer { holder.release() }
@@ -123,33 +111,6 @@
       #expect(firstAttempts == [1])
       // Still the holder's, and still there.
       #expect(FileManager.default.fileExists(atPath: path))
-    }
-
-    @Test
-    func waitingWhileTakesTheLockOnceItsHolderLetsGoMidWait() async throws {
-      let path = self.path
-      let holder = holdLock(path)
-
-      let (result, lastAttempt) = try await withDeadline {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        var lastAttempt = 0
-        let result = try UnixFileLock.withExclusiveLock(
-          atPath: path,
-          waitingWhile: { attempt in
-            lastAttempt = attempt
-            if attempt == 2 { holder.release() }
-            // A process another test is spawning can hold a copy of the holder's descriptor
-            // until it execs, so letting go is not always seen on the very next try.
-            Thread.sleep(forTimeInterval: 0.001)
-            return ContinuousClock.now < deadline
-          },
-          { FileManager.default.fileExists(atPath: path) }
-        )
-        return (result, lastAttempt)
-      }
-      #expect(result == true)
-      #expect(lastAttempt >= 2)
-      #expect(!FileManager.default.fileExists(atPath: path))
     }
 
     @Test

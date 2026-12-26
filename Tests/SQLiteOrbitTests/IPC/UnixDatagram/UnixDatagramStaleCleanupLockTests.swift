@@ -123,8 +123,6 @@
 
     @Test
     func aSweepStoppedPartwayLeavesTheFilesOfAnEndpointThatCameBackMeanwhile() async throws {
-      // What `UnixDatagramStaleCleanupTests` does to a sweep in this process, done to one in a
-      // process of its own that is stopped between its first removal and the rest.
       let peer = try StaleCleanupPeer("stopped")
       defer { peer.cleanup() }
       let coordination = peer.coordination

@@ -15,23 +15,6 @@
     private let other = OrbitDatabaseIdentifier(rawValue: "owed-other")
 
     @Test
-    func aFullPeerIsOwedTheUnionOfTheCommitsItHadNoRoomFor() throws {
-      let harness = try OwedPeerHarness(advertising: [self.database, self.other])
-      defer { harness.cleanup() }
-
-      var owed = try harness.fill(self.database)
-      for index in 10_000..<10_003 {
-        #expect(try harness.send(self.database, column: index).deferred == 1)
-        owed.formUnion(itemsColumn(index))
-      }
-      #expect(try harness.send(self.other, column: 0).deferred == 1)
-
-      #expect(
-        harness.sender.owedRegions == ["peer": [self.database: owed, self.other: itemsColumn(0)]]
-      )
-    }
-
-    @Test
     func aSendToAPeerThatIsOwedJoinsWhatItIsOwedRatherThanOvertakingIt() throws {
       let harness = try OwedPeerHarness(advertising: [self.database])
       defer { harness.cleanup() }

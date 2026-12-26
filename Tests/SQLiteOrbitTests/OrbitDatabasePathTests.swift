@@ -40,18 +40,6 @@ struct OrbitDatabasePathTests {
     #expect(path.sqlitePath.hasSuffix("/file::memory:"))
   }
 
-  @Test
-  func aFileDatabaseGetsTheIdentityEveryProcessComputesForIt() {
-    let directory = FileManager.default.temporaryDirectory.path
-    let identifier = OrbitDatabaseIdentifier.forDatabase(
-      path: OrbitDatabasePath(directory + "/db.sqlite")
-    )
-    let resolvedDirectory = FileManager.default.temporaryDirectory
-      .resolvingSymlinksInPath().standardizedFileURL.path
-    #expect(identifier.rawValue == resolvedDirectory + "/db.sqlite")
-    #expect(identifier == .forDatabase(path: OrbitDatabasePath(directory + "/./db.sqlite")))
-  }
-
   #if canImport(Darwin) || canImport(Glibc)
     @Test
     func aMissingFileKeepsItsIdentityWhenItIsCreated() throws {

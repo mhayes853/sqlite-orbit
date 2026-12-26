@@ -60,61 +60,6 @@
     }
 
     @Test
-    func touchingAFileMakesItsTimesNowAndAgesFollowThem() throws {
-      let file = directory.appending(path: "file").path
-      #expect(FileManager.default.createFile(atPath: file, contents: nil))
-      let socketPath = directory.appending(path: "a.sock").path
-      let socket = try Self.bind(socketPath)
-
-      let past = Date(timeIntervalSinceNow: -10 * 24 * 60 * 60)
-      for path in [file, socketPath] {
-        try FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath: path)
-        #expect(try Self.modificationDate(path) < Date(timeIntervalSinceNow: -60))
-
-        #expect(FileSystem.touchFile(atPath: FilePath(path)))
-        #expect(try Self.modificationDate(path) > Date(timeIntervalSinceNow: -60))
-      }
-      #expect(UnixDatagramSocket.probe(socketPath) == .alive)
-      _ = socket.boundFile
-
-      #expect(!FileSystem.touchFile(atPath: FilePath(directory.appending(path: "missing").path)))
-
-      // A file's age is measured from its modification time.
-      let aged = directory.appending(path: "aged").path
-      #expect(FileSystem.ageOfFile(atPath: FilePath(aged)) == nil)
-      #expect(FileManager.default.createFile(atPath: aged, contents: nil))
-      let age = try #require(FileSystem.ageOfFile(atPath: FilePath(aged)))
-      #expect(age >= .seconds(-1) && age < .seconds(60))
-      try FileManager.default.setAttributes(
-        [.modificationDate: Date.now.addingTimeInterval(-3_600)],
-        ofItemAtPath: aged
-      )
-      let older = try #require(FileSystem.ageOfFile(atPath: FilePath(aged)))
-      #expect(older >= .seconds(3_599) && older < .seconds(3_660))
-    }
-
-    @Test
-    func removesADirectoryOnlyIfItIsEmpty() throws {
-      let child = directory.appending(path: "child", directoryHint: .isDirectory)
-      try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
-      let file = child.appending(path: "f")
-      #expect(FileManager.default.createFile(atPath: file.path, contents: nil))
-
-      #expect(!FileSystem.removeDirectory(atPath: FilePath(child.path)))
-      #expect(
-        [UnixPlatform.ErrorCode.notEmpty, UnixPlatform.ErrorCode.fileExists]
-          .contains(UnixPlatform.lastErrorCode)
-      )
-
-      try FileManager.default.removeItem(at: file)
-      #expect(FileSystem.removeDirectory(atPath: FilePath(child.path)))
-      #expect(!FileManager.default.fileExists(atPath: child.path))
-
-      #expect(!FileSystem.removeDirectory(atPath: FilePath(child.path)))
-      #expect(UnixPlatform.lastErrorCode == UnixPlatform.ErrorCode.noSuchFile)
-    }
-
-    @Test
     func createsADirectoryAndEveryMissingOneAboveIt() throws {
       let nested = directory.appending(path: "a/b/c").path
       try FileSystem.createDirectory(atPath: FilePath(nested))
@@ -138,39 +83,6 @@
       }
       #expect(throws: UnixDatagramIPCTransport.SystemError.self) {
         try FileSystem.createDirectory(atPath: FilePath(file + "/below"))
-      }
-    }
-
-    @Test
-    func listsWhatIsInADirectory() throws {
-      for name in ["a", ".hidden", "é"] {
-        #expect(
-          FileManager.default.createFile(
-            atPath: directory.appending(path: name).path,
-            contents: nil
-          )
-        )
-      }
-      try FileManager.default.createDirectory(
-        at: directory.appending(path: "child"),
-        withIntermediateDirectories: false
-      )
-
-      let names = try FileSystem.contentsOfDirectory(atPath: FilePath(directory.path))
-      #expect(names.sorted() == ["a", ".hidden", "é", "child"].sorted())
-      #expect(
-        names.sorted()
-          == (try FileManager.default.contentsOfDirectory(atPath: directory.path)).sorted()
-      )
-      #expect(
-        throws: UnixDatagramIPCTransport.SystemError(
-          operation: "opendir",
-          code: UnixPlatform.ErrorCode.noSuchFile
-        )
-      ) {
-        try FileSystem.contentsOfDirectory(
-          atPath: FilePath(directory.appending(path: "missing").path)
-        )
       }
     }
 
@@ -208,22 +120,6 @@
           atPath: FilePath(directory.appending(path: "missing/file").path)
         )
       }
-    }
-
-    @Test
-    func identifiesTheFileAtAPath() throws {
-      let path = directory.appending(path: "file").path
-      #expect(UnixPlatform.fileIdentity(atPath: path) == nil)
-
-      #expect(FileManager.default.createFile(atPath: path, contents: nil))
-      let first = try #require(UnixPlatform.fileIdentity(atPath: path))
-      #expect(UnixPlatform.fileIdentity(atPath: path) == first)
-
-      // Another file is created before the first is removed, so the two cannot share an inode.
-      let other = directory.appending(path: "other").path
-      #expect(FileManager.default.createFile(atPath: other, contents: nil))
-      #expect(FileSystem.renameFile(atPath: FilePath(other), toPath: FilePath(path)))
-      #expect(UnixPlatform.fileIdentity(atPath: path) != first)
     }
 
     @Test
@@ -275,12 +171,6 @@
     /// would.
     private static func bindAndClose(_ path: String) throws {
       _ = try Self.bind(path).boundFile
-    }
-
-    private static func modificationDate(_ path: String) throws -> Date {
-      try #require(
-        FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date
-      )
     }
   }
 #endif

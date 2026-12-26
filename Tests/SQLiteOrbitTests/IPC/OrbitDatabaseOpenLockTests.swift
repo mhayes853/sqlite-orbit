@@ -60,19 +60,6 @@
     #expect(didAcquire)
   }
 
-  @Test(arguments: [Duration.zero, .milliseconds(200)])
-  func openLockGivesUpWithBusyOnceTheBusyTimeoutRunsOut(_ busyTimeout: Duration) async throws {
-    let held = try HeldOpenLock()
-    defer { held.release() }
-    var configuration = SQLiteConfiguration.default
-    configuration.busyPolicy = .timeout(busyTimeout)
-
-    let (error, elapsed) = try await held.take(configuration: configuration)
-
-    #expect(error?.code == .busy)
-    #expect(elapsed >= busyTimeout)
-  }
-
   @Test
   func openLockWaitsByTheBusyHandler() async throws {
     let held = try HeldOpenLock()

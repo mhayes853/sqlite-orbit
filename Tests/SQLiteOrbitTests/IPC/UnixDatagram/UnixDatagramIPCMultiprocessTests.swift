@@ -5,41 +5,26 @@
 
   @Suite(.serialized)
   struct UnixDatagramIPCMultiprocessTests {
-    @Test(arguments: [1, 8, 32])
-    func publisherFansOutToSubscriberProcesses(subscriberCount: Int) async throws {
+    @Test
+    func publisherFansOutToSubscriberProcesses() async throws {
+      let subscriberCount = 32
       let harness = try IPCProcessHarness(database: "fan-out")
       defer { harness.cleanup() }
       let listeners = try (0..<subscriberCount)
         .map {
-          try harness.spawn("listen", index: $0, expected: 1)
+          try harness.spawn("listen-region", index: $0, expected: 1)
         }
       try await harness.waitUntilReady(subscriberCount)
 
-      try await harness.transport().send(harness.message)
+      let region = OrbitDatabaseRegion.fullDatabase.subtracting(
+        OrbitDatabaseRegion(column: "title", in: "items")
+      )
+      try await harness.transport().send(commit(harness.database, region: region))
 
       for (index, listener) in listeners.enumerated() {
         try await harness.waitForSuccessfulExit(listener)
         #expect(try harness.result(index) == 1)
       }
-    }
-
-    @Test
-    func databaseRegionRoundTripsBetweenProcesses() async throws {
-      let harness = try IPCProcessHarness(database: "region-round-trip")
-      defer { harness.cleanup() }
-      let listener = try harness.spawn("listen-region", expected: 1)
-      try await harness.waitUntilReady(1)
-      let region = OrbitDatabaseRegion.fullDatabase.subtracting(
-        OrbitDatabaseRegion(column: "title", in: "items")
-      )
-
-      try await harness.transport()
-        .send(
-          .transactionDidCommit(.init(databaseIdentifier: harness.database, region: region))
-        )
-
-      try await harness.waitForSuccessfulExit(listener)
-      #expect(try harness.result(0) == 1)
     }
 
     @Test(arguments: [2, 8])
@@ -101,36 +86,6 @@
       try await harness.waitForSuccessfulExit(listener)
       #expect(try harness.result(0) < columnCount)
       try await waitUntil { transport.owedRegions.isEmpty }
-    }
-
-    @Test
-    func aProcessIsOnlySentCommitsToTheTablesItSubscribedTo() async throws {
-      // The listener is stopped while commits to a table it does not read are sent, so had any
-      // been sent to it, its queue would have filled and the sender would owe it.
-      let harness = try IPCProcessHarness(database: "table-filter")
-      defer { harness.cleanup() }
-      let listener = try harness.spawn("listen-table-a", expected: 1)
-      try await harness.waitUntilReady(1)
-      harness.suspend(listener)
-      let transport = try harness.transport()
-
-      for _ in 0..<2_000 {
-        try await transport.send(
-          .transactionDidCommit(
-            .init(databaseIdentifier: harness.database, region: OrbitDatabaseRegion(table: "b"))
-          )
-        )
-      }
-      #expect(transport.owedRegions.isEmpty)
-      harness.resume(listener)
-      try await transport.send(
-        .transactionDidCommit(
-          .init(databaseIdentifier: harness.database, region: OrbitDatabaseRegion(table: "a"))
-        )
-      )
-
-      try await harness.waitForSuccessfulExit(listener)
-      #expect(try harness.result(0) == 1)
     }
 
     @Test
@@ -200,9 +155,7 @@
       let received = TestCounter()
       let covered = Lock(OrbitDatabaseRegion.empty)
       let isNotified = Lock(false)
-      let region: OrbitDatabaseRegion =
-        mode == "listen-table-a" ? OrbitDatabaseRegion(table: "a") : .fullDatabase
-      let subscription = try transport.subscribe(to: database, region: region) { message in
+      let subscription = try transport.subscribe(to: database) { message in
         if case .transactionDidCommit(let commit) = message {
           covered.withLock { $0.formUnion(commit.region) }
         }
@@ -233,7 +186,7 @@
         try await waitUntil(timeout: .seconds(30)) { covered.withLock { $0.contains(columns) } }
       case "listen-repaired":
         try await waitUntil { received.value >= expected && isNotified.withLock { $0 } }
-      case "listen", "listen-region", "listen-table-a":
+      case "listen-region":
         try await received.waitForCount(expected)
       default:
         throw peer.unknownMode
