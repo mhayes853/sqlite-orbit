@@ -57,7 +57,7 @@ Any `ConvertibleToOrbitDatabaseValue` binds as a parameter: the standard library
 `String`, `[UInt8]`, `OrbitDatabaseValue`, their optionals, and your own types. An enum whose raw
 value converts conforms with no body, as in `enum Priority: Int, OrbitDatabaseValueConvertible`.
 `\(quote:)` splices in a quoted identifier, and `\(raw:)` splices in text as it is, for the parts of
-a statement that are chosen at runtime but cannot be bound. `+`, `+=`, `append`, and
+a statement that are chosen at runtime but cannot be bound. `+`, `+=`, and
 `joined(separator:)` build a statement from pieces. There is deliberately no initializer from a `String` value.
 
 `&&` and `||` join two conditions, and `!` negates one, wrapping each in parentheses so that it keeps

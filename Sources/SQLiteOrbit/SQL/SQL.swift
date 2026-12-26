@@ -208,23 +208,6 @@ public struct SQL: Hashable, Sendable {
     )
   }
 
-  /// Appends another statement's text and parameters to this one.
-  ///
-  /// ```swift
-  /// var query: SQL = "SELECT title FROM reminders"
-  /// if let listID {
-  ///   query.append(" WHERE list_id = \(listID)")
-  /// }
-  /// ```
-  ///
-  /// - Parameter other: The SQL to append.
-  public mutating func append(_ other: SQL) {
-    parts.append(contentsOf: other.parts)
-    if bindingFailure == nil {
-      bindingFailure = other.bindingFailure
-    }
-  }
-
   private mutating func appendBinding(_ value: @autoclosure () throws -> OrbitDatabaseValue) {
     do {
       parts.append(.binding(try value()))
@@ -246,11 +229,11 @@ public struct SQL: Hashable, Sendable {
   /// - Returns: The two joined, with `lhs`'s parameters ahead of `rhs`'s.
   public static func + (lhs: SQL, rhs: SQL) -> SQL {
     var sql = lhs
-    sql.append(rhs)
+    sql += rhs
     return sql
   }
 
-  /// Appends another statement's text and parameters to this one, as ``append(_:)`` does.
+  /// Appends another statement's text and parameters to this one.
   ///
   /// The two are joined exactly as they are written, with no space put between them.
   ///
@@ -265,7 +248,10 @@ public struct SQL: Hashable, Sendable {
   ///   - lhs: The SQL to append to.
   ///   - rhs: The SQL to append.
   public static func += (lhs: inout SQL, rhs: SQL) {
-    lhs.append(rhs)
+    lhs.parts.append(contentsOf: rhs.parts)
+    if lhs.bindingFailure == nil {
+      lhs.bindingFailure = rhs.bindingFailure
+    }
   }
 }
 
@@ -389,9 +375,9 @@ extension Sequence<SQL> {
       if isFirst {
         isFirst = false
       } else {
-        joined.append(separator)
+        joined += separator
       }
-      joined.append(sql)
+      joined += sql
     }
     return joined
   }
@@ -485,7 +471,7 @@ extension SQL: ExpressibleByStringInterpolation {
     ///
     /// - Parameter sql: The SQL to splice in.
     public mutating func appendInterpolation(_ sql: SQL) {
-      self.sql.append(sql)
+      self.sql += sql
     }
 
     /// Splices text into the SQL as it is.

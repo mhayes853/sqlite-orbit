@@ -33,7 +33,7 @@ struct SQLTests {
   @Test
   func appendingAndAddingKeepParametersInOrder() {
     var sql: SQL = "SELECT * FROM reminders WHERE id = \(1)"
-    sql.append(" OR id = \(2)")
+    sql += " OR id = \(2)"
     sql += ""
     sql += " OR id = \(3)"
     let combined = sql + " LIMIT \(4)"
