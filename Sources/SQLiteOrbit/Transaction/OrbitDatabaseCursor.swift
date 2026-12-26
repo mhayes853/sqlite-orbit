@@ -666,19 +666,7 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
   /// - Throws: Whatever ``next()`` throws.
   @inlinable
   public consuming func count() throws -> Int {
-    try count { _ in true }
-  }
-
-  /// Returns the number of remaining values matching a predicate.
-  ///
-  /// - Parameter predicate: Answers whether a value is counted.
-  /// - Returns: How many remaining values matched.
-  /// - Throws: Whatever `predicate` or ``next()`` throws.
-  @inlinable
-  public consuming func count(
-    where predicate: (Element) throws -> Bool
-  ) throws -> Int {
-    try reduce(into: 0) { if try predicate($1) { $0 += 1 } }
+    try reduce(into: 0) { count, _ in count += 1 }
   }
 
   /// Reduces the remaining values into a single result.

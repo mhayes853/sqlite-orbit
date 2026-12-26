@@ -883,7 +883,8 @@ let uniqueTitles = try Reminder.all.fetchCursor(transaction)
   .collect(as: Set<String>.self)
 
 let incompleteCount = try Reminder.all.fetchCursor(transaction)
-  .count { !$0.isCompleted }
+  .filter { !$0.isCompleted }
+  .count()
 
 let nextReminder = try Reminder.all.fetchCursor(transaction)
   .first { !$0.isCompleted }

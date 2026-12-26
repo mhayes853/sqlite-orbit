@@ -255,14 +255,6 @@ func databaseCursorsSupportTerminalAlgorithms() async throws {
   #expect(state.visitedRowCount == 5)
 
   state.visitedRowCount = 0
-  let oddCount = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self)
-      .count { $0 % 2 == 1 }
-  }
-  #expect(oddCount == 4)
-  #expect(state.visitedRowCount == 5)
-
-  state.visitedRowCount = 0
   let first = try withTestRead(state) { transaction in
     try transaction.fetchCursor(numbersSQL, as: Int.self).first()
   }
@@ -303,11 +295,11 @@ func databaseCursorsSupportTerminalAlgorithms() async throws {
   #expect(throws: TestError.self) {
     _ = try withTestRead(state) { transaction in
       try transaction.fetchCursor(numbersSQL, as: Int.self)
-        .count { value in
+        .contains { value in
           if value == 4 {
             throw TestError()
           }
-          return true
+          return false
         }
     }
   }
