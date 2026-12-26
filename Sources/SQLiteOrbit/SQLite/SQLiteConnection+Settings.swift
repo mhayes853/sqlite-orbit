@@ -6,7 +6,7 @@ extension SQLiteWriteConnection {
   /// throws; its error takes precedence over a restoration error. After a successful body, a
   /// restoration error is thrown. Connection access cleanup retries restoring the configured
   /// setting if necessary. Raw `PRAGMA` changes are not tracked.
-  public borrowing func withForeignKeysEnabled<Result: ~Copyable>(
+  borrowing func withForeignKeysEnabled<Result: ~Copyable>(
     _ enabled: Bool,
     perform body: () throws -> Result
   ) throws -> Result {
