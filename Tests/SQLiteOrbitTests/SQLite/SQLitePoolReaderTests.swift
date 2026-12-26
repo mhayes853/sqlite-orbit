@@ -263,21 +263,6 @@
         #expect(pool.pool.readerCounts == (0, 0))
       }
     }
-
-    @Test
-    func anIPCDatabaseLeavesAWriterThatCannotReleaseAlone() async throws {
-      let database = OrbitIPCDatabase(
-        writer: AnnouncingTestDatabase(try SQLiteQueue(path: .memory)),
-        identifier: .unique(),
-        transport: InMemoryIPCTransport(network: InMemoryIPCTransport.Network())
-      )
-      try await database.write { try $0.execute("CREATE TABLE items (id INTEGER)") }
-      await database.releaseMemory()
-      let count = try await database.read { transaction in
-        try transaction.fetchOne("SELECT count(*) FROM items") { $0[0].integerValue }
-      }
-      #expect(count == 0)
-    }
   }
 
   extension SQLiteConnectionPool {

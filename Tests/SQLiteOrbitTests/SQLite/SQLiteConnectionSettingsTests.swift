@@ -238,6 +238,10 @@
       ) {
         driver in
         try await driver.writeWithoutTransaction { connection in
+          // Setting the value already in effect runs nothing.
+          try connection.setForeignKeysEnabled(true)
+          #expect(probe.foreignKeysChanges.isEmpty)
+          try connection.setForeignKeysEnabled(false)
           try connection.setForeignKeysEnabled(false)
           #expect(probe.foreignKeysChanges == ["PRAGMA foreign_keys = 0"])
           let isEnabled = connection.isForeignKeysEnabled
@@ -266,31 +270,6 @@
             "PRAGMA foreign_keys = 1"
           ]
         )
-      }
-    }
-
-    @Test(arguments: SQLiteTestDriver.allCases)
-    func unchangedSettingsDoNothingAndChangesWithoutQueriesAreRestored(_ kind: SQLiteTestDriver)
-      async throws
-    {
-      let probe = PragmaProbe()
-      try await kind.withDatabase(
-        configuration: probe.configuration(),
-        readerCount: 1,
-        schema: listsSchema
-      ) {
-        driver in
-        try await driver.writeWithoutTransaction { connection in
-          try connection.setForeignKeysEnabled(true)
-          #expect(probe.foreignKeysChanges.isEmpty)
-          try connection.setForeignKeysEnabled(false)
-          try connection.setForeignKeysEnabled(false)
-          #expect(probe.foreignKeysChanges == ["PRAGMA foreign_keys = 0"])
-        }
-        #expect(
-          probe.foreignKeysChanges == ["PRAGMA foreign_keys = 0", "PRAGMA foreign_keys = 1"]
-        )
-        #expect(try await driver.write { try $0.fetchOne(foreignKeys, as: Int.self) } == 1)
       }
     }
 

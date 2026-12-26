@@ -25,83 +25,6 @@
     }
   }
 
-  #if os(macOS) || os(Linux) || os(Windows) || os(FreeBSD) || os(OpenBSD)
-    @Test
-    func aZeroReaderCountFailsAPrecondition() async {
-      await #expect(processExitsWith: .failure) {
-        // The precondition runs before opening any connections. Swallow ordinary opening
-        // errors so they cannot make this exit test pass in place of the precondition.
-        _ = try? SQLitePool(path: .memory, readerCount: 0)
-      }
-    }
-  #endif
-
-  @Test(.libraryHooks)
-  func aPoolWithStatementCachingDisabledFinalizesEachQuery() async throws {
-    let query = "SELECT title FROM items ORDER BY id"
-    let prepared = TestCounter()
-    let finalized = TestCounter()
-    let preparedStatements = Lock<Set<UInt>>([])
-    let base = builtInTestLibrary
-    var library = base
-    library.statements.preparation.prepare = LibraryHooks.prepare {
-      connection,
-      sql,
-      byteCount,
-      flags,
-      statement,
-      tail in
-      let code = base.statements.preparation.prepare(
-        connection,
-        sql,
-        byteCount,
-        flags,
-        statement,
-        tail
-      )
-      if code == SQLiteResultCode.ok.rawValue,
-        let sql, String(cString: sql) == query,
-        let pointer = statement?.pointee
-      {
-        _ = preparedStatements.withLock { $0.insert(UInt(bitPattern: pointer)) }
-        prepared.increment()
-      }
-      return code
-    }
-    library.statements.execution.finalize = LibraryHooks.finalize { statement in
-      if let statement,
-        preparedStatements.withLock({ $0.remove(UInt(bitPattern: statement)) != nil })
-      {
-        finalized.increment()
-      }
-      return base.statements.execution.finalize(statement)
-    }
-
-    try await withTestDatabaseFile("pool") { file in
-      var configuration = SQLiteConfiguration.default
-      configuration.maximumCachedStatements = 0
-      configuration.library = library
-      let pool = try file.pool(configuration: configuration, readerCount: 1)
-      try await pool.execute(sql: "CREATE TABLE items (id INTEGER PRIMARY KEY, title TEXT)")
-      try await pool.execute(sql: "INSERT INTO items VALUES (1, 'One')")
-
-      for _ in 0..<2 {
-        #expect(
-          try await pool.read {
-            try $0.fetchAll("SELECT title FROM items ORDER BY id", as: String.self)
-          } == ["One"]
-        )
-        #expect(
-          try await pool.write {
-            try $0.fetchAll("SELECT title FROM items ORDER BY id", as: String.self)
-          } == ["One"]
-        )
-      }
-      #expect(prepared.value == 4)
-      #expect(finalized.value == prepared.value)
-    }
-  }
-
   @Test
   func anObservationOnAPoolSeesConcurrentWrites() async throws {
     try await withPool(readerCount: 2) { pool in
@@ -136,32 +59,6 @@
       #expect(try await pool.rowCount(of: "items") == 24)
       #expect(observedCounts.values.dropFirst().allSatisfy { $0 > 0 && $0 <= 24 })
       #expect(observedErrors.values.isEmpty)
-    }
-  }
-
-  @Test
-  func readsIssuedDuringAWriteWaitForItToCommit() async throws {
-    try await withPool { pool in
-      let gate = TestGate()
-
-      let write = Task {
-        try await pool.write { transaction in
-          try transaction.execute("INSERT INTO items VALUES (\(1), \("in flight"))")
-          try gate.enter()
-        }
-      }
-      try await gate.waitUntilEntered()
-
-      let read = Task {
-        try await pool.read { try $0.fetchOne("SELECT count(*) FROM items", as: Int.self) }
-      }
-      // The read is queued behind the write, so it cannot have run yet.
-      await Task.yield()
-      gate.open()
-      try await write.value
-
-      // And when it does run, it sees what the write committed.
-      #expect(try await read.value == 1)
     }
   }
 

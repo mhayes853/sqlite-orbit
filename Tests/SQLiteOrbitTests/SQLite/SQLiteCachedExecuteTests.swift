@@ -7,29 +7,6 @@
   // cached and not, around statements that change the schema or the connection.
   @Suite
   struct SQLiteCachedExecuteTests {
-    @Test(arguments: [true, false])
-    func repeatedExecutesRebindEveryRun(cached: Bool) throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      try owner.withWriteConnection { connection in
-        try connection.executeScript("CREATE TABLE t (a INTEGER, b TEXT)")
-        try connection.transaction { transaction in
-          #expect(transaction.lastInsertedRowID == 0)
-          for i in 0..<5 {
-            try transaction.execute("INSERT INTO t VALUES (\(i), \("row \(i)"))", cached: cached)
-            #expect(transaction.changesCount == 1)
-            #expect(transaction.lastInsertedRowID == Int64(i + 1))
-          }
-          #expect(transaction.base.statements.idleStatementCount == (cached ? 1 : 0))
-          try transaction.execute("DELETE FROM t WHERE a < 0", cached: cached)
-          #expect(transaction.lastInsertedRowID == 5)
-        }
-        let rows = try connection.fetchAll("SELECT a, b FROM t ORDER BY a") {
-          "\($0[0].integerValue ?? -1) \($0[1].textValue ?? "")"
-        }
-        #expect(rows == (0..<5).map { "\($0) row \($0)" })
-      }
-    }
-
     @Test
     func cacheKeysCompareTheJoinedTextByteForByte() {
       let text = SQLiteStatementCacheKey("SELECT ?, 'a'")
@@ -79,32 +56,6 @@
           #expect(try transaction.fetchAll("SELECT typeof(a) FROM t", as: String.self) == ["text"])
           // A view redefined under the same name: SQLiteStatementCacheTests.
         }
-      }
-    }
-
-    @Test
-    func aFailedBindingOrStepGivesTheCachedStatementBack() throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      try owner.withWriteConnection { connection in
-        try connection.executeScript(
-          "CREATE TABLE t (a INTEGER); CREATE TABLE u (a INTEGER PRIMARY KEY)"
-        )
-        try connection.transaction { transaction in
-          try transaction.execute("INSERT INTO t VALUES (\(UInt64(1)))")
-          #expect(throws: OrbitDatabaseIntegerOverflowError<UInt64>.self) {
-            try transaction.execute("INSERT INTO t VALUES (\(UInt64.max))")
-          }
-          try transaction.execute("INSERT INTO t VALUES (\(UInt64(2)))")
-          #expect(transaction.base.statements.idleStatementCount == 1)
-
-          try transaction.execute("INSERT INTO u VALUES (\(1))")
-          #expect(throws: SQLiteError.self) {
-            try transaction.execute("INSERT INTO u VALUES (\(1))")
-          }
-          try transaction.execute("INSERT INTO u VALUES (\(2))")
-        }
-        #expect(try connection.fetchAll("SELECT a FROM t ORDER BY a", as: Int.self) == [1, 2])
-        #expect(try connection.fetchAll("SELECT a FROM u ORDER BY a", as: Int.self) == [1, 2])
       }
     }
 

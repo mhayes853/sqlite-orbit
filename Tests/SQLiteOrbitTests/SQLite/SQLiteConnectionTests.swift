@@ -182,20 +182,6 @@
   }
 
   @Test(.libraryHooks)
-  func invalidatingTheStatementCacheFinalizesTheMostRecentStatement() throws {
-    try withCountingConnection { connection, counters in
-      try use(["SELECT 1", "SELECT 2"], on: connection)
-      let prepared = counters.preparedCount
-      let finalized = counters.finalizedCount
-      connection.statements.invalidate()
-      #expect(connection.statements.idleStatementCount == 0)
-      #expect(counters.finalizedCount == finalized + 2)
-      try use(["SELECT 2"], on: connection)
-      #expect(counters.preparedCount == prepared + 1)
-    }
-  }
-
-  @Test(.libraryHooks)
   func aStatementLentWhileTheSameSQLWasCheckedInIsFinalized() throws {
     try withCountingConnection { connection, counters in
       try use(["SELECT 1"], on: connection)

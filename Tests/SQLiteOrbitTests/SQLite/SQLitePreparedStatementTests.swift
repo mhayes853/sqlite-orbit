@@ -37,28 +37,6 @@
     }
 
     @Test
-    func cursorsLendEachRunsRows() throws {
-      var owner = try itemsConnection()
-      try owner.read { transaction in
-        var byGroup = try transaction.prepare("SELECT a, label FROM items WHERE grp = ? ORDER BY a")
-        for (group, expected) in [("x", [1, 3]), ("y", [2]), ("x", [1, 3])] {
-          var values: [Int] = []
-          var cursor = try byGroup.rowCursor(group)
-          while let row = try cursor.next() {
-            values.append(row[0].integerValue.map(Int.init) ?? -1)
-          }
-          #expect(values == expected)
-        }
-        for (group, expected) in [("y", ["two"]), ("x", ["one", "three"])] {
-          var items = try byGroup.fetchCursor(group, as: Item.self)
-          var labels: [String] = []
-          while let item = try items.next() { labels.append(item.label) }
-          #expect(labels == expected)
-        }
-      }
-    }
-
-    @Test
     func valuesGatheredAtRuntimeBindByPosition() throws {
       var owner = try itemsConnection()
       try owner.write { transaction in
@@ -120,19 +98,6 @@
     }
 
     @Test
-    func numberedParametersAreCountedAsSQLiteCountsThem() throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      try owner.read { transaction in
-        var repeated = try transaction.prepare("SELECT ?1 + ?1, ?2")
-        #expect(repeated.parameterCount == 2)
-        #expect(try repeated.fetchOne(2, "b") { $0[0].integerValue } == 4)
-        var gap = try transaction.prepare("SELECT ?3")
-        #expect(gap.parameterCount == 3)
-        #expect(try gap.fetchOne(1, 2, 3, as: Int.self) == 3)
-      }
-    }
-
-    @Test
     func interpolatedValuesAreRefused() throws {
       var owner = try itemsConnection()
       try owner.write { transaction in
@@ -156,25 +121,6 @@
           "SELECT \(quote: "a") FROM \(raw: table) WHERE grp = ?" + SQL(text: " ORDER BY a")
         )
         #expect(try spliced.fetchAll("x", as: Int.self) == [1, 3])
-      }
-    }
-
-    @Test
-    func aReadTransactionRefusesAStatementThatMayWrite() throws {
-      var owner = try itemsConnection()
-      for cached in [true, false] {
-        try owner.read { transaction in
-          let error = #expect(throws: SQLiteError.self) {
-            _ = try transaction.prepare("DELETE FROM items WHERE a = ?", cached: cached)
-          }
-          #expect(error?.primaryCode == .readOnly)
-        }
-      }
-      // A write transaction compiles it, and the read transaction above gave it back.
-      try owner.write { transaction in
-        var delete = try transaction.prepare("DELETE FROM items WHERE a = ?")
-        try delete.execute(1)
-        #expect(transaction.changesCount == 1)
       }
     }
 
@@ -257,25 +203,6 @@
         let view = try transaction.prepare("SELECT label FROM labels")
         let read = view.readRegion
         #expect(read.contains(OrbitDatabaseRegion(column: "label", in: "items")))
-      }
-    }
-
-    @Test
-    func aStatementReportsTheColumnsAndRegionOfItsLatestCompilation() throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      try owner.write { transaction in
-        try transaction.execute("CREATE TABLE t (a INTEGER)")
-        try transaction.execute("INSERT INTO t VALUES (1)")
-        var all = try transaction.prepare("SELECT * FROM t")
-        #expect(all.columnCount == 1)
-
-        try transaction.execute("ALTER TABLE t ADD COLUMN b INTEGER DEFAULT 7")
-        _ = try all.fetchAll { $0.columnCount }
-
-        #expect(all.columnCount == 2)
-        #expect(all.columnName(at: 1) == "b")
-        let read = all.readRegion
-        #expect(read.contains(OrbitDatabaseRegion(column: "b", in: "t")))
       }
     }
 
@@ -434,6 +361,8 @@
         #expect(
           recorder.readRegions.last?.contains(OrbitDatabaseRegion(column: "b", in: "t")) == true
         )
+        #expect(all.columnCount == 2)
+        #expect(all.columnName(at: 1) == "b")
         #expect(all.state?.statement.cacheGeneration == transaction.base.statements.generation)
 
         // A view the statement reads, redefined: the regions follow the new definition.

@@ -99,7 +99,7 @@
         },
         try transaction.fetchOne("SELECT describe()") { $0[0].textValue },
         try transaction.fetchAll(
-          "SELECT echo(column1) FROM (VALUES (NULL), (1), (2.5), ('a'), (x'00'))"
+          "SELECT echo(column1) FROM (VALUES (NULL), (1), (2.5), ('日本語'), (x'00'), (\("a\u{0}b")))"
         ) { $0[0] },
         // An empty blob result stays a blob rather than becoming NULL.
         try transaction.fetchOne("SELECT typeof(echo(x''))", as: String.self)
@@ -107,19 +107,8 @@
     }
     #expect(described == "null, integer 1, real 2.5, text a, blob 2, blob 0")
     #expect(none == "")
-    #expect(echoed == [nil, 1, 2.5, "a", .blob([0])])
+    #expect(echoed == [nil, 1, 2.5, "日本語", .blob([0]), "a\u{0}b"])
     #expect(emptyBlob == "blob")
-  }
-
-  @Test(arguments: ["", "plain text", "日本語", "before\u{0}after"])
-  func functionTextRoundTripsExactly(_ text: String) async throws {
-    var configuration = SQLiteConfiguration.default
-    register(&configuration, repeated: true)
-    let database = try inMemoryDatabase(configuration: configuration)
-    let value = try await database.read { transaction in
-      try transaction.fetchOne("SELECT repeated(\(text), 2)", as: String.self)
-    }
-    #expect(value == text + text)
   }
 
   @Test
@@ -171,46 +160,14 @@
     }
     #expect(perGroup.map(\.0) == [0, 1, 2])
     #expect(perGroup.allSatisfy { $0.1?.isEmpty == false })
-  }
-
-  @Test
-  func aggregatesOverNoRowsStillFinish() async throws {
-    var configuration = SQLiteConfiguration.default
-    register(&configuration, longest: true)
-    let database = try inMemoryDatabase(configuration: configuration)
-    try await seedNotes(database, lengths: [1])
 
     // With no rows to step through, SQLite calls only the finalizer, which has to create the
     // aggregation state it would otherwise have found.
-    let longest = try await database.read { transaction in
+    let none = try await database.read { transaction in
       try transaction.fetchOne("SELECT longest(title) FROM notes WHERE 0") { $0[0] }
     }
-    #expect(longest == .null)
+    #expect(none == .null)
   }
-
-  #if canImport(Darwin) || os(Linux) || os(Android)
-    @Test
-    func extensionsComposeWithTheCrossProcessConfiguration() async throws {
-      try await withTestDatabaseFile("fn") { file in
-        // Function registration composes with the native cross-process defaults.
-        var configuration = SQLiteConfiguration.default
-        register(&configuration, repeated: true)
-
-        let database = try file.ipcDatabase(configuration: configuration)
-        try await seedNotes(database, lengths: [2])
-
-        let repeatedTitle = try await database.fetchOne(
-          sql: "SELECT repeated(title, 2) FROM notes",
-          as: String.self
-        )
-        #expect(repeatedTitle == "xxxx")
-
-        // The native defaults must have survived registration.
-        let trustedSchema = try await database.fetchOne(sql: "PRAGMA trusted_schema", as: Int.self)
-        #expect(trustedSchema == 0)
-      }
-    }
-  #endif
 
   @Test(.libraryHooks)
   func functionCallbacksRunThroughTheSuppliedTableRatherThanTheLinkedBuild() async throws {

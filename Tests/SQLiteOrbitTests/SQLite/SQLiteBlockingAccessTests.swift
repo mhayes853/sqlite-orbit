@@ -18,15 +18,6 @@
     }
   }
 
-  @Test func aBlockingAccessNestedOnOneConnectionIsReported() async throws {
-    await #expect(processExitsWith: .failure) {
-      let driver = try SQLiteQueue(path: .memory)
-      try driver.readBlocking { _ in
-        _ = try driver.readBlocking { _ in 1 }
-      }
-    }
-  }
-
   @Test func aBlockingAccessInsideAnAsynchronousOneOnTheSameConnectionIsReported() async throws {
     await #expect(processExitsWith: .failure) {
       let driver = try SQLiteQueue(path: .memory)

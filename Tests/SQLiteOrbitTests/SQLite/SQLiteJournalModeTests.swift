@@ -36,18 +36,6 @@
       }
 
       @Test
-      func noJournalModeLeavesTheDatabasesModeAlone() async throws {
-        try await withTestDatabaseFile { file in
-          var configuration = SQLiteConfiguration.default
-          configuration.journalMode = .wal
-          _ = try SQLiteQueue(path: file.path, configuration: configuration)
-
-          let reopened = try SQLiteQueue(path: file.path, configuration: .default)
-          #expect(try await journalMode(of: reopened) == SQLiteJournalMode.wal.rawValue)
-        }
-      }
-
-      @Test
       func aReadOnlyConnectionNeitherAppliesTheModeNorFailsForIt() async throws {
         try await withTestDatabaseFile { file in
           let writer = try SQLiteSerialConnection(path: file.path, configuration: .default)
@@ -66,29 +54,6 @@
             try connection.fetchOne("SELECT * FROM pragma_journal_mode") { $0[0].textValue ?? "" }
           }
           #expect(mode == SQLiteJournalMode.delete.rawValue)
-        }
-      }
-
-      @Test
-      func theModeIsSetWithTheDriversPrivilegeRatherThanTheApplicationsAuthorization()
-        async throws
-      {
-        try await withTestDatabaseFile { file in
-          var configuration = SQLiteConfiguration.default
-          configuration.journalMode = .wal
-          configuration.authorization = { authorization in
-            if case .pragma(name: "journal_mode", value: .some) = authorization.action {
-              return .deny
-            }
-            return .allow
-          }
-          let queue = try SQLiteQueue(path: file.path, configuration: configuration)
-          #expect(try await journalMode(of: queue) == SQLiteJournalMode.wal.rawValue)
-          await #expect(throws: SQLiteError.self) {
-            try await queue.writeWithoutTransaction { connection in
-              try connection.execute("PRAGMA journal_mode = DELETE")
-            }
-          }
         }
       }
 

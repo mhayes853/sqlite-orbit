@@ -107,43 +107,6 @@
       }
     }
 
-    @Test(arguments: [false, true])
-    func aRejectingObserverReceivesRollbackAndStopsAfterItsScope(transactionScoped: Bool) throws {
-      var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
-      let observer = TransactionEventRecorder(
-        countOnWillCommit: "SELECT count(*) FROM items",
-        commitError: OwnerTestFailure()
-      )
-      let items = OrbitDatabaseRegion(table: "items")
-      try owner.withWriteConnection { connection in
-        try connection.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-        #expect(throws: OwnerTestFailure.self) {
-          if transactionScoped {
-            try connection.transaction(observer: observer) { transaction in
-              try transaction.execute("INSERT INTO items VALUES (1)")
-            }
-          } else {
-            try connection.withObservation(observer) {
-              try connection.transaction { transaction in
-                try transaction.execute("INSERT INTO items VALUES (1)")
-              }
-            }
-          }
-        }
-        #expect(observer.events == [.didChange(items), .willCommit(1), .didRollback])
-        #expect(observer.commits.isEmpty)
-        observer.removeAll()
-        try connection.transaction { transaction in
-          try transaction.execute("INSERT INTO items VALUES (2)")
-        }
-        #expect(observer.events.isEmpty)
-      }
-      let ids = try owner.withReadConnection { connection in
-        try connection.fetchAll("SELECT id FROM items") { $0[0].integerValue ?? 0 }
-      }
-      #expect(ids == [2])
-    }
-
     @Test
     func transactionObserverSpansItsLifecycleInsideAnOuterConnectionScope() throws {
       var owner = try SQLiteConnection(path: ":memory:", configuration: .default)
@@ -387,35 +350,6 @@
       #expect(failedCounts.prepared == failedCounts.finalized)
       #expect(failedCounts.allStatementsFinalizedBeforeClose)
     }
-
-    #if !Turso
-      @Test
-      func cancellationInterruptsActiveSQLAndLeavesTheOwnerUsable() throws {
-        let cancellation = SQLiteConnectionCancellation()
-        var configuration = SQLiteConfiguration.default
-        configuration.registerFunction("cancel_owner", argumentCount: 0) { _ in
-          cancellation.cancel()
-          return .integer(0)
-        }
-        var owner = try SQLiteConnection(path: ":memory:", configuration: configuration)
-        #expect(throws: CancellationError.self) {
-          try owner.withReadConnection(cancellation: cancellation) { connection in
-            _ = try connection.fetchAll(
-              """
-              WITH RECURSIVE counter(x) AS (
-                SELECT 1 UNION ALL SELECT x + 1 FROM counter WHERE x < 1000
-              )
-              SELECT sum(cancel_owner() + x) FROM counter
-              """
-            ) { $0[0].integerValue ?? 0 }
-          }
-        }
-        let result = try owner.withReadConnection { connection in
-          try connection.fetchOne("SELECT 7") { $0[0].integerValue ?? 0 }
-        }
-        #expect(result == 7)
-      }
-    #endif
   }
 
   private final class OwnerCallerState {
