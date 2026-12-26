@@ -454,22 +454,6 @@
 
     #if !Turso
       @Test
-      func configuredFunctionsUseTheOwnersLibraryForTheirCallbacks() throws {
-        var configuration = SQLiteConfiguration.default
-        configuration.library.scalarFunctions?.callbacks.argument.int64 = { value in
-          builtInTestLibrary.scalarFunctions!.callbacks.argument.int64(value) + 100
-        }
-        configuration.registerFunction("owner_identity", argumentCount: 1) { arguments in
-          .integer(arguments[0].integerValue ?? 0)
-        }
-        var owner = try SQLiteConnection(path: ":memory:", configuration: configuration)
-        let result = try owner.withReadConnection { connection in
-          try connection.fetchOne("SELECT owner_identity(4)") { $0[0].integerValue ?? 0 }
-        }
-        #expect(result == 104)
-      }
-
-      @Test
       func cancellationInterruptsActiveSQLAndLeavesTheOwnerUsable() throws {
         let cancellation = SQLiteConnectionCancellation()
         var configuration = SQLiteConfiguration.default

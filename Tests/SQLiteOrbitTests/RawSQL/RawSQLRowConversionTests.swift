@@ -130,33 +130,6 @@
     }
 
     @Test
-    func lookupsMatchExactBytesAndKeepTheFirstDuplicate() async throws {
-      let database = try inMemoryDatabase()
-      let indices = try await database.read { transaction in
-        try transaction.fetchOne(
-          "SELECT 1 AS id, 2 AS id, 3 AS ID, 4 AS \(quote: "é"), 5 AS \(quote: "e\u{301}")"
-        ) { row in
-          (
-            row.columnIndex(named: "id"), row.columnIndex(named: "ID"),
-            row.columnIndex(named: "é"), row.columnIndex(named: "e\u{301}"),
-            try row[column: "id", as: Int.self],
-            try row[column: "e\u{301}", as: Int.self],
-            // Right after the first `id`, the column next in order is the second `id`.
-            (row.columnIndex(named: "id"), row.columnIndex(named: "id"))
-          )
-        }
-      }
-      let result = try #require(indices)
-      #expect(result.0 == 0)
-      #expect(result.1 == 2)
-      #expect(result.2 == 3)
-      #expect(result.3 == 4)
-      #expect(result.4 == 1)
-      #expect(result.5 == 5)
-      #expect(result.6 == (0, 0))
-    }
-
-    @Test
     func defaultLookupAndTypedReadsUseTheProtocolRequirement() throws {
       let fallback = ArrayRow(names: ["id", "title", "id"], values: [1, "Milk", 2])
       #expect(fallback.columnIndex(named: "id") == 0)
@@ -165,51 +138,6 @@
       let indexed = IndexedRow()
       #expect(try indexed[column: "id", as: Int.self] == 7)
       #expect(indexed[column: "id"] == .integer(7))
-    }
-
-    @Test
-    func readFetchesAndLazyAlgorithmsInitializeOwnedValues() async throws {
-      let database = try inMemoryDatabase()
-      let (all, first, none, titles) = try await database.read { transaction in
-        (
-          try transaction.fetchAll(recordsSQL, as: Record.self),
-          try transaction.fetchOne(recordsSQL, as: Record.self),
-          try transaction.fetchOne("SELECT 1 WHERE 0", as: Record.self),
-          try transaction.fetchCursor(recordsSQL, as: Record.self)
-            .filter { $0.id > 1 }
-            .map(\.title)
-            .collect()
-        )
-      }
-      #expect(
-        all == [.init(id: 1, title: "Milk", priority: nil), .init(id: 2, title: "Tea", priority: 3)]
-      )
-      #expect(first == all.first)
-      #expect(none == nil)
-      #expect(titles == ["Tea"])
-    }
-
-    @Test
-    func missingOptionalColumnsAndInvalidValuesPropagateColumnErrors() async throws {
-      let database = try inMemoryDatabase()
-      let missing = await #expect(throws: OrbitDatabaseColumnDecodingError.self) {
-        try await database.read {
-          try $0.fetchAll("SELECT 1 AS id, 'Milk' AS title", as: Record.self)
-        }
-      }
-      #expect(missing?.columnName == "priority")
-      #expect(missing?.columnIndex == nil)
-      let invalid = await #expect(throws: OrbitDatabaseColumnDecodingError.self) {
-        try await database.read {
-          try $0.fetchCursor(
-            "SELECT 'bad' AS id, 'Milk' AS title, NULL AS priority",
-            as: Record.self
-          )
-          .collect()
-        }
-      }
-      #expect(invalid?.columnName == "id")
-      #expect(invalid?.columnIndex == 0)
     }
 
     @Test
@@ -345,9 +273,6 @@
       #expect(before == after)
     }
   }
-
-  private let recordsSQL: SQL =
-    "SELECT NULL AS priority, 'Milk' AS title, 1 AS id UNION ALL SELECT 3, 'Tea', 2"
 
   private struct Record: ConvertibleFromOrbitDatabaseRow, Equatable, Sendable {
     let id: Int

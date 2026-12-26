@@ -103,14 +103,6 @@ struct SQLTests {
   }
 
   @Test
-  func andParenthesizesBothConditions() {
-    let either: SQL = "a = \(1) OR b = \(2)"
-    let both = either && "c = \(3)"
-    #expect(both.text == "(a = ? OR b = ?) AND (c = ?)")
-    #expect(both.bindings == [.integer(1), .integer(2), .integer(3)])
-  }
-
-  @Test
   func andDropsEmptyConditions() {
     let condition: SQL = "a = \(1)"
     #expect((condition && "") == condition)

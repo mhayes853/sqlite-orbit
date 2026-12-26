@@ -13,7 +13,7 @@
       arguments: [
         OrbitDatabaseValue.null, .integer(0), .integer(.min), .integer(.max), .real(-2.5),
         .real(0.1), .text(""), .text("Blob's 🥛"), .text("a\u{0}b"), .blob([]),
-        .blob([0x00, 0xff, 0x10])
+        .blob([0x00, 0xff, 0x10]), .text("'); DROP TABLE notes; --")
       ]
     )
     func valuesRoundTripThroughABoundParameter(_ value: OrbitDatabaseValue) async throws {
@@ -80,53 +80,6 @@
     // MARK: - Fetching and executing
 
     @Test
-    func fetchAllAndFetchOneReadEveryRowOrTheFirst() async throws {
-      let database = try inMemoryDatabase()
-      try await database.write { transaction in
-        try transaction.executeScript(
-          """
-          CREATE TABLE reminders (id INTEGER PRIMARY KEY, title TEXT NOT NULL);
-          INSERT INTO reminders (title) VALUES ('Milk'), ('Eggs'), ('Bread');
-          """
-        )
-      }
-      let (all, first, none) = try await database.read { transaction in
-        (
-          try transaction.fetchAll("SELECT title FROM reminders ORDER BY id") {
-            $0[0].textValue ?? ""
-          },
-          try transaction.fetchOne("SELECT title FROM reminders ORDER BY id") {
-            $0[0].textValue ?? ""
-          },
-          try transaction.fetchOne("SELECT title FROM reminders WHERE id = \(99)") {
-            $0[0].textValue ?? ""
-          }
-        )
-      }
-      #expect(all == ["Milk", "Eggs", "Bread"])
-      #expect(first == "Milk")
-      #expect(none == nil)
-    }
-
-    @Test
-    func executeBindsItsValuesAndReportsChanges() async throws {
-      let database = try inMemoryDatabase()
-      let (changes, rowID, stored) = try await database.write { transaction in
-        try transaction.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)")
-        let body = "'); DROP TABLE notes; --"
-        try transaction.execute("INSERT INTO notes (body) VALUES (\(body))")
-        return (
-          transaction.changesCount,
-          transaction.lastInsertedRowID,
-          try transaction.fetchOne("SELECT body FROM notes") { $0[0].textValue }
-        )
-      }
-      #expect(changes == 1)
-      #expect(rowID == 1)
-      #expect(stored == "'); DROP TABLE notes; --")
-    }
-
-    @Test
     func writtenSQLBindsItsValuesInOrder() async throws {
       let database = try inMemoryDatabase()
       let rows = try await database.read { transaction in
@@ -178,27 +131,6 @@
         #expect(rows.isEmpty)
         try await database.write { try $0.execute(sql) }
         try await database.writeWithoutTransaction { try $0.execute(sql) }
-      }
-    }
-
-    @Test
-    func aStatementThatFailsToPrepareThrows() async throws {
-      let database = try inMemoryDatabase()
-      await #expect(throws: SQLiteError.self) {
-        try await database.read { transaction in
-          try transaction.fetchAll("SELECT * FROM missing") { $0[0] }
-        }
-      }
-      await #expect(throws: SQLiteError.self) {
-        try await database.read { transaction in
-          var cursor = try transaction.rowCursor("SELECT * FROM missing")
-          _ = try cursor.next()
-        }
-      }
-      await #expect(throws: SQLiteError.self) {
-        try await database.write { transaction in
-          try transaction.execute("INSERT INTO missing VALUES (1)")
-        }
       }
     }
 

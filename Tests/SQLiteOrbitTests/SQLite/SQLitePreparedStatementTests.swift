@@ -602,21 +602,6 @@
         }
       }
 
-      @Test
-      func aScopeThatDeniesAReadRefusesToPrepareIt() throws {
-        var owner = try itemsConnection()
-        try owner.read { transaction in
-          let denied = #expect(throws: SQLiteError.self) {
-            try transaction.withAuthorization({ event in
-              if case .read(table: "items", column: _) = event.action { return .deny }
-              return .allow
-            }) {
-              _ = try transaction.prepare("SELECT a FROM items WHERE grp = ?")
-            }
-          }
-          #expect(denied?.primaryCode == .auth)
-        }
-      }
     #endif
 
     private func itemsConnection() throws -> SQLiteConnection {

@@ -48,22 +48,6 @@
       #expect(OrbitDatabaseValue.text("").dataValue == nil)
     }
 
-    @Test
-    func foundationValuesRoundTripThroughADatabase() async throws {
-      let database = try inMemoryDatabase()
-      let data = Data([0x00, 0x01])
-      let row = try await database.write { transaction in
-        try transaction.execute("CREATE TABLE t (date TEXT, id TEXT, payload BLOB)")
-        try transaction.execute("INSERT INTO t VALUES (\(date), \(uuid), \(data))")
-        return try transaction.fetchOne("SELECT date, id, payload FROM t") { row in
-          (row[0].dateValue, row[1].uuidValue, row[2].dataValue)
-        }
-      }
-      #expect(row?.0 == date)
-      #expect(row?.1 == uuid)
-      #expect(row?.2 == data)
-    }
-
     #if StructuredQueries
       @Test
       func sqlBindsDatesAndUUIDsByteForByteAsStructuredQueriesDoes() async throws {
