@@ -71,10 +71,7 @@
   ///
   /// A mutable row's identity is fixed when its property is created. Rejecting a changed key keeps
   /// its read and write sides coherent: a property can never observe one row while writing another.
-  public struct OrbitRowIdentityMismatchError: Error, Sendable {
-    /// Creates the error.
-    public init() {}
-  }
+  public struct OrbitRowIdentityMismatchError: Error, Sendable {}
 
   extension OrbitRowIdentityMismatchError: CustomStringConvertible {
     public var description: String {
