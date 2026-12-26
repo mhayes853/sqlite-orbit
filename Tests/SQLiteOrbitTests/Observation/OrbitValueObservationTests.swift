@@ -1065,7 +1065,6 @@
             INSERT INTO observed_items VALUES (1, 1, 'One'), (2, 1, 'Two');
             """
         )
-        let fragment: QueryFragment = "SELECT title FROM observed_items ORDER BY id"
 
         // Each declaration states the type the call must infer, so a shape that stops resolving,
         // or resolves to another overload, fails to compile.
@@ -1075,13 +1074,8 @@
           .trackingAll(ObservedItem.where { $0.id.eq(2) })
         let titles: OrbitValueObservation<[String]> =
           .trackingAll(ObservedItem.where { $0.id.gt(0) }.order(by: \.id).select(\.title))
-        let firstTitle: OrbitValueObservation<String?> =
-          .trackingOne(ObservedItem.order(by: \.id).select(\.title))
-        let count: OrbitValueObservation<Int?> = .trackingOne(ObservedItem.all.count())
         let typedSQL: OrbitValueObservation<[String]> =
           .trackingAll(#sql("SELECT title FROM observed_items ORDER BY id", as: String.self))
-        let wrappedFragment: OrbitValueObservation<String?> =
-          .trackingOne(SQLQueryExpression(fragment, as: String.self))
         let tuples: OrbitValueObservation<[(Int, String)]> =
           .trackingAll(ObservedItem.order(by: \.id).select { ($0.id, $0.title) })
         let firstTuple: OrbitValueObservation<(Int, String)?> =
@@ -1120,10 +1114,7 @@
         #expect(try first(firstRow)?.title == "One")
         #expect(try first(filtered).map(\.title) == ["Two"])
         #expect(try first(titles) == ["One", "Two"])
-        #expect(try first(firstTitle) == "One")
-        #expect(try first(count) == 2)
         #expect(try first(typedSQL) == ["One", "Two"])
-        #expect(try first(wrappedFragment) == "One")
         #expect(try first(tuples).map(\.1) == ["One", "Two"])
         #expect(try first(firstTuple)?.0 == 1)
         #expect(try first(typedTuples).map(\.0) == [1, 2])

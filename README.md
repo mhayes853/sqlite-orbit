@@ -1654,9 +1654,9 @@ let titles = OrbitValueObservation.trackingAll(
   Reminder.where { !$0.isCompleted }.select(\.title)
 )
 
-let incompleteCount = OrbitValueObservation.trackingOne(
-  #sql("SELECT count(*) FROM reminders WHERE NOT isCompleted", as: Int.self)
-)
+let incompleteCount = #sql("SELECT count(*) FROM reminders WHERE NOT isCompleted", as: Int.self)
+  .firstRowRequest()
+  .observation()
 
 for try await reminders in reminders.values(in: database) {
   render(reminders)

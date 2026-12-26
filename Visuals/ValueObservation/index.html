@@ -396,7 +396,7 @@ footer code{color:var(--muted)}
       <li>
         <div class="tn"><code class="fn">empty<wbr>Query<wbr>Region<wbr>Does<wbr>Not<wbr>Refetch</code><span class="tf">Observation/OrbitValueObservationTests.swift</span></div>
         <dl>
-          <dt>Simulates</dt><dd><code>trackingOne</code> of <code>SELECT 1</code>, which reads no table, then an insert into <code>items</code>.</dd>
+          <dt>Simulates</dt><dd>An observation of the first row of <code>SELECT 1</code>, which reads no table, then an insert into <code>items</code>.</dd>
           <dt>Asserts</dt><dd>Only the initial value is delivered.</dd>
           <dt>Rules out</dt><dd>An empty region being treated as the whole database.</dd>
         </dl>
