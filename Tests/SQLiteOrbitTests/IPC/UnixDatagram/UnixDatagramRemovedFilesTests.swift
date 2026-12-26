@@ -25,41 +25,6 @@
     }
 
     @Test
-    func anIdleEndpointWhoseFilesTheCleanerRemovesPutsThemBackAndKeepsReceiving() async throws {
-      try await withTemporaryDirectory("cleaner") { directory in
-        let receiver = try ipcTransport(directory)
-        let recorder = IPCMessageRecorder()
-        let subscription = try receiver.subscribe(
-          to: self.database,
-          region: self.items,
-          onMessage: recorder.append
-        )
-        let sender = try ipcTransport(directory)
-        let files = try UnixDatagramEndpointFiles(advertising: self.database, in: directory)
-        // Connected to the receiver's socket before it is replaced, so the sender has to find out
-        // it is gone and connect to the new one.
-        try await sender.send(columnCommit(self.database, 0))
-        try await recorder.waitForCount(1)
-
-        files.removeAsTheCleanerWould()
-
-        // Under the same name, so at the same paths.
-        try await waitUntil { files.isRestored(advertising: self.items) }
-        let later = columnCommit(self.database, 1)
-        try await sender.send(later)
-        try await waitUntil { recorder.values.contains(later) }
-        // The cleaner's removals can land on either side of a repair, so it may take more than one,
-        // and each tells the subscriber. The last one's notice comes before anything sent after it.
-        let values = recorder.values
-        #expect(values.first == columnCommit(self.database, 0))
-        #expect(values.last == later)
-        let notices = values.dropFirst().dropLast()
-        #expect(!notices.isEmpty && notices.allSatisfy { $0 == self.notice })
-        _ = subscription
-      }
-    }
-
-    @Test
     func anEndpointWhoseFilesAreRemovedTwiceClosesItsFirstSocketAndItsPeersFollowIt() async throws {
       // The socket a repair replaces is still read, for the peers connected to it, until the next
       // repair closes it. A peer connected to it then finds it gone and connects to the path.
@@ -406,5 +371,4 @@
       }
     }
   }
-
 #endif

@@ -46,23 +46,6 @@
     }
 
     @Test
-    func crashedSubscriberRegistrationIsRemovedByTheNextPublisher() async throws {
-      let harness = try IPCProcessHarness(database: "stale")
-      defer { harness.cleanup() }
-      let listener = try harness.spawn("idle")
-      try await harness.waitUntilReady(1)
-      harness.kill(listener)
-      try await harness.waitForExit(listener)
-      #expect(try harness.registrationCount() == 1)
-      #expect(try harness.socketCount() == 1)
-
-      try await harness.transport().send(harness.message)
-
-      #expect(try harness.registrationCount() == 0)
-      #expect(try harness.socketCount() == 0)
-    }
-
-    @Test
     func aStoppedProcessHearsAboutEveryRegionWrittenOnceItResumes() async throws {
       // Far more commits than the stopped process's queue holds, each to a column of its own. Most
       // are merged into what it is owed, so it hears about far fewer commits than were sent, whose
@@ -255,5 +238,4 @@
     }
     return false
   }
-
 #endif

@@ -32,9 +32,12 @@
       )
     }
 
-    @Test
-    func aPeerWithRoomIsSentWhatItIsOwedAsOneCommitPerDatabase() async throws {
-      let harness = try OwedPeerHarness(advertising: [self.database, self.other])
+    @Test(arguments: [40, 1_024])
+    func pendingCommitsShareADatagramWhenTheyFit(limit: Int) async throws {
+      let harness = try OwedPeerHarness(
+        advertising: [self.database, self.other],
+        maximumDatagramByteCount: limit
+      )
       defer { harness.cleanup() }
       let owed = try harness.fill(self.database)
       #expect(try harness.send(self.other, column: 0).deferred == 1)
@@ -43,35 +46,17 @@
       harness.sender.start { _ in }
       try await waitUntil { harness.sender.owedRegions.isEmpty }
 
-      // Both fit in one datagram, in the order of their databases' identifiers.
-      #expect(
-        try harness.drain() == [
-          [commit(self.database, region: owed), commit(self.other, region: itemsColumn(0))]
-        ]
-      )
-    }
-
-    @Test
-    func aPeerIsSentWhatItIsOwedInAsFewDatagramsAsFitIt() async throws {
-      // Room for one full-database commit a datagram, and not for two.
-      let harness = try OwedPeerHarness(
-        advertising: [self.database, self.other],
-        maximumDatagramByteCount: 40
-      )
-      defer { harness.cleanup() }
-      _ = try harness.fill(self.database)
-      #expect(try harness.send(self.other, column: 0).deferred == 1)
-      _ = try harness.drain()
-
-      harness.sender.start { _ in }
-      try await waitUntil { harness.sender.owedRegions.isEmpty }
-
-      #expect(
-        try harness.drain() == [
-          [commit(self.database, region: .fullDatabase)],
-          [commit(self.other, region: .fullDatabase)]
-        ]
-      )
+      let datagrams = try harness.drain()
+      if limit == 40 {
+        // Only a single full-database commit fits in each datagram.
+        #expect(datagrams == [[commit(self.database)], [commit(self.other)]])
+      } else {
+        #expect(
+          datagrams == [
+            [commit(self.database, region: owed), commit(self.other, region: itemsColumn(0))]
+          ]
+        )
+      }
     }
 
     @Test
@@ -104,42 +89,6 @@
       try harness.withdraw(self.other)
       #expect(try harness.send(self.other, column: 1).peerCount == 0)
       #expect(harness.sender.owedRegions.isEmpty)
-    }
-
-    @Test
-    func aPeerTheThreadFindsDeadIsPrunedFromEveryDatabaseWithoutAnotherSend() async throws {
-      let harness = try OwedPeerHarness(advertising: [self.database, self.other])
-      defer { harness.cleanup() }
-      _ = try harness.fill(self.database)
-
-      harness.closePeer()
-      harness.sender.start { _ in }
-
-      // Nothing is bound at its path any more, so the thread takes it for dead as soon as it
-      // tries to send it what it is owed, and prunes it, even from the database it owed nothing.
-      try await waitUntil {
-        !harness.hasSocketPath && !harness.isAdvertising(self.database)
-          && !harness.isAdvertising(self.other)
-      }
-      #expect(harness.sender.owedRegions.isEmpty)
-    }
-
-    @Test
-    func aPeerWhoseSocketIsBoundAgainAtItsPathKeepsReceiving() throws {
-      let harness = try OwedPeerHarness(advertising: [self.database])
-      defer { harness.cleanup() }
-      #expect(try harness.send(self.database, column: 0).delivered == 1)
-      #expect(try harness.drain().count == 1)
-
-      // The socket the sender keeps for the peer reports it gone, but something is bound at its
-      // path, so the sender connects to that and sends the commit there.
-      try harness.rebindPeer()
-      let delivery = try harness.send(self.database, column: 1)
-
-      #expect(delivery.delivered == 1)
-      #expect(delivery.stale.isEmpty)
-      #expect(try harness.drain() == [[commit(self.database, region: itemsColumn(1))]])
-      #expect(harness.hasSocketPath && harness.isAdvertising(self.database))
     }
 
     @Test

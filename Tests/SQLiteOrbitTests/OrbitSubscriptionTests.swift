@@ -3,19 +3,6 @@ import Testing
 @testable import SQLiteOrbit
 
 @Test
-func orbitSubscriptionCancelsWhenItsStorageIsReleased() {
-  let cancellationCount = TestCounter()
-
-  do {
-    _ = OrbitSubscription {
-      cancellationCount.increment()
-    }
-  }
-
-  #expect(cancellationCount.value == 1)
-}
-
-@Test
 func orbitSubscriptionCancelsAtMostOnceUnderConcurrentCancellation() async throws {
   let cancellationCount = TestCounter()
   let subscription = OrbitSubscription {

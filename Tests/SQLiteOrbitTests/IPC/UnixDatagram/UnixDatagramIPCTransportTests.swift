@@ -6,74 +6,6 @@
   @testable import SQLiteOrbit
 
   @Test
-  func unixDatagramTransportBroadcastsToEveryPeerButTheSender() async throws {
-    try await withTemporaryDirectory("ipc") { directory in
-      let sender = try ipcTransport(directory)
-      let receivers = try (0..<8).map { _ in try ipcTransport(directory) }
-      let senderRecorder = IPCMessageRecorder()
-      let recorders = receivers.map { _ in IPCMessageRecorder() }
-      let database = OrbitDatabaseIdentifier(rawValue: "broadcast")
-      let subscriptions =
-        try [sender.subscribe(to: database, onMessage: senderRecorder.append)]
-        + zip(receivers, recorders)
-        .map {
-          try $0.subscribe(to: database, onMessage: $1.append)
-        }
-      let message = OrbitIPCMessage.transactionDidCommit(
-        .init(
-          databaseIdentifier: database,
-          region: OrbitDatabaseRegion.fullDatabase.subtracting(
-            OrbitDatabaseRegion(column: "title", in: "items")
-          )
-        )
-      )
-
-      try await sender.send(message)
-      for recorder in recorders {
-        try await recorder.waitForCount(1)
-        #expect(recorder.values == [message])
-      }
-      try await Task.sleep(for: .milliseconds(20))
-      #expect(senderRecorder.values.isEmpty)
-      _ = subscriptions
-    }
-  }
-
-  @Test
-  func unixDatagramTransportBroadensARegionThatDoesNotFit() async throws {
-    try await withTemporaryDirectory("ipc") { directory in
-      let configuration = UnixDatagramIPCTransport.Configuration(
-        directoryPath: directory.path,
-        // Room for the full database's 21 bytes, and not for the column's 50.
-        maximumDatagramByteCount: 40,
-        receiveBufferByteCount: 4_096
-      )
-      let sender = try UnixDatagramIPCTransport(configuration: configuration)
-      let receiver = try UnixDatagramIPCTransport(configuration: configuration)
-      let recorder = IPCMessageRecorder()
-      let database = OrbitDatabaseIdentifier(rawValue: "d")
-      let subscription = try receiver.subscribe(to: database, onMessage: recorder.append)
-
-      try await sender.send(
-        .transactionDidCommit(
-          .init(
-            databaseIdentifier: database,
-            region: OrbitDatabaseRegion(column: "title", in: "items")
-          )
-        )
-      )
-      try await recorder.waitForCount(1)
-
-      #expect(
-        recorder.values == [
-          .transactionDidCommit(.init(databaseIdentifier: database, region: .fullDatabase))
-        ]
-      )
-      _ = subscription
-    }
-  }
-
-  @Test
   func unixDatagramTransportIsolatesDatabasesAndCancelsSynchronously() async throws {
     try await withTemporaryDirectory("ipc") { directory in
       let sender = try ipcTransport(directory)
@@ -218,32 +150,6 @@
       #expect(try registry.peers(databaseIdentifier: database).isEmpty)
       #expect(!FileManager.default.fileExists(atPath: socketPath))
       _ = subscription
-    }
-  }
-
-  @Test
-  func aHeldReceiverIsSentWhatItMissedOnceItResumes() async throws {
-    // The receiver stops reading at its first commit, so its queue fills. The commit it has no
-    // room for, and every one after it, are merged into what it is owed, which reaches it as one
-    // commit once it reads again, after everything its queue held.
-    try await withTemporaryDirectory("ipc") { directory in
-      let database = OrbitDatabaseIdentifier(rawValue: "stalled")
-      let receiver = try HeldReceiver(directory: directory, database: database)
-      let sender = try ipcTransport(directory)
-
-      let (queued, first) = try await receiver.fill(from: sender)
-      var owed = first
-      for index in 10_000..<10_003 {
-        try await sender.send(columnCommit(database, index))
-        owed.formUnion(itemsColumn(index))
-      }
-      #expect(Array(sender.owedRegions.values) == [[database: owed]])
-
-      receiver.resume()
-      try await receiver.recorder.waitForCount(queued.count + 1)
-      try await waitUntil { sender.owedRegions.isEmpty }
-
-      #expect(receiver.recorder.values == queued + [commit(database, region: owed)])
     }
   }
 

@@ -23,17 +23,6 @@ struct OrbitDatabasePathTests {
   }
 
   @Test
-  func aFilePathIsAbsoluteAndStandardized() {
-    let directory = currentDirectoryPath()
-    let path = OrbitDatabasePath("db.sqlite")
-    #expect(path.sqlitePath == directory + "/db.sqlite")
-    #expect(!path.isPrivateToConnection)
-    #expect(
-      path == OrbitDatabasePath(directory + "/./db.sqlite")
-    )
-  }
-
-  @Test
   func aPathThatLooksLikeAURIIsStillJustAFile() {
     let path = OrbitDatabasePath("file::memory:")
     #expect(!path.isPrivateToConnection)

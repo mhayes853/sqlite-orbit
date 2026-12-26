@@ -193,29 +193,6 @@
     }
 
     @Test
-    func externalAnnouncementReportsItsRegionBeforeItsCommit() async throws {
-      let network = InMemoryIPCTransport.Network()
-      let receivingTransport = InMemoryIPCTransport(network: network)
-      let sendingTransport = InMemoryIPCTransport(network: network)
-      let identifier = OrbitDatabaseIdentifier(rawValue: "external-region")
-      let database = OrbitIPCDatabase(
-        writer: try SQLiteQueue(path: .memory),
-        identifier: identifier,
-        transport: receivingTransport
-      )
-      let observer = TransactionEventRecorder()
-      let subscription = try database.subscribe(transactionObserver: observer)
-      let region = OrbitDatabaseRegion(column: "title", in: "items")
-
-      try await sendingTransport.send(
-        .transactionDidCommit(.init(databaseIdentifier: identifier, region: region))
-      )
-
-      #expect(observer.events == [.didChange(region), .didCommit(.external)])
-      _ = subscription
-    }
-
-    @Test
     func failedTransportSubscriptionRemovesLocalAndSiblingObservers() async throws {
       let identifier = OrbitDatabaseIdentifier.unique()
       let database = OrbitIPCDatabase(

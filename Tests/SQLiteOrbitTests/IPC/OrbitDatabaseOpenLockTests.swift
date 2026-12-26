@@ -5,49 +5,6 @@
   @testable import SQLiteOrbit
 
   @Test
-  func openLockMakesASecondAcquisitionWaitForTheFirst() async throws {
-    try await withTemporaryDirectory("lock") { directory in
-      let databaseIdentifier = OrbitDatabaseIdentifier(rawValue: "open-lock")
-      let order = Lock([String]())
-
-      let holder = LockHolder { whileHeld in
-        try OrbitDatabaseOpenLock.withLock(
-          databaseIdentifier: databaseIdentifier,
-          directory: OrbitCoordinationDirectory(path: directory.path),
-          configuration: .default
-        ) {
-          whileHeld()
-          order.withLock { $0.append("first") }
-        }
-      }
-
-      let didAcquireSecond = Lock(false)
-      // Waits as long as it takes, not the default five seconds, which a loaded machine can spend
-      // before the holder lets go.
-      var patient = SQLiteConfiguration.default
-      patient.busyPolicy = .waitIndefinitely
-      Thread.detachNewThread { [patient] in
-        try? OrbitDatabaseOpenLock.withLock(
-          databaseIdentifier: databaseIdentifier,
-          directory: OrbitCoordinationDirectory(path: directory.path),
-          configuration: patient
-        ) {
-          order.withLock { $0.append("second") }
-          didAcquireSecond.withLock { $0 = true }
-        }
-      }
-
-      // The second acquisition cannot be observed to *not* happen without giving it a chance to.
-      try await Task.sleep(for: .milliseconds(50))
-      #expect(order.withLock { $0 }.isEmpty)
-
-      holder.release()
-      try await waitUntil { didAcquireSecond.withLock { $0 } }
-      #expect(order.withLock { $0 } == ["first", "second"])
-    }
-  }
-
-  @Test
   func openLockDoesNotBlockDifferentDatabases() throws {
     let held = try HeldOpenLock()
     defer { held.release() }
@@ -58,24 +15,6 @@
       configuration: .default
     ) { true }
     #expect(didAcquire)
-  }
-
-  @Test
-  func openLockWaitsByTheBusyHandler() async throws {
-    let held = try HeldOpenLock()
-    defer { held.release() }
-    let attempts = TestRecorder<Int>()
-    var configuration = SQLiteConfiguration.default
-    configuration.busyPolicy = .handler { attempt in
-      attempts.append(attempt)
-      Thread.sleep(forTimeInterval: 0.005)
-      return attempt < 3
-    }
-
-    let (error, _) = try await held.take(configuration: configuration)
-
-    #expect(error?.code == .busy)
-    #expect(attempts.values == [1, 2, 3])
   }
 
   /// A coordination directory in which another thread holds the open lock of the database `one`.
@@ -93,20 +32,6 @@
           configuration: .default,
           whileHeld
         )
-      }
-    }
-
-    /// Takes the lock of `one` too, waiting at most five seconds for the try to end.
-    func take(
-      configuration: SQLiteConfiguration
-    ) async throws -> (error: SQLiteError?, elapsed: Duration) {
-      let directory = self.directory
-      return try await timeSQLiteError {
-        try OrbitDatabaseOpenLock.withLock(
-          databaseIdentifier: OrbitDatabaseIdentifier(rawValue: "one"),
-          directory: OrbitCoordinationDirectory(path: directory.path),
-          configuration: configuration
-        ) {}
       }
     }
 

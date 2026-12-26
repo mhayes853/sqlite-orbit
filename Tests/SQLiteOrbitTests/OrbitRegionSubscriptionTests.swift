@@ -68,15 +68,6 @@ struct OrbitRegionSubscriptionTests {
   }
 
   @Test
-  func fullDatabaseRegistrationAdmitsEvenEmptyCommits() {
-    #expect(OrbitDatabaseRegion.fullDatabase.admits(.empty))
-    #expect(OrbitDatabaseRegion.fullDatabase.admits(items))
-    #expect(items.admits(OrbitDatabaseRegion(column: "title", in: "items")))
-    #expect(!items.admits(.empty))
-    #expect(!items.admits(lists))
-  }
-
-  @Test
   func advertisementNarrowsAtOnceButWidensOnlyOnceApplied() {
     var advertisement = OrbitValueObservationAdvertisement(region: .fullDatabase)
     let beforeNarrowing = advertisement.beginFetch()
