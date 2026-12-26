@@ -661,19 +661,7 @@ public struct OrbitDatabaseMigrator: Sendable {
     )
   }
 
-  /// Returns the identifier of every migration the database has applied, including any this
-  /// migrator does not register.
-  ///
-  /// A database no migrator has run on yet has applied nothing.
-  ///
-  /// ```swift
-  /// let applied = try await database.read { try migrator.appliedIdentifiers($0) }
-  /// ```
-  ///
-  /// - Parameter transaction: A read or write transaction, or a connection.
-  /// - Returns: Every recorded identifier.
-  /// - Throws: A ``SQLiteError`` when the table of applied migrations cannot be read.
-  public func appliedIdentifiers(
+  private func appliedIdentifiers(
     _ transaction: borrowing some OrbitDatabaseReadTransaction & ~Copyable & ~Escapable
   ) throws -> Set<String> {
     // A read cannot create the table, so a missing one is read as nothing applied yet.

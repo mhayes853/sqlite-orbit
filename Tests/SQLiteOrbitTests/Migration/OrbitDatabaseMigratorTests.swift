@@ -458,7 +458,7 @@
           )
         }
         #expect(tables == [#"app "migrations""#])
-        #expect(try await driver.read { try migrator.appliedIdentifiers($0) } == ["one"])
+        #expect(try await driver.read { try migrator.status(in: $0).appliedIdentifiers } == ["one"])
       }
     }
 
@@ -720,7 +720,7 @@
     func inspectionTellsAppliedCompletedAndSupersededApart() async throws {
       let driver = try SQLiteQueue(path: .memory)
       let migrator = loggingMigrator(["one", "two", "three"])
-      let initial = try await driver.read { try inspectedStatus(of: migrator, in: $0) }
+      let initial = try await driver.read { try migrator.status(in: $0) }
       #expect(initial.appliedIdentifiers.isEmpty)
       #expect(try await driver.rowCount(of: "sqlite_schema") == 0)
 
@@ -728,7 +728,7 @@
       try await driver.execute(sql: "INSERT INTO orbit_migrations VALUES ('three')")
 
       #expect(
-        try await driver.read { try inspectedStatus(of: migrator, in: $0) }
+        try await driver.read { try migrator.status(in: $0) }
           == OrbitDatabaseMigrationStatus(
             registeredIdentifiers: migrator.migrations,
             appliedIdentifiers: ["one", "three"]
@@ -739,7 +739,7 @@
       try await migrator.migrate(driver)
 
       #expect(
-        try await driver.read { try inspectedStatus(of: migrator, in: $0) }
+        try await driver.read { try migrator.status(in: $0) }
           == OrbitDatabaseMigrationStatus(
             registeredIdentifiers: migrator.migrations,
             appliedIdentifiers: ["one", "two", "three", "from a newer build"]
@@ -1598,20 +1598,5 @@
     try await writer.writeWithoutTransaction { connection in
       try connection.fetchOne("PRAGMA \(raw: name)", as: Int.self)
     }
-  }
-
-  /// Checks the compatibility methods against the single-read public snapshot.
-  private func inspectedStatus<Transaction>(
-    of migrator: OrbitDatabaseMigrator,
-    in transaction: borrowing Transaction
-  ) throws -> OrbitDatabaseMigrationStatus
-  where
-    Transaction: OrbitDatabaseReadTransaction,
-    Transaction: ~Copyable,
-    Transaction: ~Escapable
-  {
-    let status = try migrator.status(in: transaction)
-    #expect(try migrator.appliedIdentifiers(transaction) == status.appliedIdentifiers)
-    return status
   }
 #endif
