@@ -118,22 +118,10 @@
         #expect(values.5 == uppercase)
         #expect(values.6 == "text blob text")
         #expect(values.7 == uppercase.filter { $0 != "-" })
-      }
 
-      #if StructuredQueries
-        @Test
-        func identifiersBoundHereDecodeThroughStructuredQueries() async throws {
-          let database = try inMemoryDatabase()
-          let (plain, binary, uppercased) = try await database.write { transaction in
-            try transaction.execute("CREATE TABLE ids (plain, binary, uppercase)")
-            try transaction.execute(
-              """
-              INSERT INTO ids VALUES (
-                \(id), \(OrbitBinaryUUIDV7(id)), \(OrbitUppercaseUUIDV7(id))
-              )
-              """
-            )
-            return (
+        #if StructuredQueries
+          let (plain, binary, uppercased) = try await database.read { transaction in
+            (
               try #sql("SELECT plain FROM ids", as: UUIDV7.self).fetchOne(transaction),
               try #sql("SELECT binary FROM ids", as: UUIDV7.BytesRepresentation.self)
                 .fetchOne(transaction),
@@ -144,8 +132,10 @@
           #expect(plain == id)
           #expect(binary == id)
           #expect(uppercased == id)
-        }
+        #endif
+      }
 
+      #if StructuredQueries
         @Test
         func identifiersBoundThroughStructuredQueriesReadHere() async throws {
           let database = try inMemoryDatabase()

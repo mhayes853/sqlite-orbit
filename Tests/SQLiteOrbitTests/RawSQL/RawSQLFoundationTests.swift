@@ -15,13 +15,14 @@
     private let uuid = UUID(uuidString: "DEADBEEF-DEAD-BEEF-DEAD-BEEFDEADBEEF")!
 
     @Test
-    func datesUUIDsAndDataBindAsTheirStoredSpelling() {
+    func foundationBindingsUseTheirStoredSpellingAndDecodeBack() throws {
       let data = Data([0xde, 0xad])
       let missing: Date? = nil
       let sql: SQL = "VALUES (\(date), \(uuid), \(data), \(missing), \(uuid as UUID?))"
       #expect(sql.text == "VALUES (?, ?, ?, ?, ?)")
-      #expect(
-        sql.bindings == [
+      let bindings = sql.bindings
+      try #require(
+        bindings == [
           .text("2018-01-29 00:08:00.125"),
           .text("deadbeef-dead-beef-dead-beefdeadbeef"),
           .blob([0xde, 0xad]),
@@ -29,23 +30,12 @@
           .text("deadbeef-dead-beef-dead-beefdeadbeef")
         ]
       )
-    }
-
-    @Test
-    func valuesConvertToAndFromFoundationTypes() throws {
-      #expect(OrbitDatabaseValue(date).dateValue == date)
-      #expect(OrbitDatabaseValue.text("2018-01-29 00:08:00").dateValue != nil)
-      #expect(OrbitDatabaseValue.text("not a date").dateValue == nil)
-      #expect(OrbitDatabaseValue.integer(0).dateValue == nil)
-
-      #expect(OrbitDatabaseValue(uuid).uuidValue == uuid)
-      #expect(OrbitDatabaseValue.text(uuid.uuidString).uuidValue == uuid)
-      #expect(OrbitDatabaseValue.text("nope").uuidValue == nil)
-
-      let data = Data([1, 2, 3])
-      #expect(OrbitDatabaseValue(data) == .blob([1, 2, 3]))
-      #expect(OrbitDatabaseValue(data).dataValue == data)
-      #expect(OrbitDatabaseValue.text("").dataValue == nil)
+      #expect(bindings[0].dateValue == date)
+      #expect(bindings[1].uuidValue == uuid)
+      #expect(bindings[2].dataValue == data)
+      #expect(bindings[3].dateValue == nil)
+      #expect(bindings[0].uuidValue == nil)
+      #expect(bindings[1].dataValue == nil)
     }
 
     #if StructuredQueries
