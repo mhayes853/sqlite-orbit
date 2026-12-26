@@ -205,25 +205,6 @@
 
       /// How many live peers the message could not be sent to at all.
       public let failedPeerCount: Int
-
-      /// Creates an error describing a partial broadcast.
-      ///
-      /// - Parameters:
-      ///   - discoveredPeerCount: How many peers were advertised.
-      ///   - deliveredPeerCount: How many peers accepted the message.
-      ///   - deferredPeerCount: How many peers had no room for it, and are owed its region.
-      ///   - failedPeerCount: How many live peers it could not be sent to at all.
-      public init(
-        discoveredPeerCount: Int,
-        deliveredPeerCount: Int,
-        deferredPeerCount: Int,
-        failedPeerCount: Int
-      ) {
-        self.discoveredPeerCount = discoveredPeerCount
-        self.deliveredPeerCount = deliveredPeerCount
-        self.deferredPeerCount = deferredPeerCount
-        self.failedPeerCount = failedPeerCount
-      }
     }
 
     private typealias Handlers = KeyedHandlerRegistry<OrbitDatabaseIdentifier, OrbitIPCHandler>
