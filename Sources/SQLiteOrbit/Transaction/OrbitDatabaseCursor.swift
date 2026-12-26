@@ -743,28 +743,6 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     }
     return result
   }
-
-  /// Returns the minimum remaining value according to a comparison predicate.
-  ///
-  /// - Parameter areInIncreasingOrder: Answers whether its first argument sorts before its second.
-  /// - Returns: The smallest remaining value, or `nil` when the cursor is empty.
-  /// - Throws: Whatever `areInIncreasingOrder` or ``next()`` throws.
-  @inlinable
-  public consuming func min(
-    by areInIncreasingOrder: (Element, Element) throws -> Bool
-  ) throws -> Element? {
-    var result: Element?
-    try forEach { value in
-      guard let current = result else {
-        result = value
-        return
-      }
-      if try areInIncreasingOrder(value, current) {
-        result = value
-      }
-    }
-    return result
-  }
 }
 
 // MARK: - Structured Queries
