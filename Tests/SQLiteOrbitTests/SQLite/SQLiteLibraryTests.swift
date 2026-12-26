@@ -49,15 +49,9 @@
   }
 
   @Test
-  func resultCodesReportSuccessThroughTheirExtendedBits() {
-    #expect(SQLiteResultCode.ok.isSuccess)
-    #expect(SQLiteResultCode.row.isSuccess)
-    #expect(SQLiteResultCode.done.isSuccess)
+  func primaryResultCodesStripExtendedBits() {
     // `SQLITE_OK_LOAD_PERMANENTLY` is 256; `SQLITE_BUSY_SNAPSHOT` is 517.
-    #expect(SQLiteResultCode(rawValue: 256).isSuccess)
     #expect(SQLiteResultCode(rawValue: 256).primary == .ok)
-    #expect(!SQLiteResultCode.busy.isSuccess)
-    #expect(!SQLiteResultCode(rawValue: 517).isSuccess)
     #expect(SQLiteResultCode(rawValue: 517).primary == .busy)
   }
 #endif

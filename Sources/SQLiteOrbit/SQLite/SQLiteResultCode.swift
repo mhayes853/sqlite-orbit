@@ -64,15 +64,6 @@ public struct SQLiteResultCode: RawRepresentable, Hashable, Sendable {
   public var primary: Self {
     Self(rawValue: rawValue & 0xff)
   }
-
-  /// Whether the code reports success rather than failure.
-  ///
-  /// Extended result bits are ignored, so a success SQLite qualified — `SQLITE_OK_LOAD_PERMANENTLY`
-  /// and the like — is still a success.
-  public var isSuccess: Bool {
-    let primary = primary
-    return primary == .ok || primary == .row || primary == .done
-  }
 }
 
 /// The flags that describe how a database is opened.
