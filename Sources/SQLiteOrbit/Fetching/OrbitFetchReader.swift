@@ -42,11 +42,6 @@ public struct OrbitFetchReader<Value: Sendable>: Sendable {
     tracked()
   }
 
-  /// Returns this reader.
-  public var projectedValue: Self {
-    self
-  }
-
   /// Whether a read is in flight.
   public var isLoading: Bool {
     storage.isLoading
