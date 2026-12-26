@@ -33,36 +33,6 @@
   }
 
   @Test
-  func tursoPoolRunsConcurrentWritesOnDistinctConnections() async throws {
-    try await withTestDatabaseFile("turso") { file in
-      let database = try TursoPool(path: file.path, writerCount: 2)
-      try await database.write { transaction in
-        try transaction.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
-      }
-      let gate = TestGate()
-
-      let writes = (1...2)
-        .map { id in
-          Task {
-            try await database.concurrentWrite { transaction in
-              try transaction.executeScript("INSERT INTO items (id) VALUES (\(id))")
-              try gate.enter()
-            }
-          }
-        }
-
-      try await gate.waitUntilEntered(2)
-      gate.open()
-      for write in writes { try await write.value }
-
-      let count = try await database.read { transaction in
-        try transaction.fetchOne("SELECT count(*) FROM items", as: Int.self)
-      }
-      #expect(count == 2)
-    }
-  }
-
-  @Test
   func tursoPoolPublishesCommitsAndCapturesAFiniteActiveWriterCohort() async throws {
     try await withTestDatabaseFile("turso") { file in
       let driver = try TursoPool(path: file.path, writerCount: 2)

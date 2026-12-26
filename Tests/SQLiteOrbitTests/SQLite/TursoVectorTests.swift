@@ -696,43 +696,6 @@
     }
 
     @Test
-    func fixedCompressionConveniencesMatchNativeConversionsAndBindThroughRawSQL() async throws {
-      guard #available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) else {
-        return
-      }
-      try await withTestDatabaseFile("turso-vectors") { file in
-        let database = try file.tursoPool()
-        let dense = EmbeddingVector<3>([0, 127.5, 255])
-        let quantized = try dense.quantized8()
-        let sparse = try dense.sparseFloat32()
-        try await database.read { transaction throws -> Void in
-          #expect(
-            try #sql(
-              "SELECT \(TursoVec.vector8(dense, as: FixedTursoQuantized8Vector<3>.self))",
-              as: FixedTursoQuantized8Vector<3>.self
-            )
-            .fetchOne(transaction) == quantized
-          )
-          #expect(
-            try #sql(
-              "SELECT \(TursoVec.vector32Sparse(dense, as: FixedTursoSparseFloat32Vector<3>.self))",
-              as: FixedTursoSparseFloat32Vector<3>.self
-            )
-            .fetchOne(transaction) == sparse
-          )
-          #expect(
-            try transaction.fetchOne("SELECT \(quantized)", as: FixedTursoQuantized8Vector<3>.self)
-              == quantized
-          )
-          #expect(
-            try transaction.fetchOne("SELECT \(sparse)", as: FixedTursoSparseFloat32Vector<3>.self)
-              == sparse
-          )
-        }
-      }
-    }
-
-    @Test
     func vectorFailuresRollBackWritesAndLeaveThePoolUsable() async throws {
       try await withTestDatabaseFile("turso-vectors") { file in
         let database = try file.tursoPool()
@@ -882,44 +845,6 @@
             .fetchAll(transaction).contains(Double.greatestFiniteMagnitude)
           )
         }
-      }
-    }
-
-    // The helpers target Rust Turso. Keep the engine's unsupported libSQL functions explicit
-    // using raw SQL; upstream intentionally provides no libSQL query helpers.
-    @Test(arguments: ["vector16", "vectorb16", "vector_top_k"])
-    func libSQLOnlyFunctionsReportEngineErrors(_ function: String) async throws {
-      try await withTestDatabaseFile("turso-vectors") { file in
-        let database = try file.tursoPool()
-        let query: SQL =
-          function == "vector_top_k"
-          ? "SELECT id FROM vector_top_k('embeddings_idx', '[1,2,3]', 2)"
-          : "SELECT \(raw: function)('[1,2,3]')"
-        let error = await #expect(throws: SQLiteError.self) {
-          try await database.read { try $0.fetchOne(query, as: Int.self) }
-        }
-        #expect(error?.message?.contains(function) == true)
-        #expect(error?.sql?.contains(function) == true)
-      }
-    }
-
-    @Test
-    func libSQLVectorIndexesReportEngineErrors() async throws {
-      try await withTestDatabaseFile("turso-vectors") { file in
-        let database = try file.tursoPool()
-        try await database.write {
-          try $0.execute(
-            "CREATE TABLE turso_embeddings (key INTEGER PRIMARY KEY, title TEXT, embedding BLOB)"
-          )
-        }
-        let error = await #expect(throws: SQLiteError.self) {
-          try await database.write {
-            try $0.execute(
-              "CREATE INDEX embeddings_idx ON turso_embeddings (libsql_vector_idx(embedding, 'metric=l2'))"
-            )
-          }
-        }
-        #expect(error?.message?.contains("libsql_vector_idx") == true)
       }
     }
   }

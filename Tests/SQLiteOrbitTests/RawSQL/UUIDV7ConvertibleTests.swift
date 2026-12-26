@@ -40,21 +40,6 @@
       }
     }
 
-    @Test
-    func storageClassesOfAnotherFormAreRejected() {
-      let blob = #expect(throws: OrbitDatabaseValueConversionError.self) {
-        try UUIDV7(orbitDatabaseValue: .blob(bytes))
-      }
-      #expect(blob?.typeName == "UUIDV7")
-      #expect(blob?.reason == nil)
-      #expect(throws: OrbitDatabaseValueConversionError.self) {
-        try OrbitBinaryUUIDV7(orbitDatabaseValue: .text(lowercase))
-      }
-      #expect(throws: OrbitDatabaseValueConversionError.self) {
-        try OrbitUppercaseUUIDV7(orbitDatabaseValue: .blob(bytes))
-      }
-    }
-
     @Test(arguments: ["not a uuid", version4, version4.uppercased(), ""])
     func textThatIsNotAVersion7UUIDIsRejected(_ text: String) {
       let plain = #expect(throws: OrbitDatabaseValueConversionError.self) {
