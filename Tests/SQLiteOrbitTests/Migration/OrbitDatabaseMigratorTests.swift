@@ -202,10 +202,8 @@
         migrate: createListsAndReminders
       )
       var checked = migrator
-      var unchecked = migrator.disablingDeferredForeignKeyChecks()
-      #expect(migrator.defersForeignKeyChecks)
-      #expect(!unchecked.defersForeignKeyChecks)
-      #expect(unchecked.migrations == migrator.migrations)
+      var unchecked = migrator
+      unchecked.defersForeignKeyChecks = false
       checked.registerMigration("Checked orphan") { transaction in
         try transaction.execute("INSERT INTO reminders (id, listID) VALUES (3, 7)")
       }
@@ -382,19 +380,15 @@
         migrator.registerMigration("Unchecked") { transaction in
           try transaction.execute("INSERT INTO lists VALUES (2, 'Chores')")
         }
-        var disabled = migrator.disablingDeferredForeignKeyChecks()
-        disabled.registerMigration("Disabled") { transaction in
-          try transaction.execute("INSERT INTO lists VALUES (3, 'Work')")
-        }
 
-        try await disabled.migrate(driver)
+        try await migrator.migrate(driver)
 
         #expect(
-          try await driver.read { try disabled.appliedMigrations($0) }
-            == ["Create lists", "Unchecked", "Disabled"]
+          try await driver.read { try migrator.appliedMigrations($0) }
+            == ["Create lists", "Unchecked"]
         )
         // Turso still enforces foreign keys statement by statement in an immediate migration.
-        var orphaning = disabled
+        var orphaning = migrator
         orphaning.registerMigration("Orphan", foreignKeyChecks: .immediate) { transaction in
           try transaction.execute("INSERT INTO reminders (id, listID) VALUES (3, 7)")
         }

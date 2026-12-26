@@ -267,24 +267,6 @@ public struct OrbitDatabaseMigrator: Sendable {
     )
   }
 
-  /// Returns a copy of this migrator whose ``defersForeignKeyChecks`` is `false`.
-  ///
-  /// This is here for compatibility with GRDB's `DatabaseMigrator`, so code written against it
-  /// carries over unchanged. Setting ``defersForeignKeyChecks`` does the same without the copy.
-  /// This migrator is left as it was.
-  ///
-  /// ```swift
-  /// migrator = migrator.disablingDeferredForeignKeyChecks()
-  /// migrator.registerMigration("Rebuild reminders", migrate: rebuildReminders)
-  /// ```
-  ///
-  /// - Returns: A copy whose deferred migrations registered from now on skip their check.
-  public func disablingDeferredForeignKeyChecks() -> Self {
-    var migrator = self
-    migrator.defersForeignKeyChecks = false
-    return migrator
-  }
-
   // MARK: - Migrating
 
   /// Applies every registered migration the database has not applied yet, in registration order.

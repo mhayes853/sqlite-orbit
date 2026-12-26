@@ -1505,7 +1505,7 @@ migrator.registerMigration("Rebuild reminders", foreignKeyPolicy: .validateBefor
 The policies are `.connection` (preserve the connection's enforcement), `.validateBeforeCommit`
 (disable enforcement during the migration, then validate even if it was initially disabled), and
 `.disabled` (disable enforcement without a final check). The existing `foreignKeyChecks:` overload,
-its default, and the GRDB-compatible deferred-check properties keep their original behavior.
+its default, and `defersForeignKeyChecks` keep their original behavior.
 
 ### The table of applied migrations
 
@@ -1522,8 +1522,7 @@ The inspection methods read that table from any read or write transaction, or fr
 lent outside one, and take it unlabeled as GRDB's do: `appliedIdentifiers(_:)`,
 `appliedMigrations(_:)`, `completedMigrations(_:)`, `hasCompletedMigrations(_:)`, and
 `hasBeenSuperseded(_:)`. A database no migrator has run on has applied nothing, and reading it
-creates no table. `migrations` lists the registered identifiers, and GRDB's
-`disablingDeferredForeignKeyChecks()` returns a copy with `defersForeignKeyChecks` off.
+creates no table. `migrations` lists the registered identifiers.
 
 `status(in:)` reads the same history once and returns an `OrbitDatabaseMigrationStatus` snapshot:
 
