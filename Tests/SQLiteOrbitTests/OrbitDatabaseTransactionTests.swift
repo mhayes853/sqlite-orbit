@@ -268,6 +268,60 @@ func databaseCursorsSupportTerminalAlgorithms() async throws {
   #expect(emptyState.visitedRowCount == 0)
 }
 
+@Test
+func countingACursorStepsItsRowsWithoutDecodingOrTransformingThem() throws {
+  // None of these rows decodes as an integer.
+  let state = TestDatabaseState(rows: [[.text("a")], [.null], [.text("c")]])
+  #expect(throws: (any Error).self) {
+    try withTestRead(state) { try $0.fetchCursor(numbersSQL, as: Int.self).collect() }
+  }
+
+  state.visitedRowCount = 0
+  let counts = try withTestRead(state) { transaction in
+    (
+      decoded: try transaction.fetchCursor(numbersSQL, as: Int.self).count(),
+      mapped: try transaction.fetchCursor(numbersSQL, as: Int.self)
+        .map { _ in throw TestError() }
+        .count()
+    )
+  }
+  #expect(counts.decoded == 3)
+  #expect(counts.mapped == 3)
+  #expect(state.visitedRowCount == 6)
+
+  // A prefix still stops at its length, and at the end of a shorter cursor.
+  state.visitedRowCount = 0
+  let prefixes = try withTestRead(state) { transaction in
+    try [0, 2, 9].map { try transaction.fetchCursor(numbersSQL, as: Int.self).prefix($0).count() }
+  }
+  #expect(prefixes == [0, 2, 3])
+  #expect(state.visitedRowCount == 5)
+
+  // An adapter that has to look at each value still decodes it.
+  #expect(throws: (any Error).self) {
+    try withTestRead(state) {
+      try $0.fetchCursor(numbersSQL, as: Int.self).filter { _ in true }.count()
+    }
+  }
+}
+
+@Test
+func countingAnAdvancedCursorCountsOnlyWhatRemains() throws {
+  let state = TestDatabaseState(rows: (1...5).map { [.integer($0)] })
+  let counts = try withTestRead(state) { transaction in
+    var cursor = try transaction.fetchCursor(numbersSQL, as: Int.self)
+    let first = try cursor.next()
+    let didSkip = try cursor.skip()
+    let next = try cursor.next()
+    var prefix = try transaction.fetchCursor(numbersSQL, as: Int.self).prefix(3)
+    _ = try prefix.next()
+    let filtered = try transaction.fetchCursor(numbersSQL, as: Int.self)
+      .filter { $0.isMultiple(of: 2) }
+    return (first, didSkip, next, try cursor.count(), try prefix.count(), try filtered.count())
+  }
+  #expect(counts == (1, true, 3, 2, 2, 2))
+}
+
 private func withTestRead<Result>(
   _ state: TestDatabaseState,
   _ body: (borrowing TestReadTransaction) throws -> Result
@@ -420,6 +474,20 @@ private final class TestDatabaseState: Sendable {
 #if StructuredQueries
   import Foundation
   import StructuredQueriesSQLite
+
+  @Test
+  func countingAStructuredQueryCursorDoesNotDecodeItsRows() throws {
+    let state = TestDatabaseState(rows: [[.text("a"), .null], [.text("b"), .null]])
+    let counts = try withTestRead(state) { transaction in
+      (
+        try #sql("SELECT id FROM items", as: Int.self).fetchCursor(transaction).count(),
+        try #sql("SELECT id, value FROM items", as: (Int, Int).self)
+          .fetchCursor(transaction).count()
+      )
+    }
+    #expect(counts == (2, 2))
+    #expect(state.visitedRowCount == 4)
+  }
 
   @Test
   func structuredQueryFetchingDecodesRowsAndStopsAfterTheFirst() throws {

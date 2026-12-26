@@ -96,6 +96,18 @@ public protocol OrbitDatabaseCursor<Element>: ~Copyable, ~Escapable {
   ///   cannot produce ``Element``.
   mutating func next() throws -> Element?
 
+  /// Advances past the next value without producing it.
+  ///
+  /// ``count()`` is built on this. The default calls ``next()`` and discards the value. Implement
+  /// it when a value can be passed over for less than it costs to produce, as a cursor over rows
+  /// can by stepping the statement without decoding the row.
+  ///
+  /// - Returns: `false` once every row has been produced, exactly when ``next()`` would return
+  ///   `nil`.
+  /// - Throws: A ``SQLiteError`` when the statement fails. An error only producing the value would
+  ///   throw, such as one from decoding it, need not be.
+  mutating func skip() throws -> Bool
+
   /// Calls `body` for every remaining value in the cursor.
   ///
   /// - Parameter body: Receives each value in turn.
@@ -105,6 +117,15 @@ public protocol OrbitDatabaseCursor<Element>: ~Copyable, ~Escapable {
 }
 
 extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
+  /// Advances past the next value by producing and discarding it.
+  ///
+  /// - Returns: `false` once every row has been produced.
+  /// - Throws: Whatever ``next()`` throws.
+  @inlinable
+  public mutating func skip() throws -> Bool {
+    try next() != nil
+  }
+
   /// Calls `body` for every remaining value in the cursor.
   ///
   /// - Parameter body: Receives each value in turn.
@@ -151,6 +172,12 @@ where Base: ~Copyable & ~Escapable {
   public mutating func next() throws -> Output? {
     guard let value = try base.next() else { return nil }
     return try transform(value)
+  }
+
+  /// Advances past the next value without transforming it.
+  @inlinable
+  public mutating func skip() throws -> Bool {
+    try base.skip()
   }
 }
 
@@ -270,6 +297,18 @@ where Base: ~Copyable & ~Escapable {
     }
     remaining -= 1
     return value
+  }
+
+  /// Advances past the next value without producing it, or returns `false` when exhausted.
+  @inlinable
+  public mutating func skip() throws -> Bool {
+    guard remaining > 0 else { return false }
+    guard try base.skip() else {
+      remaining = 0
+      return false
+    }
+    remaining -= 1
+    return true
   }
 }
 
@@ -488,14 +527,20 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
 
   /// Returns the number of remaining values.
   ///
-  /// Every row is stepped and decoded. `SELECT count(*)` is the cheaper question to ask the
-  /// database when only the count is wanted; see `SelectStatement.fetchCount(_:)`.
+  /// Every row is stepped, but none is decoded unless a ``filter(_:)`` or another adapter that has
+  /// to look at each value needs it. A row that would not decode is counted like any other, and
+  /// the closure given to ``map(_:)`` is not called.
+  ///
+  /// `SELECT count(*)` is the cheaper question to ask the database when only the count is wanted;
+  /// see `SelectStatement.fetchCount(_:)`.
   ///
   /// - Returns: How many values remained.
-  /// - Throws: Whatever ``next()`` throws.
+  /// - Throws: Whatever ``skip()`` throws.
   @inlinable
   public consuming func count() throws -> Int {
-    try reduce(into: 0) { count, _ in count += 1 }
+    var count = 0
+    while try skip() { count += 1 }
+    return count
   }
 
   /// Reduces the remaining values into a single result.
@@ -578,6 +623,12 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
       guard var row = try base.next() else { return nil }
       return try row.decode(Value.self)
     }
+
+    /// Advances past the next row without decoding it, or returns `false` when exhausted.
+    @inlinable
+    public mutating func skip() throws -> Bool {
+      try base.next() != nil
+    }
   }
 
   /// A cursor that decodes each raw row into a tuple of Structured Queries values.
@@ -617,6 +668,12 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     public mutating func next() throws -> (repeat (each Value).QueryOutput)? {
       guard var row = try base.next() else { return nil }
       return try row.decode((repeat each Value).self)
+    }
+
+    /// Advances past the next row without decoding it, or returns `false` when exhausted.
+    @inlinable
+    public mutating func skip() throws -> Bool {
+      try base.next() != nil
     }
   }
 #endif
