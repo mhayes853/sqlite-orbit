@@ -334,12 +334,6 @@ func databaseCursorsSupportTerminalAlgorithms() async throws {
   }
   #expect(reverseMaximum == 1)
 
-  let reverseMinimumAndMaximum = try withTestRead(state) { transaction in
-    try transaction.fetchCursor(numbersSQL, as: Int.self).minMax(by: >)
-  }
-  #expect(reverseMinimumAndMaximum?.min == 5)
-  #expect(reverseMinimumAndMaximum?.max == 1)
-
   state.visitedRowCount = 0
   #expect(throws: TestError.self) {
     _ = try withTestRead(state) { transaction in
