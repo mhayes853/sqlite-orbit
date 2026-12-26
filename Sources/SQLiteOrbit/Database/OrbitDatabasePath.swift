@@ -69,7 +69,7 @@ public struct OrbitDatabasePath: Hashable, Sendable {
   ///
   /// Such a database cannot be pooled — a pool's readers would each open a different, empty
   /// database — and cannot be shared with another process.
-  public var isPrivateToConnection: Bool {
+  var isPrivateToConnection: Bool {
     if case .file = storage { false } else { true }
   }
 }
