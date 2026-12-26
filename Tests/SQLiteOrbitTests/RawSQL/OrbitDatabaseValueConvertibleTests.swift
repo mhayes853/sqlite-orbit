@@ -189,6 +189,32 @@ struct OrbitDatabaseValueConvertibleTests {
 
     #if Foundation
       @Test
+      func typedUUIDsReadTextAndPreserveConversionErrors() async throws {
+        let database = try inMemoryDatabase()
+        let uuid = UUID(uuidString: "DEADBEEF-DEAD-BEEF-DEAD-BEEFDEADBEEF")!
+        try await database.read { transaction throws in
+          let sql: SQL = "SELECT \(uuid) AS id UNION ALL SELECT \(uuid.uuidString)"
+          #expect(try transaction.fetchAll(sql, as: UUID.self) == [uuid, uuid])
+          #expect(try transaction.fetchAll(sql, as: UUID?.self) == [uuid, uuid])
+          #expect(try transaction.fetchOne("SELECT NULL", as: UUID?.self) == .some(nil))
+          for value: OrbitDatabaseValue in [.null, .text("invalid"), .integer(1), .blob([0])] {
+            let query: SQL = "SELECT \(value) AS id"
+            let error = #expect(throws: OrbitDatabaseColumnDecodingError.self) {
+              try transaction.fetchOne(query, as: UUID.self)
+            }
+            #expect(error?.columnName == "id")
+            let conversion = error?.underlyingError as? OrbitDatabaseValueConversionError
+            #expect(conversion?.value == value)
+            if value != .null {
+              #expect(throws: OrbitDatabaseColumnDecodingError.self) {
+                try transaction.fetchOne(query, as: UUID?.self)
+              }
+            }
+          }
+        }
+      }
+
+      @Test
       func datesStoredAsNumbersRoundTripAndAgreeWithSQLite() async throws {
         let date = Date(timeIntervalSince1970: 1_517_184_480.125)
         let unixTime = OrbitUnixTimeDate(date)

@@ -314,7 +314,7 @@ public struct SQLiteRow: OrbitDatabaseRow, ~Copyable, ~Escapable {
     return columnReader._withUnsafeGuaranteedRef { $0.value(statement, at: Int32(index)) }
   }
 
-  /// Converts a column, reading ISO timestamp dates directly from SQLite's UTF-8 buffer.
+  /// Converts a column, reading dates and UUIDs directly from SQLite's UTF-8 buffer.
   @inlinable
   @inline(__always)
   public subscript<Value: ConvertibleFromOrbitDatabaseValue>(
@@ -325,27 +325,45 @@ public struct SQLiteRow: OrbitDatabaseRow, ~Copyable, ~Escapable {
       precondition(index: index)
       #if Foundation
         if Value.self == Date.self || Value.self == Date?.self {
-          let storage = columnReader._withUnsafeGuaranteedRef {
-            $0.columns.type(statement, Int32(index))
+          return try decodedColumn(index, as: type, storage: .text) { reader, column in
+            try? reader.withUTF8(statement, at: column, Date.init(orbitISO8601UTF8:))
           }
-          if storage == SQLiteColumnType.text.rawValue,
-            let date = try? columnReader._withUnsafeGuaranteedRef({
-              try $0.withUTF8(statement, at: Int32(index), Date.init(orbitISO8601UTF8:))
-            })
-          {
-            if Value.self == Date.self { return date as! Value }
-            return Optional(date) as! Value
+        }
+        if Value.self == UUID.self || Value.self == UUID?.self {
+          return try decodedColumn(index, as: type, storage: .text) { reader, column in
+            reader.withUTF8(statement, at: column, UUID.init(orbitUTF8:))
           }
-          if storage == SQLiteColumnType.null.rawValue, Value.self == Date?.self {
-            return Optional<Date>.none as! Value
-          }
-          // The value-based conversion preserves the column context and conversion error for
-          // malformed text and other storage classes. Only the successful path borrows text.
         }
       #endif
       return try orbitConvertedValue(at: index, as: type)
     }
   }
+
+  #if Foundation
+    // The caller checks that Value is Wrapped or Wrapped?. On a mismatch or an unrecognized
+    // spelling, use the ordinary conversion to preserve its accepted formats and column errors.
+    @inlinable
+    @inline(__always)
+    func decodedColumn<Value: ConvertibleFromOrbitDatabaseValue, Wrapped>(
+      _ index: Int,
+      as type: Value.Type,
+      storage: SQLiteColumnType,
+      decode: (SQLiteRowColumnReader, Int32) -> Wrapped?
+    ) throws -> Value {
+      let column = Int32(index)
+      let actual = columnReader._withUnsafeGuaranteedRef { $0.columns.type(statement, column) }
+      if actual == storage.rawValue,
+        let value = columnReader._withUnsafeGuaranteedRef({ decode($0, column) })
+      {
+        if Value.self == Wrapped.self { return value as! Value }
+        return Optional(value) as! Value
+      }
+      if actual == SQLiteColumnType.null.rawValue, Value.self == Wrapped?.self {
+        return Optional<Wrapped>.none as! Value
+      }
+      return try orbitConvertedValue(at: index, as: type)
+    }
+  #endif
 
   /// Finds a column by its exact UTF-8 name using a mapping shared by this cursor's rows.
   public func columnIndex(named name: String) -> Int? {
