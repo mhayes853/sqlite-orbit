@@ -838,24 +838,6 @@ extension OrbitDatabaseCursor where Self: ~Copyable & ~Escapable {
     return result
   }
 
-  /// Returns the `k` largest remaining values, ordered from largest to smallest.
-  ///
-  /// Fewer than `k` values are returned when the cursor holds fewer than `k` values. Only `k`
-  /// values are ever held at once, so this scales to a result set that would not fit in memory.
-  ///
-  /// ```swift
-  /// var cursor = try Reminder.select(\.id).fetchCursor(transaction)
-  /// let highestIDs = try cursor.topK(3)
-  /// ```
-  ///
-  /// - Parameter k: How many values to keep. Must not be negative.
-  /// - Returns: The `k` largest values, largest first.
-  /// - Throws: Whatever ``next()`` throws.
-  @inlinable
-  public consuming func topK(_ k: Int) throws -> [Element] where Element: Comparable {
-    try topK(k, by: <)
-  }
-
   /// Returns the `k` largest remaining values according to a comparison predicate, ordered from
   /// largest to smallest.
   ///
