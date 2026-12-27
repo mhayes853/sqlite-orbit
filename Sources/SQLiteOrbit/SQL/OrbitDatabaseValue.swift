@@ -32,6 +32,20 @@ public enum OrbitDatabaseValue: Hashable, Sendable {
   /// Raw bytes.
   case blob([UInt8])
 
+  /// Returns whether two values have the same storage class and contents.
+  public static func == (lhs: Self, rhs: Self) -> Bool {
+    switch (lhs, rhs) {
+    case (.null, .null): true
+    case (.integer(let lhs), .integer(let rhs)): lhs == rhs
+    case (.real(let lhs), .real(let rhs)): lhs == rhs
+    case (.text(let lhs), .text(let rhs)): lhs == rhs
+    case (.blob(let lhs), .blob(let rhs)):
+      // Compare the buffers in one call. Array's conformance compares each byte separately.
+      lhs.withUnsafeBytes { lhs in rhs.withUnsafeBytes { lhs.hasSameBytes(as: $0) } }
+    default: false
+    }
+  }
+
   /// Hashes the storage class and its value.
   public func hash(into hasher: inout Hasher) {
     switch self {

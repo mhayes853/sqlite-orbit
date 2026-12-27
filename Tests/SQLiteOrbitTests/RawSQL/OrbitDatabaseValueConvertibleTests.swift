@@ -26,6 +26,10 @@ struct OrbitDatabaseValueConvertibleTests {
     #expect(values.contains(.blob([])))
     #expect(values.contains(.blob([UInt8](repeating: 0xff, count: 4096))))
     #expect(!values.contains(.blob(bytes + [0])))
+    #expect(OrbitDatabaseValue.blob(bytes) != .blob(bytes.dropLast() + [0]))
+    #expect(OrbitDatabaseValue.integer(1) != .real(1))
+    #expect(OrbitDatabaseValue.blob([]) != .null)
+    #expect(OrbitDatabaseValue.real(.nan) != .real(.nan))
   }
 
   @Test
