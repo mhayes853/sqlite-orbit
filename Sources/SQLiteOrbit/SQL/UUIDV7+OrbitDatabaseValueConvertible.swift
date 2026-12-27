@@ -13,7 +13,7 @@
     /// let query: SQL = "SELECT title FROM reminders WHERE id = \(id)"
     /// ```
     public func orbitDatabaseValue() -> OrbitDatabaseValue {
-      .text(uuidString.lowercased())
+      .text(UUIDText.lowercased(uuid))
     }
 
     /// Reads text spelling a version 7 UUID, in either case.
@@ -27,11 +27,20 @@
     public init(orbitDatabaseValue value: OrbitDatabaseValue) throws {
       let text = try value.requiring(value.textValue, for: UUIDV7.self)
       let uuid = try value.requiring(
-        UUIDV7(uuidString: text),
+        UUIDV7(orbitUUIDString: text),
         for: UUIDV7.self,
         "the text is not a version 7 UUID"
       )
       self = uuid
+    }
+
+    // Reads the canonical spelling in place, and leaves any other to swift-uuidv7.
+    init?(orbitUUIDString string: String) {
+      if let bytes = UUIDText.bytes(string) {
+        self.init(uuid: bytes)
+      } else {
+        self.init(uuidString: string)
+      }
     }
   }
 #endif

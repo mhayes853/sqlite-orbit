@@ -428,7 +428,12 @@ where Wrapped: ConvertibleFromOrbitDatabaseValue {
   /// ```
   @inlinable
   public init(orbitDatabaseValue value: OrbitDatabaseValue) throws {
-    self = try value == .null ? nil : Wrapped(orbitDatabaseValue: value)
+    // Matched rather than compared, which would call the whole value's equality to find `NULL`.
+    if case .null = value {
+      self = nil
+    } else {
+      self = try Wrapped(orbitDatabaseValue: value)
+    }
   }
 }
 
@@ -484,7 +489,7 @@ where Wrapped: ConvertibleFromOrbitDatabaseValue {}
     /// let query: SQL = "SELECT title FROM reminders WHERE id = \(id)"
     /// ```
     public func orbitDatabaseValue() -> OrbitDatabaseValue {
-      .text(uuidString.lowercased())
+      .text(UUIDText.lowercased(uuid))
     }
 
     /// Reads text spelling a UUID, in either case.
@@ -497,7 +502,11 @@ where Wrapped: ConvertibleFromOrbitDatabaseValue {}
     ///   that does not spell a UUID.
     public init(orbitDatabaseValue value: OrbitDatabaseValue) throws {
       let text = try value.requiring(value.textValue, for: UUID.self)
-      self = try value.requiring(UUID(uuidString: text), for: UUID.self, "the text is not a UUID")
+      self = try value.requiring(
+        UUID(orbitUUIDString: text),
+        for: UUID.self,
+        "the text is not a UUID"
+      )
     }
   }
 

@@ -53,25 +53,68 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
       exceptions.insert(column)
     }
 
-    func combining(
-      _ other: Self,
-      with operation: (Bool, Bool) -> Bool
-    ) -> Self {
-      let includesUnspecifiedColumns = operation(
-        includesUnspecifiedColumns,
-        other.includesUnspecifiedColumns
-      )
-      var exceptions: Set<String> = []
-      for column in self.exceptions.union(other.exceptions) {
-        if operation(contains(column: column), other.contains(column: column))
-          != includesUnspecifiedColumns
-        {
-          exceptions.insert(column)
-        }
+    mutating func formUnion(_ other: Self) {
+      if self == .empty {
+        self = other
+        return
       }
-      return Self(
-        includesUnspecifiedColumns: includesUnspecifiedColumns,
-        exceptions: exceptions
+      switch (includesUnspecifiedColumns, other.includesUnspecifiedColumns) {
+      case (false, false):
+        exceptions.formUnion(other.exceptions)
+      case (true, false):
+        exceptions.subtract(other.exceptions)
+      case (false, true):
+        self = Self(
+          includesUnspecifiedColumns: true,
+          exceptions: other.exceptions.subtracting(exceptions)
+        )
+      case (true, true):
+        exceptions.formIntersection(other.exceptions)
+      }
+    }
+
+    func isSubset(of other: Self) -> Bool {
+      switch (includesUnspecifiedColumns, other.includesUnspecifiedColumns) {
+      case (false, false): exceptions.isSubset(of: other.exceptions)
+      case (false, true): exceptions.isDisjoint(with: other.exceptions)
+      case (true, false): false
+      case (true, true): other.exceptions.isSubset(of: exceptions)
+      }
+    }
+
+    func isDisjoint(with other: Self) -> Bool {
+      switch (includesUnspecifiedColumns, other.includesUnspecifiedColumns) {
+      case (false, false): exceptions.isDisjoint(with: other.exceptions)
+      case (false, true): exceptions.isSubset(of: other.exceptions)
+      case (true, false): other.exceptions.isSubset(of: exceptions)
+      case (true, true): false  // Both include every column outside their finite exclusions.
+      }
+    }
+
+    func union(_ other: Self) -> Self {
+      var result = self
+      result.formUnion(other)
+      return result
+    }
+
+    // Every column this lacks. The exceptions are the same ones, with their meaning inverted.
+    private var complement: Self {
+      Self(includesUnspecifiedColumns: !includesUnspecifiedColumns, exceptions: exceptions)
+    }
+
+    func intersection(_ other: Self) -> Self {
+      complement.union(other.complement).complement
+    }
+
+    func subtracting(_ other: Self) -> Self {
+      complement.union(other).complement
+    }
+
+    func symmetricDifference(_ other: Self) -> Self {
+      // A column both list is treated alike by both defaults, so it follows the combined one.
+      Self(
+        includesUnspecifiedColumns: includesUnspecifiedColumns != other.includesUnspecifiedColumns,
+        exceptions: exceptions.symmetricDifference(other.exceptions)
       )
     }
   }
@@ -79,7 +122,7 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   /// Whether columns in a table not listed in `tableRegions` belong to the region.
   let includesUnspecifiedTables: Bool
   /// Table regions that differ from the unspecified-table default.
-  let tableRegions: [TableIdentifier: TableRegion]
+  private(set) var tableRegions: [TableIdentifier: TableRegion]
 
   init(
     includesUnspecifiedTables: Bool,
@@ -103,6 +146,12 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   /// Creates the empty database region.
   public init() {
     self.init(includesUnspecifiedTables: false, tableRegions: [:])
+  }
+
+  /// Creates the union of a sequence of regions.
+  public init<S: Sequence>(_ regions: S) where S.Element == Self {
+    // SetAlgebra's default calls insert, which also computes whether each region added columns.
+    self = regions.reduce(into: .empty) { $0.formUnion($1) }
   }
 
   /// Creates a region containing every column in a table.
@@ -162,21 +211,25 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
     includesUnspecifiedTables ? .full : .empty
   }
 
+  /// Applies a set operation to every table either region lists, and to the tables neither does.
   private func combining(
     _ other: Self,
-    with operation: (Bool, Bool) -> Bool
+    with operation: (TableRegion, TableRegion) -> TableRegion
   ) -> Self {
-    var tableRegions: [TableIdentifier: TableRegion] = [:]
-    for table in Set(self.tableRegions.keys).union(other.tableRegions.keys) {
-      tableRegions[table] = (self.tableRegions[table] ?? unspecifiedTableRegion)
-        .combining(other.tableRegions[table] ?? other.unspecifiedTableRegion, with: operation)
+    var tableRegions = self.tableRegions
+    for (table, columns) in self.tableRegions {
+      tableRegions[table] = operation(
+        columns,
+        other.tableRegions[table] ?? other.unspecifiedTableRegion
+      )
+    }
+    for (table, columns) in other.tableRegions where self.tableRegions[table] == nil {
+      tableRegions[table] = operation(unspecifiedTableRegion, columns)
     }
     // The initializer drops every table that ends up matching the combined default.
     return Self(
-      includesUnspecifiedTables: operation(
-        includesUnspecifiedTables,
-        other.includesUnspecifiedTables
-      ),
+      includesUnspecifiedTables: operation(unspecifiedTableRegion, other.unspecifiedTableRegion)
+        .includesUnspecifiedColumns,
       tableRegions: tableRegions
     )
   }
@@ -185,19 +238,31 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   ///
   /// - Parameter other: The other region.
   public func union(_ other: Self) -> Self {
-    // Comparing the regions is left until last, since it is the one check that reads their
-    // tables, and a union with nothing, the most common, needs none of it.
-    if other.isEmpty || isFullDatabase { return self }
-    if isEmpty || other.isFullDatabase { return other }
-    if self == other { return self }
-    return combining(other, with: { $0 || $1 })
+    var result = self
+    result.formUnion(other)
+    return result
   }
 
   /// Adds everything in `other` to this region.
   ///
   /// - Parameter other: The region to add.
   public mutating func formUnion(_ other: Self) {
-    self = union(other)
+    if other.isEmpty || isFullDatabase { return }
+    if isEmpty || other.isFullDatabase {
+      self = other
+      return
+    }
+    if self == other { return }
+    if includesUnspecifiedTables || other.includesUnspecifiedTables {
+      self = combining(other, with: { $0.union($1) })
+      return
+    }
+
+    // Recorded accesses name specific tables. Only those in the incoming region can change,
+    // and merging nonempty table regions can never produce an empty entry to remove.
+    for (table, columns) in other.tableRegions {
+      tableRegions[table, default: .empty].formUnion(columns)
+    }
   }
 
   /// Returns a region containing only what is present in both regions.
@@ -207,7 +272,7 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
     if self == other || other.isFullDatabase { return self }
     if isFullDatabase { return other }
     if isEmpty || other.isEmpty { return .empty }
-    return combining(other, with: { $0 && $1 })
+    return combining(other, with: { $0.intersection($1) })
   }
 
   /// Keeps only what is also present in `other`.
@@ -224,7 +289,7 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
     if self == other { return .empty }
     if isEmpty { return other }
     if other.isEmpty { return self }
-    return combining(other, with: { $0 != $1 })
+    return combining(other, with: { $0.symmetricDifference($1) })
   }
 
   /// Replaces this region with the elements present in exactly one of the two regions.
@@ -243,7 +308,7 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   public func subtracting(_ other: Self) -> Self {
     if self == other || isEmpty || other.isFullDatabase { return .empty }
     if other.isEmpty { return self }
-    return combining(other, with: { $0 && !$1 })
+    return combining(other, with: { $0.subtracting($1) })
   }
 
   /// Removes everything in `other` from this region.
@@ -259,18 +324,50 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   ///
   /// - Parameter other: The region whose containment is tested.
   public func contains(_ other: Self) -> Bool {
-    if self == other || other.isEmpty || isFullDatabase { return true }
-    if isEmpty || other.isFullDatabase { return false }
-    return other.subtracting(self).isEmpty
+    other.isSubset(of: self)
+  }
+
+  /// Returns whether every column in this region belongs to the other region.
+  public func isSubset(of other: Self) -> Bool {
+    if isEmpty || other.isFullDatabase { return true }
+    if other.isEmpty || isFullDatabase { return false }
+    if includesUnspecifiedTables {
+      guard other.includesUnspecifiedTables else { return false }
+      // Only tables the other region restricts can have a column it lacks.
+      return other.tableRegions.allSatisfy { table, columns in
+        (tableRegions[table] ?? .full).isSubset(of: columns)
+      }
+    }
+    return tableRegions.allSatisfy { table, columns in
+      columns.isSubset(of: other.tableRegions[table] ?? other.unspecifiedTableRegion)
+    }
   }
 
   /// Returns whether the two regions contain any of the same columns.
   ///
   /// - Parameter other: The region to compare with this one.
   public func overlaps(_ other: Self) -> Bool {
-    if isEmpty || other.isEmpty { return false }
-    if isFullDatabase || other.isFullDatabase { return true }
-    return !intersection(other).isEmpty
+    !isDisjoint(with: other)
+  }
+
+  /// Returns whether the regions have no columns in common.
+  public func isDisjoint(with other: Self) -> Bool {
+    if isEmpty || other.isEmpty { return true }
+    if isFullDatabase || other.isFullDatabase { return false }
+    // Two regions that include unspecified tables share every table neither lists.
+    if includesUnspecifiedTables && other.includesUnspecifiedTables { return false }
+
+    // Only tables in the finite region can overlap. When both are finite, scan the smaller one.
+    if includesUnspecifiedTables
+      || (!other.includesUnspecifiedTables && tableRegions.count > other.tableRegions.count)
+    {
+      return other.isDisjoint(with: self)
+    }
+    for (table, columns) in tableRegions {
+      let otherColumns = other.tableRegions[table] ?? other.unspecifiedTableRegion
+      if !columns.isDisjoint(with: otherColumns) { return false }
+    }
+    return true
   }
 
   /// Inserts a region into this region.
@@ -279,10 +376,9 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   /// - Returns: Whether any new columns were inserted, and `newMember` after insertion.
   @discardableResult
   public mutating func insert(_ newMember: Self) -> (inserted: Bool, memberAfterInsert: Self) {
-    let result = union(newMember)
-    let inserted = result != self
-    self = result
-    return (inserted, newMember)
+    guard !contains(newMember) else { return (false, newMember) }
+    formUnion(newMember)
+    return (true, newMember)
   }
 
   /// Removes a region from this region.

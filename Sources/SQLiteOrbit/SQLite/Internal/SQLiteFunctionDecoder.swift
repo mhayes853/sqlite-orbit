@@ -81,7 +81,7 @@
 
     mutating func decode(_ columnType: UUID.Type) throws(QueryDecodingError) -> UUID? {
       guard let value = try decode(String.self) else { return nil }
-      guard let uuid = UUID(uuidString: value) else {
+      guard let uuid = UUID(orbitUUIDString: value) else {
         throw QueryDecodingError.other(InvalidOrbitDatabaseUUIDError())
       }
       return uuid

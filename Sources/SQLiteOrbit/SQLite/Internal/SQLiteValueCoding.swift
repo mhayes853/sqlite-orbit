@@ -171,26 +171,17 @@
   extension UUID {
     @usableFromInline
     init?(orbitUTF8 utf8: UnsafeBufferPointer<UInt8>) {
-      guard utf8.count == 36 else { return nil }
-      var raw: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-      let parsed = withUnsafeMutableBytes(of: &raw) { bytes in
-        var index = 0
-        for byteIndex in 0..<16 {
-          if byteIndex == 4 || byteIndex == 6 || byteIndex == 8 || byteIndex == 10 {
-            guard utf8[index] == UInt8(ascii: "-") else { return false }
-            index += 1
-          }
-          guard
-            let high = orbitHexValue(utf8[index]),
-            let low = orbitHexValue(utf8[index + 1])
-          else { return false }
-          bytes[byteIndex] = high << 4 | low
-          index += 2
-        }
-        return true
+      guard let bytes = UUIDText.bytes(utf8) else { return nil }
+      self.init(uuid: bytes)
+    }
+
+    // Reads the canonical spelling in place, and leaves any other to Foundation.
+    init?(orbitUUIDString string: String) {
+      if let bytes = UUIDText.bytes(string) {
+        self.init(uuid: bytes)
+      } else {
+        self.init(uuidString: string)
       }
-      guard parsed else { return nil }
-      self.init(uuid: raw)
     }
 
     @usableFromInline
@@ -203,20 +194,6 @@
         throw InvalidOrbitDatabaseUUIDError()
       }
       self = uuid
-    }
-  }
-
-  @usableFromInline
-  func orbitHexValue(_ byte: UInt8) -> UInt8? {
-    switch byte {
-    case UInt8(ascii: "0")...UInt8(ascii: "9"):
-      byte - UInt8(ascii: "0")
-    case UInt8(ascii: "a")...UInt8(ascii: "f"):
-      byte - UInt8(ascii: "a") + 10
-    case UInt8(ascii: "A")...UInt8(ascii: "F"):
-      byte - UInt8(ascii: "A") + 10
-    default:
-      nil
     }
   }
 

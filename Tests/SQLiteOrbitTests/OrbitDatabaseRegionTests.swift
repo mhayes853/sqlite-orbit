@@ -50,6 +50,9 @@ struct OrbitDatabaseRegionTests {
       title.union(completed),
       reminders,
       reminders.subtracting(title),
+      reminders.subtracting(completed),
+      title.union(tags),
+      OrbitDatabaseRegion.fullDatabase.subtracting(title),
       tags,
       OrbitDatabaseRegion.fullDatabase.subtracting(reminders),
       OrbitDatabaseRegion.fullDatabase
@@ -65,12 +68,25 @@ struct OrbitDatabaseRegionTests {
       #expect(lhs.symmetricDifference(lhs) == .empty)
       #expect(lhs.subtracting(lhs) == .empty)
       for rhs in regions {
+        var accumulated = lhs
+        accumulated.formUnion(rhs)
+        #expect(accumulated == lhs.subtracting(rhs).symmetricDifference(rhs))
+        var region = lhs
+        let insertion = region.insert(rhs)
+        #expect(insertion.inserted == (accumulated != lhs))
+        #expect(insertion.memberAfterInsert == rhs)
+        #expect(region == accumulated)
         #expect(lhs.union(rhs) == rhs.union(lhs))
         #expect(lhs.intersection(rhs) == rhs.intersection(lhs))
         #expect(lhs.symmetricDifference(rhs) == rhs.symmetricDifference(lhs))
         #expect(
           lhs.symmetricDifference(rhs) == lhs.subtracting(rhs).union(rhs.subtracting(lhs))
         )
+        let isSubset = lhs.subtracting(rhs).isEmpty
+        #expect(lhs.isSubset(of: rhs) == isSubset)
+        #expect(rhs.isSuperset(of: lhs) == isSubset)
+        #expect(rhs.contains(lhs) == isSubset)
+        #expect(lhs.isDisjoint(with: rhs) == lhs.intersection(rhs).isEmpty)
         #expect(lhs.overlaps(rhs) == !lhs.intersection(rhs).isEmpty)
         #expect(lhs.subtracting(rhs).intersection(rhs) == .empty)
         #expect(lhs.subtracting(rhs).union(lhs.intersection(rhs)) == lhs)
@@ -96,6 +112,10 @@ struct OrbitDatabaseRegionTests {
 
     let literal: OrbitDatabaseRegion = [title, completed]
     #expect(literal == both)
+    #expect(OrbitDatabaseRegion(EmptyCollection<OrbitDatabaseRegion>()) == .empty)
+    let regions = [title, title, .empty, completed, both]
+    #expect(OrbitDatabaseRegion(regions.lazy) == both)
+    #expect(OrbitDatabaseRegion([both, .fullDatabase, title]) == .fullDatabase)
 
     var region = OrbitDatabaseRegion.empty
     let insertion = region.insert(title)

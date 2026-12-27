@@ -15,6 +15,24 @@ import Testing
 @Suite
 struct OrbitDatabaseValueConvertibleTests {
   @Test
+  func databaseValueHashingRespectsStorageClassesAndValueEquality() {
+    let bytes = [UInt8](repeating: 0xff, count: 4096)
+    let values: Set<OrbitDatabaseValue> = [
+      .null, .integer(0), .real(-0.0), .text("é"), .blob([]), .blob(bytes)
+    ]
+    #expect(values.count == 6)
+    #expect(values.contains(.real(0.0)))
+    #expect(values.contains(.text("e\u{301}")))
+    #expect(values.contains(.blob([])))
+    #expect(values.contains(.blob([UInt8](repeating: 0xff, count: 4096))))
+    #expect(!values.contains(.blob(bytes + [0])))
+    #expect(OrbitDatabaseValue.blob(bytes) != .blob(bytes.dropLast() + [0]))
+    #expect(OrbitDatabaseValue.integer(1) != .real(1))
+    #expect(OrbitDatabaseValue.blob([]) != .null)
+    #expect(OrbitDatabaseValue.real(.nan) != .real(.nan))
+  }
+
+  @Test
   func builtInTypesRoundTripThroughTheirStorageClass() throws {
     try expectRoundTrip(Int.min, .integer(Int64(Int.min)))
     try expectRoundTrip(Int8.min, .integer(-128))
@@ -188,6 +206,75 @@ struct OrbitDatabaseValueConvertibleTests {
     }
 
     #if Foundation
+      @Test
+      func uuidTextAgreesWithFoundation() throws {
+        for _ in 0..<100 {
+          let uuid = UUID()
+          #expect(uuid.orbitDatabaseValue() == .text(uuid.uuidString.lowercased()))
+          #expect(try UUID(orbitDatabaseValue: .text(uuid.uuidString)) == uuid)
+          #expect(try UUID(orbitDatabaseValue: uuid.orbitDatabaseValue()) == uuid)
+        }
+        let texts = [
+          "", "deadbeef", "deadbeefdeadbeefdeadbeefdeadbeef",
+          "deadbeef-dead-beef-dead-beefdeadbeeg", "deadbeef-dead-beef-dead-beefdeadbee",
+          "deadbeef-dead-beef-dead-beefdeadbeef0", "deadbeefd-ead-beef-dead-beefdeadbeef",
+          "{deadbeef-dead-beef-dead-beefdeadbee}", "déadbeef-dead-beef-dead-beefdeadbee"
+        ]
+        for text in texts {
+          let read = try? UUID(orbitDatabaseValue: .text(text))
+          #expect(read == UUID(uuidString: text), "\(text)")
+        }
+      }
+
+      @Test
+      func typedUUIDsReadTextAndPreserveConversionErrors() async throws {
+        let database = try inMemoryDatabase()
+        let uuid = UUID(uuidString: "DEADBEEF-DEAD-BEEF-DEAD-BEEFDEADBEEF")!
+        try await database.read { transaction throws in
+          let sql: SQL = "SELECT \(uuid) AS id UNION ALL SELECT \(uuid.uuidString)"
+          #expect(try transaction.fetchAll(sql, as: UUID.self) == [uuid, uuid])
+          #expect(try transaction.fetchAll(sql, as: UUID?.self) == [uuid, uuid])
+          #expect(try transaction.fetchOne("SELECT NULL", as: UUID?.self) == .some(nil))
+          for value: OrbitDatabaseValue in [.null, .text("invalid"), .integer(1), .blob([0])] {
+            let query: SQL = "SELECT \(value) AS id"
+            let error = #expect(throws: OrbitDatabaseColumnDecodingError.self) {
+              try transaction.fetchOne(query, as: UUID.self)
+            }
+            #expect(error?.columnName == "id")
+            let conversion = error?.underlyingError as? OrbitDatabaseValueConversionError
+            #expect(conversion?.value == value)
+            if value != .null {
+              #expect(throws: OrbitDatabaseColumnDecodingError.self) {
+                try transaction.fetchOne(query, as: UUID?.self)
+              }
+            }
+          }
+        }
+      }
+
+      @Test
+      func typedDataOwnsBlobBytesAndDistinguishesEmptyBlobsFromNull() async throws {
+        let database = try inMemoryDatabase()
+        let payload = Data(0...255)
+        let blobs = try await database.read { transaction in
+          let sql: SQL = "SELECT \(payload) AS bytes UNION ALL SELECT x''"
+          let optional = try transaction.fetchAll(sql, as: Data?.self)
+          #expect(optional == [payload, Data()])
+          #expect(try transaction.fetchOne("SELECT NULL", as: Data?.self) == .some(nil))
+          for value: OrbitDatabaseValue in [.null, .text("abc"), .integer(1)] {
+            let query: SQL = "SELECT \(value) AS bytes"
+            let error = #expect(throws: OrbitDatabaseColumnDecodingError.self) {
+              try transaction.fetchOne(query, as: Data.self)
+            }
+            #expect(error?.columnName == "bytes")
+            let conversion = error?.underlyingError as? OrbitDatabaseValueConversionError
+            #expect(conversion?.value == value)
+          }
+          return try transaction.fetchAll(sql, as: Data.self)
+        }
+        #expect(blobs == [payload, Data()])
+      }
+
       @Test
       func datesStoredAsNumbersRoundTripAndAgreeWithSQLite() async throws {
         let date = Date(timeIntervalSince1970: 1_517_184_480.125)
