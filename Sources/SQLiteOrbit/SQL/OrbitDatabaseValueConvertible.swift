@@ -428,7 +428,12 @@ where Wrapped: ConvertibleFromOrbitDatabaseValue {
   /// ```
   @inlinable
   public init(orbitDatabaseValue value: OrbitDatabaseValue) throws {
-    self = try value == .null ? nil : Wrapped(orbitDatabaseValue: value)
+    // Matched rather than compared, which would call the whole value's equality to find `NULL`.
+    if case .null = value {
+      self = nil
+    } else {
+      self = try Wrapped(orbitDatabaseValue: value)
+    }
   }
 }
 
