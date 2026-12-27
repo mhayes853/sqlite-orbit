@@ -121,7 +121,19 @@ where Element: Sendable, SectionName: Sendable {}
 extension OrbitFetchSectionCollection: Equatable where Element: Equatable {
   /// Returns whether two collections hold the same sections of the same rows.
   public static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.elementsEqual(rhs)
+    // Every row is in exactly one section, so different counts settle it without comparing any.
+    guard lhs.count == rhs.count, lhs.elements.count == rhs.elements.count else { return false }
+    // Sections that take the same positions out of both arrays hold the same rows exactly when
+    // the arrays do, which compares them in one pass without making a section for each.
+    for position in lhs.indices {
+      guard lhs.index.sections[position].elements == rhs.index.sections[position].elements else {
+        return lhs.elementsEqual(rhs)
+      }
+      guard lhs.index.sections[position].name == rhs.index.sections[position].name else {
+        return false
+      }
+    }
+    return lhs.elements == rhs.elements
   }
 }
 
@@ -200,7 +212,7 @@ extension OrbitFetchSectionIndex: Sendable where Name: Sendable {}
 /// A query ordered by its section expression puts each section's rows in one run, which is the
 /// range. One that is not can return to a section it has already left, and those rows land in the
 /// overflow.
-struct OrbitFetchElementIndices: Sendable {
+struct OrbitFetchElementIndices: Equatable, Sendable {
   var range: Range<Int>
   var overflow: [Int] = []
 

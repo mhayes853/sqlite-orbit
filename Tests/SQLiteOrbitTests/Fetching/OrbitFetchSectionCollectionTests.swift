@@ -46,6 +46,27 @@ struct OrbitFetchSectionCollectionTests {
   }
 
   @Test
+  func equalityComparesSectionsRatherThanTheOrderRowsArrivedIn() {
+    func sections(_ rows: [String]) -> OrbitFetchSectionCollection<String, Character?> {
+      OrbitFetchSectionCollection(grouping: rows, by: \.first)
+    }
+    #expect(sections([]) == sections([]))
+    #expect(sections(["a1", "b1"]) == sections(["a1", "b1"]))
+    // The same sections, whether each one's rows arrived together or not.
+    #expect(sections(["a1", "a2", "b1"]) == sections(["a1", "b1", "a2"]))
+    #expect(sections(["a1", "b1", "a2"]) == sections(["a1", "b1", "a2"]))
+    #expect(sections(["a1", "a2", "b1"]) != sections(["a1", "b1", "a3"]))
+    #expect(sections(["a1", "b1"]) != sections(["a1", "b2"]))
+    #expect(sections(["a1", "b1"]) != sections(["b1", "a1"]))
+    #expect(sections(["a1", "a2"]) != sections(["a1", "b1"]))
+    #expect(sections(["a1"]) != sections(["a1", "a2"]))
+
+    let odd = OrbitFetchSectionCollection(grouping: [1, 1]) { _ in "odd" }
+    let other = OrbitFetchSectionCollection(grouping: [1, 1]) { _ in "other" }
+    #expect(odd != other)
+  }
+
+  @Test
   func aThrowingGroupingStopsAtTheFailingElement() {
     var visited: [Int] = []
     #expect(throws: GroupingError.failed) {
