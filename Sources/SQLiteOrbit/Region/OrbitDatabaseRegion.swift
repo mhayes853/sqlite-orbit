@@ -91,25 +91,30 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
       }
     }
 
-    func combining(
-      _ other: Self,
-      with operation: (Bool, Bool) -> Bool
-    ) -> Self {
-      let includesUnspecifiedColumns = operation(
-        includesUnspecifiedColumns,
-        other.includesUnspecifiedColumns
-      )
-      var exceptions: Set<String> = []
-      for column in self.exceptions.union(other.exceptions) {
-        if operation(contains(column: column), other.contains(column: column))
-          != includesUnspecifiedColumns
-        {
-          exceptions.insert(column)
-        }
-      }
-      return Self(
-        includesUnspecifiedColumns: includesUnspecifiedColumns,
-        exceptions: exceptions
+    func union(_ other: Self) -> Self {
+      var result = self
+      result.formUnion(other)
+      return result
+    }
+
+    // Every column this lacks. The exceptions are the same ones, with their meaning inverted.
+    private var complement: Self {
+      Self(includesUnspecifiedColumns: !includesUnspecifiedColumns, exceptions: exceptions)
+    }
+
+    func intersection(_ other: Self) -> Self {
+      complement.union(other.complement).complement
+    }
+
+    func subtracting(_ other: Self) -> Self {
+      complement.union(other).complement
+    }
+
+    func symmetricDifference(_ other: Self) -> Self {
+      // A column both list is treated alike by both defaults, so it follows the combined one.
+      Self(
+        includesUnspecifiedColumns: includesUnspecifiedColumns != other.includesUnspecifiedColumns,
+        exceptions: exceptions.symmetricDifference(other.exceptions)
       )
     }
   }
@@ -206,21 +211,25 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
     includesUnspecifiedTables ? .full : .empty
   }
 
+  /// Applies a set operation to every table either region lists, and to the tables neither does.
   private func combining(
     _ other: Self,
-    with operation: (Bool, Bool) -> Bool
+    with operation: (TableRegion, TableRegion) -> TableRegion
   ) -> Self {
-    var tableRegions: [TableIdentifier: TableRegion] = [:]
-    for table in Set(self.tableRegions.keys).union(other.tableRegions.keys) {
-      tableRegions[table] = (self.tableRegions[table] ?? unspecifiedTableRegion)
-        .combining(other.tableRegions[table] ?? other.unspecifiedTableRegion, with: operation)
+    var tableRegions = self.tableRegions
+    for (table, columns) in self.tableRegions {
+      tableRegions[table] = operation(
+        columns,
+        other.tableRegions[table] ?? other.unspecifiedTableRegion
+      )
+    }
+    for (table, columns) in other.tableRegions where self.tableRegions[table] == nil {
+      tableRegions[table] = operation(unspecifiedTableRegion, columns)
     }
     // The initializer drops every table that ends up matching the combined default.
     return Self(
-      includesUnspecifiedTables: operation(
-        includesUnspecifiedTables,
-        other.includesUnspecifiedTables
-      ),
+      includesUnspecifiedTables: operation(unspecifiedTableRegion, other.unspecifiedTableRegion)
+        .includesUnspecifiedColumns,
       tableRegions: tableRegions
     )
   }
@@ -245,7 +254,7 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
     }
     if self == other { return }
     if includesUnspecifiedTables || other.includesUnspecifiedTables {
-      self = combining(other, with: { $0 || $1 })
+      self = combining(other, with: { $0.union($1) })
       return
     }
 
@@ -263,7 +272,7 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
     if self == other || other.isFullDatabase { return self }
     if isFullDatabase { return other }
     if isEmpty || other.isEmpty { return .empty }
-    return combining(other, with: { $0 && $1 })
+    return combining(other, with: { $0.intersection($1) })
   }
 
   /// Keeps only what is also present in `other`.
@@ -280,7 +289,7 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
     if self == other { return .empty }
     if isEmpty { return other }
     if other.isEmpty { return self }
-    return combining(other, with: { $0 != $1 })
+    return combining(other, with: { $0.symmetricDifference($1) })
   }
 
   /// Replaces this region with the elements present in exactly one of the two regions.
@@ -299,7 +308,7 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   public func subtracting(_ other: Self) -> Self {
     if self == other || isEmpty || other.isFullDatabase { return .empty }
     if other.isEmpty { return self }
-    return combining(other, with: { $0 && !$1 })
+    return combining(other, with: { $0.subtracting($1) })
   }
 
   /// Removes everything in `other` from this region.
