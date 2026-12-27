@@ -62,7 +62,7 @@ func sqliteDatabaseRegion(
 
   // The tables read so far, with the columns read from each. The region is made from them once,
   // at the end, rather than by a union for every column, which builds a whole region each time.
-  var tables: [OrbitDatabaseRegion.TableIdentifier: OrbitDatabaseRegion.TableRegion] = [:]
+  var tables: [OrbitDatabaseRegion.TableIdentifier: OrbitDatabaseColumns] = [:]
   for authorization in authorizations {
     // SQLite reports pragma access without the tables or schema state it may inspect.
     if authorization.action == .pragma { return .fullDatabase }
@@ -77,9 +77,9 @@ func sqliteDatabaseRegion(
 
     let identifier = OrbitDatabaseRegion.TableIdentifier(schema: schema, name: table)
     if let column = authorization.secondArgument, !column.isEmpty {
-      tables[identifier, default: .empty].insert(column: column.asciiLowercased)
+      tables[identifier, default: .empty].insert(column)
     } else {
-      tables[identifier] = .full
+      tables[identifier] = .all
     }
   }
   return OrbitDatabaseRegion(includesUnspecifiedTables: false, tableRegions: tables)

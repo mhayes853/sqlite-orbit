@@ -35,7 +35,7 @@ extension OrbitRegionBinaryFormat {
   /// Appends a region's tables, in the order of the indices `index` gives their strings, so that
   /// the encoding does not depend on the order of a dictionary or set.
   static func appendTables(
-    _ tables: [OrbitDatabaseRegion.TableIdentifier: OrbitDatabaseRegion.TableRegion],
+    _ tables: [OrbitDatabaseRegion.TableIdentifier: OrbitDatabaseColumns],
     to bytes: inout [UInt8],
     index: (String) -> Int
   ) {
@@ -102,8 +102,8 @@ extension OrbitRegionBinaryFormat {
     from bytes: Span<UInt8>,
     at offset: inout Int,
     in strings: [String]
-  ) throws -> [OrbitDatabaseRegion.TableIdentifier: OrbitDatabaseRegion.TableRegion] {
-    var tables: [OrbitDatabaseRegion.TableIdentifier: OrbitDatabaseRegion.TableRegion] = [:]
+  ) throws -> [OrbitDatabaseRegion.TableIdentifier: OrbitDatabaseColumns] {
+    var tables: [OrbitDatabaseRegion.TableIdentifier: OrbitDatabaseColumns] = [:]
     for _ in 0..<(try readCount(from: bytes, at: &offset)) {
       let schema = try readString(from: bytes, at: &offset, in: strings)
       let name = try readString(from: bytes, at: &offset, in: strings)
@@ -115,7 +115,7 @@ extension OrbitRegionBinaryFormat {
         let column = try readString(from: bytes, at: &offset, in: strings).asciiLowercased
         guard columns.insert(column).inserted else { throw error(.duplicateColumn) }
       }
-      tables[table] = OrbitDatabaseRegion.TableRegion(
+      tables[table] = OrbitDatabaseColumns(
         includesUnspecifiedColumns: includesUnspecifiedColumns,
         exceptions: columns
       )

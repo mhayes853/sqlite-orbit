@@ -1614,6 +1614,19 @@ symmetric difference, subtraction, containment, and overlap testing. Subtraction
 exclusions such as every column in a table except one particular column. Whole-table regions absorb
 their column regions, while regions for distinct tables or schemas do not intersect.
 
+`OrbitDatabaseColumns` is the matching set of column names, for selections that are shared between
+tables or built from exclusions:
+
+```swift
+let metadata: OrbitDatabaseColumns = ["createdAt", "updatedAt"]
+let content = OrbitDatabaseColumns.all.subtracting(metadata)
+let observed = OrbitDatabaseRegion(columns: content, in: "reminders")
+  .union(OrbitDatabaseRegion(columns: content, in: "tags"))
+```
+
+Names are not checked against a schema, so a selection subtracted from `.all` includes columns that
+later migrations add. Passing `.all` covers the whole table.
+
 A read transaction can derive the region of raw `SQL` by asking SQLite to compile it:
 
 ```swift

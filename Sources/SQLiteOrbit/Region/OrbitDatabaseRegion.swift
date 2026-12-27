@@ -30,110 +30,21 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
     }
   }
 
-  struct TableRegion: Hashable, Sendable {
-    /// Whether a column not listed in `exceptions` belongs to the region.
-    let includesUnspecifiedColumns: Bool
-    /// Columns whose membership is the inverse of `includesUnspecifiedColumns`.
-    private(set) var exceptions: Set<String>
-
-    static let empty = Self(includesUnspecifiedColumns: false, exceptions: [])
-    static let full = Self(includesUnspecifiedColumns: true, exceptions: [])
-
-    static func columns(_ columns: Set<String>) -> Self {
-      Self(includesUnspecifiedColumns: false, exceptions: columns)
-    }
-
-    func contains(column: String) -> Bool {
-      includesUnspecifiedColumns != exceptions.contains(column)
-    }
-
-    /// Adds a column, already lowercased, to the region, for building one a column at a time.
-    mutating func insert(column: String) {
-      guard !includesUnspecifiedColumns else { return }
-      exceptions.insert(column)
-    }
-
-    mutating func formUnion(_ other: Self) {
-      if self == .empty {
-        self = other
-        return
-      }
-      switch (includesUnspecifiedColumns, other.includesUnspecifiedColumns) {
-      case (false, false):
-        exceptions.formUnion(other.exceptions)
-      case (true, false):
-        exceptions.subtract(other.exceptions)
-      case (false, true):
-        self = Self(
-          includesUnspecifiedColumns: true,
-          exceptions: other.exceptions.subtracting(exceptions)
-        )
-      case (true, true):
-        exceptions.formIntersection(other.exceptions)
-      }
-    }
-
-    func isSubset(of other: Self) -> Bool {
-      switch (includesUnspecifiedColumns, other.includesUnspecifiedColumns) {
-      case (false, false): exceptions.isSubset(of: other.exceptions)
-      case (false, true): exceptions.isDisjoint(with: other.exceptions)
-      case (true, false): false
-      case (true, true): other.exceptions.isSubset(of: exceptions)
-      }
-    }
-
-    func isDisjoint(with other: Self) -> Bool {
-      switch (includesUnspecifiedColumns, other.includesUnspecifiedColumns) {
-      case (false, false): exceptions.isDisjoint(with: other.exceptions)
-      case (false, true): exceptions.isSubset(of: other.exceptions)
-      case (true, false): other.exceptions.isSubset(of: exceptions)
-      case (true, true): false  // Both include every column outside their finite exclusions.
-      }
-    }
-
-    func union(_ other: Self) -> Self {
-      var result = self
-      result.formUnion(other)
-      return result
-    }
-
-    // Every column this lacks. The exceptions are the same ones, with their meaning inverted.
-    private var complement: Self {
-      Self(includesUnspecifiedColumns: !includesUnspecifiedColumns, exceptions: exceptions)
-    }
-
-    func intersection(_ other: Self) -> Self {
-      complement.union(other.complement).complement
-    }
-
-    func subtracting(_ other: Self) -> Self {
-      complement.union(other).complement
-    }
-
-    func symmetricDifference(_ other: Self) -> Self {
-      // A column both list is treated alike by both defaults, so it follows the combined one.
-      Self(
-        includesUnspecifiedColumns: includesUnspecifiedColumns != other.includesUnspecifiedColumns,
-        exceptions: exceptions.symmetricDifference(other.exceptions)
-      )
-    }
-  }
-
   /// Whether columns in a table not listed in `tableRegions` belong to the region.
   let includesUnspecifiedTables: Bool
-  /// Table regions that differ from the unspecified-table default.
-  private(set) var tableRegions: [TableIdentifier: TableRegion]
+  /// The columns covered in each table that differs from the unspecified-table default.
+  private(set) var tableRegions: [TableIdentifier: OrbitDatabaseColumns]
 
   init(
     includesUnspecifiedTables: Bool,
-    tableRegions: [TableIdentifier: TableRegion]
+    tableRegions: [TableIdentifier: OrbitDatabaseColumns]
   ) {
-    let defaultTableRegion: TableRegion = includesUnspecifiedTables ? .full : .empty
+    let defaultColumns: OrbitDatabaseColumns = includesUnspecifiedTables ? .all : .empty
     self.includesUnspecifiedTables = includesUnspecifiedTables
     // Checked first, since filtering copies the dictionary even when it keeps every table.
     self.tableRegions =
-      tableRegions.values.contains(defaultTableRegion)
-      ? tableRegions.filter { $0.value != defaultTableRegion }
+      tableRegions.values.contains(defaultColumns)
+      ? tableRegions.filter { $0.value != defaultColumns }
       : tableRegions
   }
 
@@ -162,7 +73,7 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
   public init(table: String, schema: SQLiteSchemaName = .main) {
     self.init(
       includesUnspecifiedTables: false,
-      tableRegions: [TableIdentifier(schema: schema, name: table): .full]
+      tableRegions: [TableIdentifier(schema: schema, name: table): .all]
     )
   }
 
@@ -189,10 +100,33 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
     in table: String,
     schema: SQLiteSchemaName = .main
   ) where Columns.Element == String {
-    let columns = Set(columns.map(\.asciiLowercased))
+    self.init(columns: OrbitDatabaseColumns(columns), in: table, schema: schema)
+  }
+
+  /// Creates a region containing a selection of columns in a table.
+  ///
+  /// ```swift
+  /// let content = OrbitDatabaseRegion(
+  ///   columns: .all.subtracting(["createdAt", "updatedAt"]),
+  ///   in: "reminders"
+  /// )
+  /// ```
+  ///
+  /// Selecting no columns creates ``empty``, and selecting ``OrbitDatabaseColumns/all`` creates
+  /// the same region as ``init(table:schema:)``.
+  ///
+  /// - Parameters:
+  ///   - columns: The columns to include.
+  ///   - table: The table's name.
+  ///   - schema: The table's schema. The default is ``SQLiteSchemaName/main``.
+  public init(
+    columns: OrbitDatabaseColumns,
+    in table: String,
+    schema: SQLiteSchemaName = .main
+  ) {
     self.init(
       includesUnspecifiedTables: false,
-      tableRegions: [TableIdentifier(schema: schema, name: table): .columns(columns)]
+      tableRegions: [TableIdentifier(schema: schema, name: table): columns]
     )
   }
 
@@ -206,29 +140,29 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
     includesUnspecifiedTables && tableRegions.isEmpty
   }
 
-  /// The region of a table not listed in `tableRegions`.
-  private var unspecifiedTableRegion: TableRegion {
-    includesUnspecifiedTables ? .full : .empty
+  /// The columns covered in a table not listed in `tableRegions`.
+  private var unspecifiedTableColumns: OrbitDatabaseColumns {
+    includesUnspecifiedTables ? .all : .empty
   }
 
   /// Applies a set operation to every table either region lists, and to the tables neither does.
   private func combining(
     _ other: Self,
-    with operation: (TableRegion, TableRegion) -> TableRegion
+    with operation: (OrbitDatabaseColumns, OrbitDatabaseColumns) -> OrbitDatabaseColumns
   ) -> Self {
     var tableRegions = self.tableRegions
     for (table, columns) in self.tableRegions {
       tableRegions[table] = operation(
         columns,
-        other.tableRegions[table] ?? other.unspecifiedTableRegion
+        other.tableRegions[table] ?? other.unspecifiedTableColumns
       )
     }
     for (table, columns) in other.tableRegions where self.tableRegions[table] == nil {
-      tableRegions[table] = operation(unspecifiedTableRegion, columns)
+      tableRegions[table] = operation(unspecifiedTableColumns, columns)
     }
     // The initializer drops every table that ends up matching the combined default.
     return Self(
-      includesUnspecifiedTables: operation(unspecifiedTableRegion, other.unspecifiedTableRegion)
+      includesUnspecifiedTables: operation(unspecifiedTableColumns, other.unspecifiedTableColumns)
         .includesUnspecifiedColumns,
       tableRegions: tableRegions
     )
@@ -335,11 +269,11 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
       guard other.includesUnspecifiedTables else { return false }
       // Only tables the other region restricts can have a column it lacks.
       return other.tableRegions.allSatisfy { table, columns in
-        (tableRegions[table] ?? .full).isSubset(of: columns)
+        (tableRegions[table] ?? .all).isSubset(of: columns)
       }
     }
     return tableRegions.allSatisfy { table, columns in
-      columns.isSubset(of: other.tableRegions[table] ?? other.unspecifiedTableRegion)
+      columns.isSubset(of: other.tableRegions[table] ?? other.unspecifiedTableColumns)
     }
   }
 
@@ -364,7 +298,7 @@ public struct OrbitDatabaseRegion: Hashable, Sendable, SetAlgebra {
       return other.isDisjoint(with: self)
     }
     for (table, columns) in tableRegions {
-      let otherColumns = other.tableRegions[table] ?? other.unspecifiedTableRegion
+      let otherColumns = other.tableRegions[table] ?? other.unspecifiedTableColumns
       if !columns.isDisjoint(with: otherColumns) { return false }
     }
     return true
