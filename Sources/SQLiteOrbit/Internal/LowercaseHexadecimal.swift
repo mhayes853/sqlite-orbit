@@ -17,7 +17,7 @@ enum LowercaseHexadecimal {
     return String(decoding: utf8, as: UTF8.self)
   }
 
-  private static func digit(_ nibble: UInt8) -> UInt8 {
+  static func digit(_ nibble: UInt8) -> UInt8 {
     nibble < 10 ? UInt8(ascii: "0") + nibble : UInt8(ascii: "a") + nibble - 10
   }
 }

@@ -207,6 +207,26 @@ struct OrbitDatabaseValueConvertibleTests {
 
     #if Foundation
       @Test
+      func uuidTextAgreesWithFoundation() throws {
+        for _ in 0..<100 {
+          let uuid = UUID()
+          #expect(uuid.orbitDatabaseValue() == .text(uuid.uuidString.lowercased()))
+          #expect(try UUID(orbitDatabaseValue: .text(uuid.uuidString)) == uuid)
+          #expect(try UUID(orbitDatabaseValue: uuid.orbitDatabaseValue()) == uuid)
+        }
+        let texts = [
+          "", "deadbeef", "deadbeefdeadbeefdeadbeefdeadbeef",
+          "deadbeef-dead-beef-dead-beefdeadbeeg", "deadbeef-dead-beef-dead-beefdeadbee",
+          "deadbeef-dead-beef-dead-beefdeadbeef0", "deadbeefd-ead-beef-dead-beefdeadbeef",
+          "{deadbeef-dead-beef-dead-beefdeadbee}", "déadbeef-dead-beef-dead-beefdeadbee"
+        ]
+        for text in texts {
+          let read = try? UUID(orbitDatabaseValue: .text(text))
+          #expect(read == UUID(uuidString: text), "\(text)")
+        }
+      }
+
+      @Test
       func typedUUIDsReadTextAndPreserveConversionErrors() async throws {
         let database = try inMemoryDatabase()
         let uuid = UUID(uuidString: "DEADBEEF-DEAD-BEEF-DEAD-BEEFDEADBEEF")!

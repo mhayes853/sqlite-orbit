@@ -34,7 +34,7 @@
     public init(orbitDatabaseValue value: OrbitDatabaseValue) throws {
       let text = try value.requiring(value.textValue, for: Self.self)
       let uuid = try value.requiring(
-        UUIDV7(uuidString: text),
+        UUIDV7(orbitUUIDString: text),
         for: Self.self,
         "the text is not a version 7 UUID"
       )
