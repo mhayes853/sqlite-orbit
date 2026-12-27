@@ -48,6 +48,26 @@
     }
 
     #if BuiltInSQLite
+      @Test
+      func taggedValuesAreReadFromRowsAsTheirRawValues() async throws {
+        let database = try inMemoryDatabase()
+        try await database.read { transaction throws in
+          #expect(try transaction.fetchAll("SELECT 42", as: ReminderID.self) == [42])
+          #expect(try transaction.fetchOne("SELECT NULL", as: ReminderID?.self) == .some(nil))
+          #if UUIDV7
+            let sql: SQL = "SELECT \(uuidV7String) UNION ALL SELECT \(uuidV7String.uppercased())"
+            let id = UUIDV7ID(uuidV7)
+            #expect(try transaction.fetchAll(sql, as: UUIDV7ID.self) == [id, id])
+          #endif
+          for value: OrbitDatabaseValue in [.null, .text("42"), .real(42)] {
+            let error = #expect(throws: OrbitDatabaseColumnDecodingError.self) {
+              try transaction.fetchOne("SELECT \(value) AS id", as: ReminderID.self)
+            }
+            #expect(error?.columnName == "id")
+          }
+        }
+      }
+
       #if StructuredQueries
         @Test
         func taggedValuesAgreeWithStructuredQueries() async throws {

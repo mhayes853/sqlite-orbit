@@ -28,5 +28,16 @@
   /// let id = try transaction.fetchOne("SELECT max(id) FROM reminders", as: Reminder.ID?.self)
   /// ```
   extension Tagged: ConvertibleFromOrbitDatabaseRow
-  where RawValue: ConvertibleFromOrbitDatabaseValue {}
+  where RawValue: ConvertibleFromOrbitDatabaseValue {
+    /// Creates a tagged value from a row's first column.
+    ///
+    /// The column is read as the raw value, so a row that reads that type straight out of
+    /// SQLite's buffers, as it does a `UUID`, does so for its tagged form too.
+    @inlinable
+    public init<Row: OrbitDatabaseRow & ~Copyable & ~Escapable>(
+      orbitDatabaseRow row: borrowing Row
+    ) throws {
+      self.init(rawValue: try row[0, as: RawValue.self])
+    }
+  }
 #endif
