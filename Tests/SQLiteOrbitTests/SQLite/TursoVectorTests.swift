@@ -414,6 +414,51 @@
     }
 
     @Test
+    func expressionNamespaceRunsTheNativeFunctions() async throws {
+      try await withTestDatabaseFile("turso-vectors") { file in
+        let database = try file.tursoPool()
+        try await database.write { transaction in
+          try transaction.execute(
+            """
+            CREATE TABLE turso_embeddings (
+              key INTEGER PRIMARY KEY, title TEXT NOT NULL, embedding F32_BLOB(3)
+            )
+            """
+          )
+          try TursoEmbedding.insert {
+            TursoEmbedding(key: 1, title: "opposite", embedding: [-1, 0, 0])
+            TursoEmbedding(key: 2, title: "nearest", embedding: [1, 0, 0])
+          }
+          .execute(transaction)
+        }
+        let vector: [Float].VectorBytesRepresentation = [1, 0, 0]
+        let bits: [Bool].TursoBinaryBytesRepresentation = [true, false, true]
+        let opposite: [Bool].TursoBinaryBytesRepresentation = [false, true, true]
+        try await database.read { transaction in
+          let rows =
+            try TursoEmbedding.order { $0.embedding.turso.distanceCosine(to: vector).asc() }
+            .select {
+              (
+                $0.title, $0.embedding.turso.extract(), $0.embedding.turso.distanceL2(to: vector),
+                $0.embedding.turso.distanceDot(to: vector),
+                $0.embedding.turso.slice(from: 0, to: 2)
+              )
+            }
+            .fetchAll(transaction)
+          #expect(rows.map(\.0) == ["nearest", "opposite"])
+          #expect(rows.map(\.1) == ["[1,0,0]", "[-1,0,0]"])
+          #expect(rows.map(\.2) == [0, 2])
+          #expect(rows.map(\.3) == [-1, 1])
+          #expect(rows.map(\.4) == [[1, 0], [-1, 0]])
+          #expect(
+            try #sql("SELECT \(bits.turso.distanceHamming(to: opposite))", as: Double.self)
+              .fetchOne(transaction) == 2
+          )
+        }
+      }
+    }
+
+    @Test
     func encodedColumnsRoundTripSwiftBindingsAndSQLConversions() async throws {
       try await withTestDatabaseFile("turso-vectors") { file in
         let database = try file.tursoPool()

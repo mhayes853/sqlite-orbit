@@ -1144,7 +1144,7 @@ on Intel Macs.
 
 Orbit uses the `CSQLiteVec`, `StructuredQueriesSQLiteVecCore`, and `StructuredQueriesTursoVecCore`
 products, without building or linking SQLiteData/GRDB. The dependency is temporarily pinned to
-commit `fdae0bd` from [sqlite-vec-data PR #9](https://github.com/mhayes853/sqlite-vec-data/pull/9).
+commit `94e71a4` from [sqlite-vec-data PR #9](https://github.com/mhayes853/sqlite-vec-data/pull/9).
 Orbit leaves out sqlite-vec-data's default `SQLiteVecStaticAPI` trait, so Vec reaches SQLite through
 the API table of the library that opened each connection instead of the linked `sqlite3_*`
 symbols. Another package that enables the trait for sqlite-vec-data enables it for Orbit too, and
@@ -1184,16 +1184,19 @@ try await database.write { transaction in
 }
 let vector = EmbeddingVector<3>([1, 0, 0])
 let nearest = try await database.read { transaction in
-  try Document.order { TursoVec.distanceCosine($0.embedding, to: vector).asc() }
+  try Document.order { $0.embedding.turso.distanceCosine(to: vector).asc() }
     .limit(5)
     .select {
-      ($0.title, TursoVec.extract($0.embedding), TursoVec.distanceL2($0.embedding, to: vector))
+      ($0.title, $0.embedding.turso.extract(), $0.embedding.turso.distanceL2(to: vector))
     }
     .fetchAll(transaction)
 }
 ```
 
-Use `TursoVec` for the bundled Rust engine. Tables need only
+Use `TursoVec` for the bundled Rust engine. Distances, `extract`, and `slice` are also methods on a
+vector expression's `turso` property, which keeps them apart from SQLiteVec's methods of the same
+name: `$0.embedding.turso.distanceL2(to: vector)` is `TursoVec.distanceL2($0.embedding, to: vector)`,
+while `$0.embedding.distanceL2(to: vector)` calls SQLiteVec's function. Tables need only
 `@Table`; execute the table creation SQL separately. Fixed-size models validate dimensions when
 decoding; `F32_BLOB(3)` gives the column BLOB affinity without enforcing dimensions in the engine.
 Likewise, `as:` selects a decoder that checks dimensions when fetched; composing the expression

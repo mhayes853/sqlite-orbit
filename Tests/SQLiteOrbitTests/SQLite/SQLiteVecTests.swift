@@ -51,6 +51,22 @@
       }
     }
 
+    #if StructuredQueries
+      @Test
+      func structuredQueriesReadTheLoadedVecBuild() async throws {
+        let database = try SQLiteQueue(path: .memory, configuration: vecConfiguration())
+        let (version, debug, expected) = try await database.read { transaction in
+          (
+            try #sql("SELECT \(Vec.version())", as: String.self).fetchOne(transaction),
+            try #sql("SELECT \(Vec.debug())", as: String.self).fetchOne(transaction),
+            try transaction.fetchOne("SELECT vec_version()", as: String.self)
+          )
+        }
+        #expect(version == expected)
+        #expect(try #require(debug).contains("Version: "))
+      }
+    #endif
+
     @Test
     func everyPoolConnectionHasVecBeforeUserSetupAndAfterReopening() async throws {
       let setups = TestCounter()
