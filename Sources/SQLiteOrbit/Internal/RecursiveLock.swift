@@ -7,7 +7,7 @@
   ///
   /// Prefer `Lock`, which guards a value. This guards a call that may come back to itself, and
   /// so cannot promise exclusive access to anything.
-  final class RecursiveLock {
+  struct RecursiveLock: ~Copyable {
     // Allocated rather than stored inline because a pthread mutex must not move once it is
     // initialized.
     private let mutex: UnsafeMutablePointer<pthread_mutex_t>
@@ -32,7 +32,9 @@
     }
 
     /// Runs `body` holding the lock, waiting for any other thread that holds it.
-    func withLock<Result: ~Copyable>(_ body: () throws -> Result) rethrows -> Result {
+    borrowing func withLock<Result: ~Copyable>(
+      _ body: () throws -> Result
+    ) rethrows -> Result {
       let locked = pthread_mutex_lock(mutex)
       precondition(locked == 0, "pthread_mutex_lock failed with \(locked)")
       defer {
