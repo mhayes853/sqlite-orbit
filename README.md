@@ -2382,3 +2382,7 @@ rolled back by its driver and is not announced.
 
 An observed `OrbitIPCDatabase` also subscribes to its peers. Incoming announcements are exposed
 as external transaction events and cause active value observations to refetch.
+
+## License
+
+SQLiteOrbit is available under the MIT license. See [LICENSE](LICENSE) for details.
