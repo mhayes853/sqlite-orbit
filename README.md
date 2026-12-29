@@ -754,6 +754,11 @@ explicitly:
   violations. A migration the migrator would check before it commits, which is every migration
   by default, fails the same way before it runs; register migrations with
   `foreignKeyChecks: .immediate`, or set `defersForeignKeyChecks` to `false` first.
+- Turso can abort the process when two connections race to make the first write to a new file
+  ([tursodatabase/turso#12546](https://github.com/tursodatabase/turso/issues/12546)). SQLiteOrbit
+  opens the writable connections to one file in turn and creates its first page as it opens, so set
+  `page_size` in a `SQLiteConfiguration` setup, which runs before that. Connections opened outside
+  SQLiteOrbit are not covered; open them once a driver has opened the file.
 
 The unavailable operations are `nil` in `SQLiteLibrary.turso`, while its `fileSharing` value is
 `.singleProcess` and its `isForeignKeyCheckAvailable` is `false`. As Turso fills in its
