@@ -689,6 +689,21 @@
       }
     }
 
+    @Test
+    func separatePoolsMigratingTheSameFileApplyEachMigrationOnce() async throws {
+      try await withTestDatabaseFile { file in
+        let first = try file.pool()
+        let second = try file.pool()
+        let migrator = makeContendedMigrator()
+
+        async let firstRun: Void = migrator.migrate(first)
+        async let secondRun: Void = migrator.migrate(second)
+        _ = try await (firstRun, secondRun)
+
+        try await expectContendedMigrationsAppliedOnce(in: first)
+      }
+    }
+
     // MARK: - Inspection
 
     @Test

@@ -50,6 +50,25 @@ public struct SQLiteConnection: ~Copyable {
     configuration: SQLiteConfiguration,
     flags: SQLiteOpenFlags = [.readWrite, .create, .noMutex]
   ) throws {
+    #if Turso
+      if flags.contains(.readWrite), path.filePath != nil {
+        self = try TursoOpenLock.shared(for: path)
+          .withLock {
+            var connection = try Self(opening: path, configuration: configuration, flags: flags)
+            try connection.createFirstPageIfNeeded()
+            return connection
+          }
+        return
+      }
+    #endif
+    self = try Self(opening: path, configuration: configuration, flags: flags)
+  }
+
+  private init(
+    opening path: OrbitDatabasePath,
+    configuration: SQLiteConfiguration,
+    flags: SQLiteOpenFlags
+  ) throws {
     let library = configuration.library
     var pointer: OpaquePointer?
     let code = path.sqlitePath.withCString {
@@ -134,6 +153,19 @@ public struct SQLiteConnection: ~Copyable {
       }
     }
   }
+
+  #if Turso
+    // Runs after the configuration's setups, since a setting such as `page_size` only applies to a
+    // database that has no pages yet. One that has some is left alone: taking its write lock could
+    // fail the open while another connection writes.
+    private mutating func createFirstPageIfNeeded() throws {
+      try withWriteConnection { connection in
+        let pageCount = try connection.fetchOne("PRAGMA page_count") { $0[0].integerValue }
+        guard pageCount == 0 else { return }
+        try connection.transaction(mode: .immediate) { _ in }
+      }
+    }
+  #endif
 
   private borrowing func unlock(with key: SQLiteKey?) throws {
     guard let key else { return }
