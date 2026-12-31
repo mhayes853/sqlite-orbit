@@ -324,7 +324,7 @@ let package = Package(
     // AVX kernels are only compiled for their architectures, and AVX is checked at runtime.
     .package(
       url: "https://github.com/mhayes853/sqlite-vec-data",
-      revision: "db2ff7dcca453c08fecada04a37be8da625631fa",
+      revision: "3caf4019d1dcc9be8ad154c11bed00f4a01d5745",
       traits: ["SQLiteVecNEON", "SQLiteVecAVX"]
     ),
     .package(url: "https://github.com/pointfreeco/swift-dependencies", from: "1.12.0"),
