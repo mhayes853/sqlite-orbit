@@ -16,7 +16,9 @@
     /// connections are unaffected. Repeated automatic registration is a harmless no-op.
     ///
     /// A custom runtime must provide `SQLiteLibrary.extensions` with automatic registration
-    /// support. On Apple platforms, Vec calls the linked `sqlite3_*` symbols directly, so the
+    /// support. Vec works with one SQLite library per process: elsewhere than on Apple platforms,
+    /// opening a connection in a second library that registered it fails with an `SQLiteError`.
+    /// On Apple platforms, Vec calls the linked `sqlite3_*` symbols directly, so the
     /// custom runtime must be the sole provider of those symbols, as with SQLCipher.
     ///
     /// - Throws: `SQLiteFeatureUnavailableError` for unsupported runtimes, or `SQLiteError` when

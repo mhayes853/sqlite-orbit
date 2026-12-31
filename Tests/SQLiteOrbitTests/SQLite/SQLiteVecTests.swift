@@ -165,6 +165,32 @@
         }
         #expect(error?.code == .error)
       }
+
+      @Test
+      func initializerRejectsASecondLibraryAndLeavesTheFirstWorking() throws {
+        let database = try SQLiteQueue(path: .memory, configuration: vecConfiguration())
+        var other = SQLiteConfiguration.default
+        other.library.extensions = SQLiteLibrary.Extensions(
+          autoExtensions: SQLiteLibrary.AutoExtensions(
+            register: { initializer in
+              // Another library's API table, with every entry present. None may be called.
+              let table = UnsafeMutableRawPointer.allocate(byteCount: 8192, alignment: 16)
+              defer { table.deallocate() }
+              table.initializeMemory(as: UInt8.self, repeating: 1, count: 8192)
+              let callback = unsafeBitCast(initializer, to: SQLiteExtensionInitializer.self)
+              return callback(nil, nil, UnsafeRawPointer(table))
+            },
+            cancel: { _ in 0 }
+          )
+        )
+        let error = #expect(throws: SQLiteError.self) { try other.registerSQLiteVec() }
+        #expect(error?.code == .error)
+        #expect(
+          try database.readBlocking {
+            try $0.fetchOne("SELECT vec_length('[1,2,3]')", as: Int64.self)
+          } == 3
+        )
+      }
     #endif
 
     #if canImport(Darwin) && SystemSQLite
