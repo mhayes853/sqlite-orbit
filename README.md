@@ -1007,7 +1007,8 @@ before opening connections. It is independent of the setup collection.
 
 ## SQLite Vec
 
-Enable the opt-in `Vectors` trait to include vector types and the SQLite Vec integration:
+Enable the opt-in `Vectors` trait to include vector types and the SQLite Vec integration. It
+requires Swift 6.3, while the rest of the package supports Swift 6.2:
 
 ```swift
 .package(
@@ -1060,7 +1061,9 @@ let database = try SQLiteQueue(path: databasePath, configuration: configuration)
 ```
 
 On non-Apple platforms, the runtime must provide the extension API table and virtual-table
-registration Vec requires; builds omitting these fail initialization. On Apple platforms, the SDK
+registration Vec requires; builds omitting these fail initialization. Vec works with one SQLite
+library per process there: once a connection has initialized it, opening one in a second library
+that also registered it fails with an error. On Apple platforms, the SDK
 compiles Vec against the linked `sqlite3_*` symbols directly, so a custom build must be their sole
 provider. Turso and libraries without extension support fail registration with
 `SQLiteFeatureUnavailableError`.
@@ -1148,8 +1151,7 @@ Neither SQLiteVec nor Turso searches that format; it is only for storage. Float1
 on Intel Macs.
 
 Orbit uses the `CSQLiteVec`, `StructuredQueriesSQLiteVecCore`, and `StructuredQueriesTursoVecCore`
-products, without building or linking SQLiteData/GRDB. The dependency is temporarily pinned to
-commit `94e71a4` from [sqlite-vec-data PR #9](https://github.com/mhayes853/sqlite-vec-data/pull/9).
+products, without building or linking SQLiteData/GRDB.
 Orbit leaves out sqlite-vec-data's default `SQLiteVecStaticAPI` trait, so Vec reaches SQLite through
 the API table of the library that opened each connection instead of the linked `sqlite3_*`
 symbols. Another package that enables the trait for sqlite-vec-data enables it for Orbit too, and
