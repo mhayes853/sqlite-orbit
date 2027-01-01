@@ -1151,10 +1151,7 @@ Neither SQLiteVec nor Turso searches that format; it is only for storage. Float1
 on Intel Macs.
 
 Orbit uses the `CSQLiteVec`, `StructuredQueriesSQLiteVecCore`, and `StructuredQueriesTursoVecCore`
-products, without building or linking SQLiteData/GRDB. The dependency is temporarily pinned to
-commit `3caf401` on sqlite-vec-data's main branch, until a release includes it. SwiftPM does not
-let a package required by version depend on a pinned commit, so until then a package that enables
-`Vectors` must require Orbit by branch or revision.
+products, without building or linking SQLiteData/GRDB.
 Orbit leaves out sqlite-vec-data's default `SQLiteVecStaticAPI` trait, so Vec reaches SQLite through
 the API table of the library that opened each connection instead of the linked `sqlite3_*`
 symbols. Another package that enables the trait for sqlite-vec-data enables it for Orbit too, and
